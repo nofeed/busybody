@@ -18,3 +18,5 @@ Choices the phase 1 spec left open. Newest first.
 - **Non-public addresses** are found by bit prefix, so a CIDR that contains a private range is
   rejected too, not only one inside it. URLs whose host is such an address are also rejected.
 - **International domains** are accepted only as punycode (`xn--`).
+- **Ingest speed** (2026-12-20, development Mac): 100,000 new IP addresses in about 30 seconds, in
+  batches of 1,000, with the Erlang VM steady at about 90 MB. PostgreSQL's memory is not measured yet.

@@ -1,0 +1,28 @@
+defmodule Busybody.Intel.Observable do
+  @moduledoc """
+  A value that at least one source has reported, identified by `(type, value)`.
+
+  Everything but the identity is computed from its source reports.
+  """
+
+  use Ecto.Schema
+
+  alias Busybody.Intel.{Indicator, Inet, SourceReport, TLP}
+
+  @type t :: %__MODULE__{}
+
+  schema "observables" do
+    field :type, Ecto.Enum, values: Indicator.types()
+    field :value, :string
+    field :ip, Inet
+    field :score, :integer, default: 0
+    field :verdict, Ecto.Enum, values: [:malicious, :suspicious, :unknown], default: :unknown
+    field :tlp, Ecto.Enum, values: TLP.levels()
+    field :first_seen, :utc_datetime_usec
+    field :last_seen, :utc_datetime_usec
+    field :expires_at, :utc_datetime_usec
+
+    has_many :source_reports, SourceReport
+    timestamps(type: :utc_datetime_usec)
+  end
+end
