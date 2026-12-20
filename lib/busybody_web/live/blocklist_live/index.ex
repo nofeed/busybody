@@ -17,6 +17,7 @@ defmodule BusybodyWeb.BlocklistLive.Index do
           Each blocklist is a saved filter. Expired indicators drop off by themselves.
         </:subtitle>
         <:actions>
+          <.button id="allowlist" navigate={~p"/allowlist"}>Never block…</.button>
           <.button id="new-blocklist" variant="primary" navigate={~p"/blocklists/new"}>
             New blocklist
           </.button>

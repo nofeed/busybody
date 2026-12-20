@@ -1,0 +1,154 @@
+defmodule Busybody.Allowlist do
+  @moduledoc """
+  Values that no blocklist may contain, whatever the sources say.
+
+  Anyone can report a value to a community feed, so a mistake or an attack could otherwise block a
+  customer's own network or a service that everybody uses. An address covers every network that
+  overlaps it. A domain that a person adds covers its subdomains; one that ships with busybody does
+  not, because malware does sit on the subdomains of shared hosts.
+  """
+
+  import Ecto.Query
+
+  alias Busybody.Accounts.Scope
+  alias Busybody.Allowlist.Entry
+  alias Busybody.Audit
+  alias Busybody.Extractor
+  alias Busybody.Intel
+  alias Busybody.Intel.Indicator
+  alias Busybody.Repo
+
+  @presets_file "priv/allowlist.csv"
+  @external_resource @presets_file
+  @presets for line <- File.stream!(@presets_file),
+               not String.starts_with?(line, "#"),
+               do: line |> String.trim() |> String.split(",", parts: 2) |> List.to_tuple()
+
+  @doc "Replaces the entries that ship with busybody by those of this version."
+  @spec install_presets() :: :ok
+  def install_presets do
+    rows =
+      for {value, name} <- @presets do
+        {:ok, type, value} = Indicator.classify(value)
+        row(%{type: type, value: value}, name, true)
+      end
+
+    {:ok, :ok} =
+      Repo.transact(fn ->
+        Repo.delete_all(from e in Entry, where: e.preset)
+        Repo.insert_all(Entry, rows)
+        {:ok, :ok}
+      end)
+
+    :ok
+  end
+
+  @doc "The entries that people added, by name."
+  @spec list_added() :: [Entry.t()]
+  def list_added,
+    do: Repo.all(from e in Entry, where: not e.preset, order_by: [e.name, e.type, e.value])
+
+  @doc "The names in the list that ships with busybody, with the number of entries of each."
+  @spec count_presets() :: [{String.t(), pos_integer()}]
+  def count_presets do
+    Repo.all(
+      from e in Entry,
+        where: e.preset,
+        group_by: e.name,
+        order_by: e.name,
+        select: {e.name, count()}
+    )
+  end
+
+  @spec add(Scope.t(), [Extractor.match()], String.t()) :: :ok
+  def add(%Scope{} = scope, matches, name) do
+    rows = Enum.map(matches, &row(&1, name, false))
+
+    {:ok, :ok} =
+      Repo.transact(fn ->
+        Repo.insert_all(Entry, rows,
+          on_conflict: {:replace, [:name, :updated_at]},
+          conflict_target: [:type, :value, :preset]
+        )
+
+        Audit.log!(scope, "allowlist.add", name, %{values: Enum.map(rows, & &1.value)})
+        {:ok, :ok}
+      end)
+
+    :ok
+  end
+
+  @doc "Removes an entry that a person added. One that is already gone is fine."
+  @spec remove(Scope.t(), String.t()) :: :ok
+  def remove(%Scope{} = scope, id) do
+    {:ok, :ok} =
+      Repo.transact(fn ->
+        removed = from e in Entry, where: e.id == ^id and not e.preset, select: e
+
+        with {1, [entry]} <- Repo.delete_all(removed),
+             do: Audit.log!(scope, "allowlist.remove", entry.name, %{values: [entry.value]})
+
+        {:ok, :ok}
+      end)
+
+    :ok
+  end
+
+  defp row(%{type: type, value: value}, name, preset) do
+    now = DateTime.utc_now()
+
+    %{
+      type: type,
+      value: value,
+      ip: Intel.ip(type, value),
+      name: name,
+      preset: preset,
+      inserted_at: now,
+      updated_at: now
+    }
+  end
+
+  @doc "The entry that keeps a value off the blocklists, or nil."
+  @spec covering(Indicator.type(), String.t()) :: Entry.t() | nil
+  def covering(type, value) do
+    covers = Enum.reduce(covers(), fn one, any -> dynamic(^any or ^one) end)
+    entries = from e in Entry, where: ^covers, order_by: [e.preset, e.id], limit: 1
+
+    Repo.one(
+      from i in fragment(
+             "SELECT ?::text AS type, ?::text AS value, ?::inet AS ip",
+             ^Atom.to_string(type),
+             ^value,
+             type(^Intel.ip(type, value), Intel.Inet)
+           ),
+           as: :item,
+           inner_lateral_join: e in subquery(entries),
+           on: true,
+           select: e
+    )
+  end
+
+  @doc """
+  The ways an entry can cover the parent query's `:item`.
+
+  They are separate so that a query can exclude them one by one, which lets PostgreSQL use an index
+  for each.
+  """
+  @spec covers() :: [Ecto.Query.dynamic_expr()]
+  def covers do
+    [
+      dynamic([e], e.type == parent_as(:item).type and e.value == parent_as(:item).value),
+      dynamic([e], fragment("? && ?", e.ip, parent_as(:item).ip)),
+      dynamic(
+        [e],
+        e.type == :domain and not e.preset and parent_as(:item).type == e.type and
+          fragment(
+            "right(?, length(?) + 1) = '.' || ?",
+            parent_as(:item).value,
+            e.value,
+            e.value
+          )
+      )
+    ]
+  end
+end

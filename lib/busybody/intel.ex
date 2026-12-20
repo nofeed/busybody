@@ -10,6 +10,7 @@ defmodule Busybody.Intel do
   alias Busybody.Sources.Source
 
   @batch_size 1_000
+  @max_description 500
   @day_seconds 86_400
 
   @typedoc "One entry of a feed. What it leaves out comes from the source."
@@ -71,6 +72,7 @@ defmodule Busybody.Intel do
         |> Enum.map(
           &%{
             source: &1.source.name,
+            provider: &1.source.provider,
             confidence: &1.confidence,
             last_seen: &1.last_seen,
             expires_at: &1.expires_at
@@ -175,7 +177,7 @@ defmodule Busybody.Intel do
   end
 
   defp ingest_batch(source, batch, now) do
-    valid = Enum.flat_map(batch, &validate/1)
+    valid = Enum.flat_map(batch, &validate(source, &1))
     # The order keeps two sources that share values from deadlocking.
     entries = valid |> Map.new(&{{&1.type, &1.value}, &1}) |> Enum.sort()
 
@@ -187,12 +189,16 @@ defmodule Busybody.Intel do
     )
   end
 
-  defp validate(%{type: type, value: value} = entry) do
-    with {:ok, value} <- Indicator.normalise(type, value),
-         :ok <- Indicator.check_public(type, value) do
+  # PostgreSQL stores no broken UTF-8 and no NUL character, and one entry must not stop the feed.
+  defp validate(source, %{type: type, value: value} = entry) do
+    with true <- String.valid?(value),
+         {:ok, value} <- Indicator.normalise(type, value),
+         :ok <- Indicator.check_public(type, value),
+         :ok <- Indicator.check_size(type, value, source.min_ipv4_prefix),
+         false <- entry |> JSON.encode!() |> String.contains?("\\u0000") do
       [%{entry | value: value}]
     else
-      {:error, _reason} -> []
+      _refused -> []
     end
   end
 
@@ -266,7 +272,7 @@ defmodule Busybody.Intel do
       confidence: Map.get(entry, :confidence, source.confidence),
       tlp: Map.get(entry, :tlp, source.tlp),
       labels: Map.get(entry, :labels, []),
-      description: Map.get(entry, :description),
+      description: entry |> Map.get(:description) |> shorten(),
       raw: entry.raw,
       first_seen:
         Enum.min([Map.get(entry, :first_seen, seen_at) | seen(previous, :first_seen)], DateTime),
@@ -276,6 +282,9 @@ defmodule Busybody.Intel do
       updated_at: now
     }
   end
+
+  defp shorten(nil), do: nil
+  defp shorten(text), do: String.slice(text, 0, @max_description)
 
   defp seen(nil, _field), do: []
   defp seen(%SourceReport{} = report, field), do: [Map.fetch!(report, field)]
@@ -302,11 +311,13 @@ defmodule Busybody.Intel do
         where: o.id in ^observable_ids,
         join: r in assoc(o, :source_reports),
         join: s in assoc(r, :source),
-        select: {o, map(r, [:confidence, :tlp, :first_seen, :last_seen, :expires_at]), s.name}
+        select:
+          {o, map(r, [:confidence, :tlp, :first_seen, :last_seen, :expires_at]),
+           map(s, [:name, :provider])}
       )
       |> Repo.all()
       |> Enum.group_by(&elem(&1, 0), fn {_observable, report, source} ->
-        Map.put(report, :source, source)
+        Map.merge(report, %{source: source.name, provider: source.provider})
       end)
       |> Enum.map(fn {observable, reports} -> scored(observable, reports, now) end)
 

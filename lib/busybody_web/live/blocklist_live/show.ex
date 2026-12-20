@@ -93,7 +93,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
           <p :if={@blocklist.pulls == []} class="mt-1">Nobody yet</p>
           <ul id="pulls" class="mt-1 space-y-1">
             <li :for={pull <- @blocklist.pulls} id={"pull-#{pull.id}"} class="break-all">
-              {pull.user_agent} ·
+              {pull.user_agent} · {pull.ip} ·
               <.local_time id={"pulled-#{pull.id}"} at={pull.pulled_at} format="ago" />
             </li>
           </ul>
@@ -137,7 +137,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
           row_id={&"entry-#{&1.id}"}
         >
           <:col :let={entry} label="Value">
-            <span class="break-all font-mono">{entry.value}</span>
+            <span class="inline-block min-w-48 break-all font-mono">{entry.value}</span>
           </:col>
           <:col :let={entry} label="Type">{type_label(entry.type)}</:col>
           <:col :let={entry} label="Rule">
@@ -257,7 +257,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
       blocklist: blocklist,
       count: Blocklists.count(blocklist, DateTime.utc_now()),
       form: blocklist |> Blocklists.change() |> to_form(),
-      entry_form: to_form(%{"text" => "", "kind" => "exclude"}, as: "entry")
+      entry_form: empty_form(%{"text" => "", "kind" => "exclude"}, "entry")
     )
   end
 
@@ -306,13 +306,8 @@ defmodule BusybodyWeb.BlocklistLive.Show do
       [] ->
         {:noreply, put_flash(socket, :error, "No indicator found in this text.")}
 
-      {:error, {:not_public, value}} ->
-        {:noreply,
-         put_flash(
-           socket,
-           :error,
-           "#{value} is private or reserved. Blocking it could break your network."
-         )}
+      {:error, refusal} ->
+        {:noreply, put_flash(socket, :error, refusal_text(refusal))}
     end
   end
 

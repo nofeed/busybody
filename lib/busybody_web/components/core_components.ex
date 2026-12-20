@@ -393,6 +393,13 @@ defmodule BusybodyWeb.CoreComponents do
     """
   end
 
+  @doc """
+  A form to show again after it was submitted. Its fields get new ids, because the browser keeps
+  what was typed in a field that the server did not change.
+  """
+  def empty_form(params, name),
+    do: to_form(params, as: name, id: "#{name}-#{System.unique_integer([:positive])}")
+
   @doc "Renders a short status in a colour."
   attr :kind, :atom, values: [:malicious, :suspicious, :unknown], required: true
   slot :inner_block, required: true

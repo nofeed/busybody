@@ -107,6 +107,11 @@ defmodule Busybody.SourcesTest do
     for ip <- ["8.8.8.8", "9.9.9.9", "1.1.1.1"], do: assert(observable(ip))
   end
 
+  test "a list with a broken line keeps the others" do
+    respond("8.8.8.8\n\xFF\xFE\n9.9.9.9 # caf\xE9\n")
+    assert %{status: :ok, new: 2, rejected: 1} = Sources.fetch(list("ipv4"), @now)
+  end
+
   test "records of an unknown shape are counted, and do not stop the rest" do
     body = JSON.decode!(sample("threatfox.json"))
     odd = [%{"ioc_type" => "telepathy"}, %{}]

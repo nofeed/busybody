@@ -39,7 +39,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       assert has_element?(view, "#no-blocklists")
 
       {blocklist, _token} = blocklist_fixture(scope, %{slug: "fw"})
-      Blocklists.record_pull(blocklist, "FortiGate/7.4", DateTime.utc_now())
+      Blocklists.record_pull(blocklist, "FortiGate/7.4", "8.8.4.4", DateTime.utc_now())
 
       {:ok, view, _html} = live(conn, ~p"/blocklists")
       row = "#blocklist-#{blocklist.id}"
@@ -87,7 +87,11 @@ defmodule BusybodyWeb.BlocklistLiveTest do
     end
 
     test "starts from a search", %{conn: conn} do
-      {:ok, search, _html} = live(conn, ~p"/?q=8.8.8.8+9.9.9.9+other.com")
+      {:ok, search, _html} = live(conn, ~p"/")
+
+      search
+      |> form("#search-form", search: %{paste: "8.8.8.8 9.9.9.9 other.com"})
+      |> render_submit()
 
       {:ok, view, _html} =
         search |> element("#save-as-blocklist") |> render_click() |> follow_redirect(conn)

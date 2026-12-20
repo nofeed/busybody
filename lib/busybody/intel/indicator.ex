@@ -40,6 +40,9 @@ defmodule Busybody.Intel.Indicator do
   # Only 2000::/3 is global unicast. The last two are documentation ranges inside it.
   @reserved_ipv6 [<<0::3>>, <<1::2>>, <<1::1>>, <<0x2001::16, 0x0DB8::16>>, <<0x3FFF::16, 0::4>>]
 
+  @max_url 2_048
+  @min_ipv6_prefix 32
+
   @type type ::
           :ipv4
           | :ipv6
@@ -97,6 +100,9 @@ defmodule Busybody.Intel.Indicator do
     end
   end
 
+  # Longer values do not fit in an index of PostgreSQL.
+  def normalise(:url, value) when byte_size(value) > @max_url, do: {:error, :invalid}
+
   # Not `URI.new/1`: malicious URLs often break the RFC, and must be kept as they were seen.
   def normalise(:url, value) do
     with {:ok, scheme, userinfo, host, port, rest} <- split_url(value),
@@ -145,6 +151,17 @@ defmodule Busybody.Intel.Indicator do
   end
 
   def check_public(type, _value) when type in @types, do: :ok
+
+  @doc "Checks that a normalised network is not so large that one mistake blocks much of the internet."
+  @spec check_size(type(), String.t(), min_ipv4_prefix :: 0..32) :: :ok | {:error, :too_large}
+  def check_size(:ipv4_cidr, value, min_prefix), do: check_prefix(:ipv4_cidr, value, min_prefix)
+  def check_size(:ipv6_cidr, value, _min), do: check_prefix(:ipv6_cidr, value, @min_ipv6_prefix)
+  def check_size(type, _value, _min) when type in @types, do: :ok
+
+  defp check_prefix(type, value, min_prefix) do
+    {:ok, bits} = network(type, value)
+    if bit_size(bits) < min_prefix, do: {:error, :too_large}, else: :ok
+  end
 
   defp check_reserved(type, value, reserved) do
     {:ok, bits} = network(type, value)
