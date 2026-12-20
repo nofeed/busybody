@@ -32,4 +32,7 @@ defmodule Busybody.Accounts.Scope do
   end
 
   def for_user(nil), do: nil
+
+  @doc "Whether to offer what only admins may do. The functions that do it check for themselves."
+  def admin?(%__MODULE__{user: %User{role: role}}), do: role == :admin
 end

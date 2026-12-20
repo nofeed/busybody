@@ -11,6 +11,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   import BusybodyWeb.BlocklistComponents
   import BusybodyWeb.IndicatorComponents
 
+  alias Busybody.Accounts.Scope
   alias Busybody.{Blocklists, Extractor}
   alias Busybody.Blocklists.Blocklist
   alias Busybody.Intel.{Indicator, TLP}
@@ -26,6 +27,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
         <:actions>
           <.button id="edit" patch={~p"/blocklists/#{@blocklist}/edit"}>Edit</.button>
           <.button
+            :if={Scope.admin?(@current_scope)}
             id="delete"
             phx-click="delete"
             data-confirm="Delete this blocklist? Firewalls that use it will stop getting it."
@@ -73,9 +75,10 @@ defmodule BusybodyWeb.BlocklistLive.Show do
           <p class="mt-4 text-sm text-gray-600">
             Add <code class="font-mono">?token=…</code>
             to the address, or send the header <code class="font-mono">Authorization: Bearer …</code>.
-            If you no longer have the token, make a new one.
+            If you no longer have the token, an admin can make a new one.
           </p>
           <.button
+            :if={Scope.admin?(@current_scope)}
             id="rotate-token"
             phx-click="rotate_token"
             phx-disable-with="Making…"

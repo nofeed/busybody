@@ -6,7 +6,8 @@ defmodule Busybody.Accounts do
   import Ecto.Query, warn: false
   alias Busybody.Repo
 
-  alias Busybody.Accounts.{User, UserNotifier, UserToken}
+  alias Busybody.Accounts.{Scope, User, UserNotifier, UserToken}
+  alias Busybody.Audit
 
   ## Database getters
 
@@ -60,25 +61,107 @@ defmodule Busybody.Accounts do
   """
   def get_user!(id), do: Repo.get!(User, id)
 
-  ## User registration
+  ## Managing users
 
-  @doc """
-  Registers a user.
-
-  ## Examples
-
-      iex> register_user(%{field: value})
-      {:ok, %User{}}
-
-      iex> register_user(%{field: bad_value})
-      {:error, %Ecto.Changeset{}}
-
-  """
+  @doc "Adds a user. Nobody can register: this is for `invite_user/2` and the first admin."
   def register_user(attrs) do
     %User{}
-    |> User.email_changeset(attrs)
+    |> User.invite_changeset(attrs)
     |> Repo.insert()
   end
+
+  @spec admin_signed_in?() :: boolean()
+  def admin_signed_in?,
+    do: Repo.exists?(from u in User, where: u.role == :admin and not is_nil(u.confirmed_at))
+
+  @doc "Adds the first admin when there is none with this address, and returns a sign-in token."
+  @spec create_first_admin_token(email :: String.t()) :: token :: String.t()
+  def create_first_admin_token(email) do
+    {:ok, token} =
+      Repo.transact(fn ->
+        with nil <- get_user_by_email(email),
+             {:ok, user} <- register_user(%{email: email, role: :admin}) do
+          Audit.log!(Scope.for_user(user), "user.first_admin", email)
+        end
+
+        {:ok, email |> get_user_by_email() |> insert_email_token("login")}
+      end)
+
+    token
+  end
+
+  @spec list_users(Scope.t()) :: [User.t()]
+  def list_users(%Scope{user: %User{role: :admin}}),
+    do: Repo.all(from u in User, order_by: u.email)
+
+  @doc "Adds a user, and returns a token to sign in with."
+  @spec invite_user(Scope.t(), map()) ::
+          {:ok, {User.t(), token :: String.t()}} | {:error, Ecto.Changeset.t()}
+  def invite_user(%Scope{user: %User{role: :admin}} = scope, attrs) do
+    Repo.transact(fn ->
+      with {:ok, user} <- register_user(attrs) do
+        Audit.log!(scope, "user.invite", user.email, %{role: user.role})
+        {:ok, {user, insert_email_token(user, "invite")}}
+      end
+    end)
+  end
+
+  @doc "Replaces the token of an invitation, or lets in a user who forgot their password."
+  @spec create_sign_in_token(Scope.t(), id :: String.t()) ::
+          {:ok, {User.t(), token :: String.t()}} | {:error, :not_allowed}
+  def create_sign_in_token(%Scope{} = scope, id) do
+    change_other_user(scope, id, "user.sign_in_link", %{}, fn user ->
+      Repo.delete_all(from UserToken, where: [user_id: ^user.id, context: "invite"])
+      {user, insert_email_token(user, "invite")}
+    end)
+  end
+
+  @doc "Returns the sessions of the user, to disconnect."
+  @spec update_role(Scope.t(), id :: String.t(), :admin | :analyst) ::
+          {:ok, [UserToken.t()]} | {:error, :not_allowed}
+  def update_role(%Scope{} = scope, id, role) do
+    change_other_user(scope, id, "user.change_role", %{role: role}, fn user ->
+      user |> Ecto.Changeset.change(role: role) |> Repo.update!()
+      sessions(user)
+    end)
+  end
+
+  @doc "Returns the sessions the user had, to disconnect."
+  @spec remove_user(Scope.t(), id :: String.t()) ::
+          {:ok, [UserToken.t()]} | {:error, :not_allowed}
+  def remove_user(%Scope{} = scope, id) do
+    change_other_user(scope, id, "user.remove", %{}, fn user ->
+      sessions = sessions(user)
+      Repo.delete!(user)
+      sessions
+    end)
+  end
+
+  # Nobody changes themselves, so the admin who acts is always left. The lock keeps two admins from
+  # removing each other at the same time.
+  defp change_other_user(
+         %Scope{user: %User{role: :admin, id: own_id}} = scope,
+         id,
+         action,
+         details,
+         change
+       ) do
+    Repo.transact(fn ->
+      admins =
+        from u in User, where: u.role == :admin, order_by: u.id, lock: "FOR UPDATE", select: u.id
+
+      with true <- own_id in Repo.all(admins),
+           %User{id: other_id} = user when other_id != own_id <- Repo.get(User, id) do
+        result = change.(user)
+        Audit.log!(scope, action, user.email, details)
+        {:ok, result}
+      else
+        _ -> {:error, :not_allowed}
+      end
+    end)
+  end
+
+  defp sessions(user), do: Repo.all_by(UserToken, user_id: user.id, context: "session")
 
   ## Settings
 
@@ -257,10 +340,8 @@ defmodule Busybody.Accounts do
   """
   def deliver_user_update_email_instructions(%User{} = user, current_email, update_email_url_fun)
       when is_function(update_email_url_fun, 1) do
-    {encoded_token, user_token} = UserToken.build_email_token(user, "change:#{current_email}")
-
-    Repo.insert!(user_token)
-    UserNotifier.deliver_update_email_instructions(user, update_email_url_fun.(encoded_token))
+    token = insert_email_token(user, "change:#{current_email}")
+    UserNotifier.deliver_update_email_instructions(user, update_email_url_fun.(token))
   end
 
   @doc """
@@ -268,9 +349,8 @@ defmodule Busybody.Accounts do
   """
   def deliver_login_instructions(%User{} = user, magic_link_url_fun)
       when is_function(magic_link_url_fun, 1) do
-    {encoded_token, user_token} = UserToken.build_email_token(user, "login")
-    Repo.insert!(user_token)
-    UserNotifier.deliver_login_instructions(user, magic_link_url_fun.(encoded_token))
+    token = insert_email_token(user, "login")
+    UserNotifier.deliver_login_instructions(user, magic_link_url_fun.(token))
   end
 
   @doc """
@@ -282,6 +362,12 @@ defmodule Busybody.Accounts do
   end
 
   ## Token helper
+
+  defp insert_email_token(user, context) do
+    {encoded_token, user_token} = UserToken.build_email_token(user, context)
+    Repo.insert!(user_token)
+    encoded_token
+  end
 
   defp update_user_and_delete_all_tokens(changeset) do
     Repo.transact(fn ->

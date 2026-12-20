@@ -196,6 +196,9 @@ defmodule BusybodyWeb.UserAuth do
       on user_token.
       Redirects to login page if there's no logged user.
 
+    * `:require_admin` - The same, and sends users who are not admins
+      to the search page.
+
   ## Examples
 
   Use the `on_mount` lifecycle macro in LiveViews to mount or authenticate
@@ -230,6 +233,21 @@ defmodule BusybodyWeb.UserAuth do
         |> Phoenix.LiveView.redirect(to: ~p"/users/log-in")
 
       {:halt, socket}
+    end
+  end
+
+  def on_mount(:require_admin, params, session, socket) do
+    with {:cont, socket} <- on_mount(:require_authenticated, params, session, socket) do
+      if Scope.admin?(socket.assigns.current_scope) do
+        {:cont, socket}
+      else
+        socket =
+          socket
+          |> Phoenix.LiveView.put_flash(:error, "Only admins can open this page.")
+          |> Phoenix.LiveView.redirect(to: ~p"/")
+
+        {:halt, socket}
+      end
     end
   end
 

@@ -67,6 +67,10 @@ defmodule BusybodyWeb.Router do
       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
     end
 
+    live_session :require_admin, on_mount: [{BusybodyWeb.UserAuth, :require_admin}] do
+      live "/users", UserLive.Index
+    end
+
     post "/users/update-password", UserSessionController, :update_password
   end
 
@@ -75,7 +79,6 @@ defmodule BusybodyWeb.Router do
 
     live_session :current_user,
       on_mount: [{BusybodyWeb.UserAuth, :mount_current_scope}] do
-      live "/users/register", UserLive.Registration, :new
       live "/users/log-in", UserLive.Login, :new
       live "/users/log-in/:token", UserLive.Confirmation, :new
     end

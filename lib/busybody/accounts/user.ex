@@ -2,8 +2,11 @@ defmodule Busybody.Accounts.User do
   use Ecto.Schema
   import Ecto.Changeset
 
+  @type t :: %__MODULE__{}
+
   schema "users" do
     field :email, :string
+    field :role, Ecto.Enum, values: [:admin, :analyst], default: :analyst
     field :password, :string, virtual: true, redact: true
     field :hashed_password, :string, redact: true
     field :confirmed_at, :utc_datetime
@@ -27,6 +30,14 @@ defmodule Busybody.Accounts.User do
     user
     |> cast(attrs, [:email])
     |> validate_email(opts)
+  end
+
+  @doc "A changeset for a new user. Only admins may choose the role."
+  def invite_changeset(user, attrs) do
+    user
+    |> cast(attrs, [:email, :role])
+    |> validate_required([:role])
+    |> validate_email([])
   end
 
   defp validate_email(changeset, opts) do

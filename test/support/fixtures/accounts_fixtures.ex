@@ -12,9 +12,11 @@ defmodule Busybody.AccountsFixtures do
   def unique_user_email, do: "user#{System.unique_integer()}@example.com"
   def valid_user_password, do: "hello world!"
 
+  @doc "An admin, unless `attrs` has another role."
   def valid_user_attributes(attrs \\ %{}) do
     Enum.into(attrs, %{
-      email: unique_user_email()
+      email: unique_user_email(),
+      role: :admin
     })
   end
 
