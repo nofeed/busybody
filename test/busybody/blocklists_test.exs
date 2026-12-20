@@ -6,7 +6,6 @@ defmodule Busybody.BlocklistsTest do
   import Busybody.BlocklistsFixtures
   import Busybody.SourcesFixtures
 
-  alias Busybody.Accounts.{Organization, Scope}
   alias Busybody.Audit.Event
   alias Busybody.{Blocklists, Extractor, Intel}
   alias Busybody.Intel.Observable
@@ -181,15 +180,6 @@ defmodule Busybody.BlocklistsTest do
   end
 
   describe "access" do
-    test "another organisation sees nothing", %{scope: scope} do
-      {blocklist, _} = blocklist_fixture(scope)
-      other = Repo.insert!(%Organization{name: "Other"})
-      stranger = Scope.for_user(%{scope.user | organization_id: other.id})
-
-      assert Blocklists.list(stranger) == []
-      assert_raise Ecto.NoResultsError, fn -> Blocklists.get!(stranger, "#{blocklist.id}") end
-    end
-
     test "needs the current token", %{scope: scope} do
       {%{id: id, slug: slug} = blocklist, token} = blocklist_fixture(scope)
       assert {:ok, %{id: ^id}} = Blocklists.authenticate(slug, token)

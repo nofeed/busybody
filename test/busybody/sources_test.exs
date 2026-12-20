@@ -1,5 +1,5 @@
 defmodule Busybody.SourcesTest do
-  use Busybody.DataCase, async: true
+  use Busybody.DataCase, async: false
   use Oban.Testing, repo: Busybody.Repo
 
   import Busybody.SourcesFixtures
@@ -215,17 +215,14 @@ defmodule Busybody.SourcesTest do
   end
 
   test "presets are installed once, and abuse.ch sources with terms start disabled" do
-    %{organization_id: id} = source_fixture()
-    organization = Repo.get!(Busybody.Accounts.Organization, id)
-    Sources.install_presets(organization)
-    Sources.install_presets(organization)
+    Sources.install_presets()
+    Sources.install_presets()
 
-    presets = Repo.all(from s in Source, where: s.organization_id == ^id and s.confidence != 80)
-    assert length(presets) == 5
+    assert Repo.aggregate(Source, :count) == 6
 
     assert Repo.all(
              from s in Source,
-               where: s.organization_id == ^id and s.enabled,
+               where: s.enabled,
                order_by: s.name,
                select: s.name
            ) == ["Feodo Tracker", "IPsum", "Spamhaus DROP"]
@@ -237,5 +234,29 @@ defmodule Busybody.SourcesTest do
     refute Repo.one!(query) =~ "very secret"
     assert Sources.get(source.id).secrets == %{"auth_key" => "very secret"}
     refute inspect(source) =~ "very secret"
+  end
+
+  describe "a new encryption key" do
+    setup do
+      key = Application.fetch_env!(:busybody, :encryption_key)
+      on_exit(fn -> Application.put_env(:busybody, :encryption_key, key) end)
+      source = abuse_ch("threatfox", %{secrets: %{"auth_key" => "k"}})
+      source_fixture()
+      Application.put_env(:busybody, :encryption_key, String.duplicate("n", 64))
+      %{source: source, old_key: key}
+    end
+
+    test "cannot read old secrets until they are encrypted again", context do
+      %{source: source, old_key: old_key} = context
+      assert Sources.get(source.id).secrets == %{}
+      assert Sources.reencrypt_secrets(old_key) == {:ok, 1}
+      assert Sources.get(source.id).secrets == %{"auth_key" => "k"}
+      assert Sources.reencrypt_secrets(old_key) == {:ok, 0}
+    end
+
+    test "changes nothing with the wrong old key", %{source: source, old_key: old_key} do
+      assert Sources.reencrypt_secrets("wrong") == {:error, {:unreadable, source.name}}
+      assert Sources.reencrypt_secrets(old_key) == {:ok, 1}
+    end
   end
 end

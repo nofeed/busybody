@@ -77,7 +77,18 @@ if config_env() == :prod do
 
   config :busybody, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
-  config :busybody, :secret_key_base, secret_key_base
+  # It encrypts the API keys of sources in the database. It is separate from SECRET_KEY_BASE, so
+  # that replacing that one after a break-in does not make them unreadable.
+  encryption_key = System.get_env("BUSYBODY_ENCRYPTION_KEY", "")
+
+  if byte_size(encryption_key) < 32 do
+    raise """
+    environment variable BUSYBODY_ENCRYPTION_KEY is missing or shorter than 32 bytes.
+    You can generate one by calling: mix phx.gen.secret
+    """
+  end
+
+  config :busybody, :encryption_key, encryption_key
 
   config :busybody, BusybodyWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],

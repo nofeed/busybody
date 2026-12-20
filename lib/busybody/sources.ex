@@ -1,9 +1,9 @@
 defmodule Busybody.Sources do
-  @moduledoc "The feeds an organisation reads, and the record of every fetch."
+  @moduledoc "The feeds that are read, and the record of every fetch."
 
   import Ecto.Query
 
-  alias Busybody.Accounts.Organization
+  alias Busybody.EncryptedMap
   alias Busybody.Intel
   alias Busybody.Repo
   alias Busybody.Sources.{Connector, FetchRun, FetchWorker, Source}
@@ -60,18 +60,50 @@ defmodule Busybody.Sources do
   @first_retry_minutes 5
   @max_retry_minutes 1_440
 
-  @doc "Adds the sources that ship with busybody. Ones the organisation already has stay as they are."
-  @spec install_presets(Organization.t()) :: :ok
-  def install_presets(%Organization{id: id}) do
+  @doc "Adds the sources that ship with busybody. Ones that are already there stay as they are."
+  @spec install_presets() :: :ok
+  def install_presets do
     for preset <- @presets do
       interval = Connector.module(preset.connector).default_interval()
 
-      %Source{organization_id: id, interval_minutes: interval}
+      %Source{interval_minutes: interval}
       |> Map.merge(preset)
-      |> Repo.insert!(on_conflict: :nothing, conflict_target: [:organization_id, :name])
+      |> Repo.insert!(on_conflict: :nothing, conflict_target: [:name])
     end
 
     :ok
+  end
+
+  @doc """
+  Encrypts the secrets of every source with the current key, after that replaced `old_key`.
+
+  Changes nothing when neither key can read one of them.
+  """
+  @spec reencrypt_secrets(old_key :: String.t()) ::
+          {:ok, changed :: non_neg_integer()} | {:error, {:unreadable, source_name :: String.t()}}
+  def reencrypt_secrets(old_key) do
+    encrypted =
+      from s in Source,
+        where: not is_nil(s.secrets),
+        lock: "FOR UPDATE",
+        select: {s.id, s.name, type(s.secrets, :binary)}
+
+    Repo.transact(fn ->
+      results = encrypted |> Repo.all() |> Enum.map(&reencrypt(&1, old_key))
+      changed = Enum.count(results, &(&1 == :changed))
+      Enum.find(results, {:ok, changed}, &match?({:error, _}, &1))
+    end)
+  end
+
+  defp reencrypt({id, name, encrypted}, old_key) do
+    with :error <- EncryptedMap.decrypt(encrypted, EncryptedMap.key()),
+         {:ok, secrets} <- EncryptedMap.decrypt(encrypted, old_key) do
+      Repo.update_all(from(s in Source, where: s.id == ^id), set: [secrets: secrets])
+      :changed
+    else
+      {:ok, _readable} -> :unchanged
+      :error -> {:error, {:unreadable, name}}
+    end
   end
 
   @spec get(integer()) :: Source.t() | nil

@@ -6,7 +6,7 @@ defmodule Busybody.Accounts do
   import Ecto.Query, warn: false
   alias Busybody.Repo
 
-  alias Busybody.Accounts.{Organization, User, UserNotifier, UserToken}
+  alias Busybody.Accounts.{User, UserNotifier, UserToken}
 
   ## Database getters
 
@@ -60,13 +60,6 @@ defmodule Busybody.Accounts do
   """
   def get_user!(id), do: Repo.get!(User, id)
 
-  @doc "The organisation this instance belongs to. The first call creates it."
-  @spec organization() :: Organization.t()
-  def organization do
-    Repo.one(from o in Organization, order_by: o.id, limit: 1) ||
-      Repo.insert!(%Organization{name: "My organisation"})
-  end
-
   ## User registration
 
   @doc """
@@ -82,7 +75,7 @@ defmodule Busybody.Accounts do
 
   """
   def register_user(attrs) do
-    %User{organization_id: organization().id}
+    %User{}
     |> User.email_changeset(attrs)
     |> Repo.insert()
   end
