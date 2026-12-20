@@ -20,3 +20,9 @@ Choices the phase 1 spec left open. Newest first.
 - **International domains** are accepted only as punycode (`xn--`).
 - **Ingest speed** (2026-12-20, development Mac): 100,000 new IP addresses in about 30 seconds, in
   batches of 1,000, with the Erlang VM steady at about 90 MB. PostgreSQL's memory is not measured yet.
+- **Feeds**: Feodo Tracker and Spamhaus DROP are presets of the list connector, with IPsum (public
+  domain) as the extra free list. These three need no key and start enabled.
+- **URLhaus** reports only the URL, never its host. Much malware sits on shared hosts such as
+  GitHub, and blocking those would break the customer's network.
+- **No Broadway.** Feeds are pulled, and read lazily in batches, so a slow database slows the download.
+- **Stored keys** are encrypted with a key derived from `SECRET_KEY_BASE`. Changing it means entering them again.

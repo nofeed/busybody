@@ -1,0 +1,185 @@
+{
+  "query_status": "ok",
+  "data": [
+    {
+      "id": "2111116",
+      "ioc": "lsdsbhax.enbank.net",
+      "threat_type": "payload_delivery",
+      "threat_type_desc": "Indicator that identifies a malware distribution server (payload delivery)",
+      "ioc_type": "domain",
+      "ioc_type_desc": "Domain name that delivers a malware payload",
+      "malware": "js.clearfake",
+      "malware_printable": "ClearFake",
+      "malware_alias": null,
+      "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/js.clearfake",
+      "confidence_level": 100,
+      "is_compromised": false,
+      "first_seen": "2026-12-20 03:50:15 UTC",
+      "last_seen": null,
+      "reference": null,
+      "reporter": "anonymous",
+      "tags": [
+        "ClearFake",
+        "mac-0x68dc",
+        "macOS"
+      ]
+    },
+    {
+      "id": "2111112",
+      "ioc": "cdn.calculation-lab.co.kr",
+      "threat_type": "botnet_cc",
+      "threat_type_desc": "Indicator that identifies a botnet command&control server (C&C)",
+      "ioc_type": "domain",
+      "ioc_type_desc": "Domain that is used for botnet Command&control (C&C)",
+      "malware": "win.cobalt_strike",
+      "malware_printable": "Cobalt Strike",
+      "malware_alias": "Agentemis,BEACON,CobaltStrike,cobeacon",
+      "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/win.cobalt_strike",
+      "confidence_level": 75,
+      "is_compromised": false,
+      "first_seen": "2026-12-20 03:46:33 UTC",
+      "last_seen": null,
+      "reference": null,
+      "reporter": "abuse_ch",
+      "tags": [
+        "CobaltStrike",
+        "drb-ra",
+        "modat"
+      ]
+    },
+    {
+      "id": "2111119",
+      "ioc": "8.220.92.237:443",
+      "threat_type": "botnet_cc",
+      "threat_type_desc": "Indicator that identifies a botnet command&control server (C&C)",
+      "ioc_type": "ip:port",
+      "ioc_type_desc": "ip:port combination that is used for botnet Command&control (C&C)",
+      "malware": "unknown",
+      "malware_printable": "Unknown malware",
+      "malware_alias": null,
+      "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/unknown",
+      "confidence_level": 80,
+      "is_compromised": false,
+      "first_seen": "2026-12-20 03:54:11 UTC",
+      "last_seen": null,
+      "reference": "https://c2.fe80.network/finding/01a29195-eab8-7506-a71c-99204610a267",
+      "reporter": "fe80_network",
+      "tags": [
+        "AntiFox",
+        "antifox-console-gzip-teamserver"
+      ]
+    },
+    {
+      "id": "2111118",
+      "ioc": "43.110.69.248:443",
+      "threat_type": "botnet_cc",
+      "threat_type_desc": "Indicator that identifies a botnet command&control server (C&C)",
+      "ioc_type": "ip:port",
+      "ioc_type_desc": "ip:port combination that is used for botnet Command&control (C&C)",
+      "malware": "unknown",
+      "malware_printable": "Unknown malware",
+      "malware_alias": null,
+      "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/unknown",
+      "confidence_level": 80,
+      "is_compromised": false,
+      "first_seen": "2026-12-20 03:51:29 UTC",
+      "last_seen": null,
+      "reference": "https://c2.fe80.network/finding/01a29193-6e00-7326-8bab-d53453d9e65d",
+      "reporter": "fe80_network",
+      "tags": [
+        "AntiFox",
+        "antifox-console-gzip-teamserver"
+      ]
+    },
+    {
+      "id": "2111094",
+      "ioc": "43539accf68d5bfd66d8f38746fc4d58326afefc4d3a907cbb3368f711fcabe9",
+      "threat_type": "payload",
+      "threat_type_desc": "Indicator that identifies a malware sample (payload)",
+      "ioc_type": "sha256_hash",
+      "ioc_type_desc": "SHA256 hash of a malware sample (payload)",
+      "malware": "unknown_stealer",
+      "malware_printable": "Unknown Stealer",
+      "malware_alias": null,
+      "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/unknown_stealer",
+      "confidence_level": 95,
+      "is_compromised": false,
+      "first_seen": "2026-12-20 03:18:42 UTC",
+      "last_seen": null,
+      "reference": "https://blackfish-defended.com/feeds/",
+      "reporter": "Darkfibr",
+      "tags": [
+        "BlackfishSecurity",
+        "Darkfibr3",
+        "powershell",
+        "recon_stealer"
+      ]
+    },
+    {
+      "id": "2111095",
+      "ioc": "884b61366cd713cf56428f0af6a07242d9b43ffc406b2d4d43514195c5773c2f",
+      "threat_type": "payload",
+      "threat_type_desc": "Indicator that identifies a malware sample (payload)",
+      "ioc_type": "sha256_hash",
+      "ioc_type_desc": "SHA256 hash of a malware sample (payload)",
+      "malware": "unknown_rat",
+      "malware_printable": "Unknown RAT",
+      "malware_alias": null,
+      "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/unknown_rat",
+      "confidence_level": 97,
+      "is_compromised": false,
+      "first_seen": "2026-12-20 03:18:42 UTC",
+      "last_seen": null,
+      "reference": "https://blackfish-defended.com/feeds/",
+      "reporter": "Darkfibr",
+      "tags": [
+        "BlackfishSecurity",
+        "Darkfibr3",
+        "powershell",
+        "reverse_shell"
+      ]
+    },
+    {
+      "id": "2111117",
+      "ioc": "http://222.138.214.140:53621/i",
+      "threat_type": "payload_delivery",
+      "threat_type_desc": "Indicator that identifies a malware distribution server (payload delivery)",
+      "ioc_type": "url",
+      "ioc_type_desc": "URL that delivers a malware payload",
+      "malware": "elf.mozi",
+      "malware_printable": "Mozi",
+      "malware_alias": null,
+      "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/elf.mozi",
+      "confidence_level": 75,
+      "is_compromised": false,
+      "first_seen": "2026-12-20 03:51:02 UTC",
+      "last_seen": null,
+      "reference": null,
+      "reporter": "kistensteinabuse",
+      "tags": [
+        "telnet"
+      ]
+    },
+    {
+      "id": "2111111",
+      "ioc": "http://101.21.9.93:46552/i",
+      "threat_type": "payload_delivery",
+      "threat_type_desc": "Indicator that identifies a malware distribution server (payload delivery)",
+      "ioc_type": "url",
+      "ioc_type_desc": "URL that delivers a malware payload",
+      "malware": "elf.mozi",
+      "malware_printable": "Mozi",
+      "malware_alias": null,
+      "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/elf.mozi",
+      "confidence_level": 75,
+      "is_compromised": false,
+      "first_seen": "2026-12-20 03:46:03 UTC",
+      "last_seen": null,
+      "reference": null,
+      "reporter": "kistensteinabuse",
+      "tags": [
+        "telnet"
+      ]
+    }
+  ]
+}

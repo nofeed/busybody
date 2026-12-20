@@ -1,0 +1,236 @@
+defmodule Busybody.SourcesTest do
+  use Busybody.DataCase, async: true
+  use Oban.Testing, repo: Busybody.Repo
+
+  import Busybody.SourcesFixtures
+
+  alias Busybody.Intel.Observable
+  alias Busybody.Sources
+  alias Busybody.Sources.{FetchRun, FetchWorker, HTTP, Scheduler, Source}
+
+  @now ~U[2026-12-20 04:00:00.000000Z]
+
+  defp sample(name), do: File.read!("test/support/feeds/#{name}")
+
+  defp respond(status \\ 200, body),
+    do: Req.Test.stub(HTTP, &Plug.Conn.send_resp(&1, status, body))
+
+  defp abuse_ch(connector, attrs \\ %{}),
+    do: source_fixture(Map.merge(%{connector: connector, secrets: %{"auth_key" => "k"}}, attrs))
+
+  defp list(type),
+    do: source_fixture(%{config: %{"url" => "https://lists.example/a.txt", "type" => type}})
+
+  defp observable(value), do: Repo.get_by!(Observable, value: value)
+
+  describe "connectors, on samples of the real feeds" do
+    test "ThreatFox" do
+      respond(sample("threatfox.json"))
+      assert %{status: :ok, new: 8, rejected: 0} = Sources.fetch(abuse_ch("threatfox"), @now)
+
+      assert %{type: :ipv4, score: 80} = ip = observable("8.220.92.237")
+      assert [report] = Repo.preload(ip, :source_reports).source_reports
+      assert report.description == "Unknown malware botnet C2, port 443"
+      assert "AntiFox" in report.labels
+      assert report.last_seen == ~U[2026-12-20 03:54:11.000000Z]
+      assert report.raw["id"] == "2111119"
+
+      assert %{type: :domain, score: 100} = observable("lsdsbhax.enbank.net")
+      assert %{type: :url} = observable("http://222.138.214.140:53621/i")
+    end
+
+    test "ThreatFox asks for the days since its last fetch" do
+      test = self()
+
+      Req.Test.stub(HTTP, fn conn ->
+        assert Plug.Conn.get_req_header(conn, "auth-key") == ["k"]
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        send(test, {:days, JSON.decode!(body)["days"]})
+        Plug.Conn.send_resp(conn, 200, sample("threatfox.json"))
+      end)
+
+      source = abuse_ch("threatfox")
+      Sources.fetch(source, @now)
+      assert_received {:days, 7}
+
+      Sources.fetch(Sources.get(source.id), DateTime.add(@now, 15, :minute))
+      assert_received {:days, 1}
+
+      Sources.fetch(Sources.get(source.id), DateTime.add(@now, 50, :hour))
+      assert_received {:days, 3}
+    end
+
+    test "URLhaus reports the URL and not its shared host" do
+      respond(sample("urlhaus.json"))
+      assert %{status: :ok, new: 3} = Sources.fetch(abuse_ch("urlhaus"), @now)
+
+      assert observable("http://154.23.110.237:30116/.i").last_seen == @now
+      assert DateTime.before?(observable("http://46.184.160.248:62857/.i").last_seen, @now)
+      refute Repo.get_by(Observable, value: "raw.githubusercontent.com")
+    end
+
+    test "MalwareBazaar reports all three hashes of a sample" do
+      respond(sample("malwarebazaar.json"))
+      assert %{status: :ok, new: 6} = Sources.fetch(abuse_ch("malware_bazaar"), @now)
+      [with_family, without] = JSON.decode!(sample("malwarebazaar.json"))["data"]
+
+      assert [%{labels: ["Prometei" | _], description: "Prometei sample, elf"}] =
+               Repo.preload(observable(with_family["md5_hash"]), :source_reports).source_reports
+
+      assert [%{labels: ["sh"], description: "Malware sample, sh"}] =
+               Repo.preload(observable(without["sha256_hash"]), :source_reports).source_reports
+    end
+
+    test "Spamhaus DROP, with comments on lines of their own and after values" do
+      respond(sample("drop.txt"))
+      assert %{status: :ok, new: 5, rejected: 0} = Sources.fetch(list("ipv4_cidr"), @now)
+      assert %{type: :ipv4_cidr} = observable("1.10.16.0/20")
+    end
+
+    test "Feodo Tracker" do
+      respond(sample("feodo.txt"))
+      assert %{status: :ok, new: 5, rejected: 0} = Sources.fetch(list("ipv4"), @now)
+    end
+  end
+
+  test "a list keeps lines that arrive in pieces, and a last line without an end" do
+    Req.Test.stub(HTTP, fn conn ->
+      conn = Plug.Conn.send_chunked(conn, 200)
+
+      Enum.reduce(["8.8.", "8.8\r\n9.9.9.9\n1.1", ".1.1"], conn, fn piece, conn ->
+        {:ok, conn} = Plug.Conn.chunk(conn, piece)
+        conn
+      end)
+    end)
+
+    assert %{new: 3, rejected: 0} = Sources.fetch(list("ipv4"), @now)
+    for ip <- ["8.8.8.8", "9.9.9.9", "1.1.1.1"], do: assert(observable(ip))
+  end
+
+  test "records of an unknown shape are counted, and do not stop the rest" do
+    body = JSON.decode!(sample("threatfox.json"))
+    odd = [%{"ioc_type" => "telepathy"}, %{}]
+    respond(JSON.encode!(%{body | "data" => odd ++ body["data"]}))
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert %{status: :ok, new: 8, rejected: 2} = Sources.fetch(abuse_ch("threatfox"), @now)
+      end)
+
+    assert log =~ "2 records of an unknown shape"
+  end
+
+  describe "failures" do
+    test "a refused key" do
+      respond(401, ~s({"error": "Unauthorized"}))
+      source = abuse_ch("threatfox")
+      run = Sources.fetch(source, @now)
+
+      assert %{status: :failed, error: %{"reason" => "http_status", "detail" => 401}} = run
+      assert run.finished_at
+      assert %{failures: 1, next_fetch_at: next} = Sources.get(source.id)
+      assert next == run.retry_at
+    end
+
+    test "no key" do
+      source = abuse_ch("urlhaus", %{secrets: %{}})
+      assert %{status: :failed, error: %{"reason" => "missing_key"}} = Sources.fetch(source, @now)
+    end
+
+    test "an answer that is not what the API documents" do
+      for body <- ["<html>", ~s({"query_status": "illegal"}), ~s({"query_status": "ok"}), "[]"] do
+        respond(body)
+        run = Sources.fetch(abuse_ch("urlhaus"), @now)
+        assert %{status: :failed, error: %{"reason" => "unexpected_response"}} = run
+      end
+    end
+
+    test "no connection" do
+      Req.Test.stub(HTTP, &Req.Test.transport_error(&1, :econnrefused))
+      run = Sources.fetch(list("ipv4"), @now)
+      assert %{status: :failed, error: %{"reason" => "unreachable"}} = run
+    end
+
+    test "a rate limit is retried when the server says so" do
+      Req.Test.stub(HTTP, fn conn ->
+        conn |> Plug.Conn.put_resp_header("retry-after", "120") |> Plug.Conn.send_resp(429, "")
+      end)
+
+      assert %{status: :rate_limited, retry_at: retry_at} = Sources.fetch(list("ipv4"), @now)
+      assert_in_delta DateTime.diff(retry_at, DateTime.utc_now()), 120, 2
+    end
+
+    test "waits longer after each failure, up to a day, and starts over after a success" do
+      respond(500, "")
+      source = list("ipv4")
+
+      for {failures, minutes} <- [{0, 5}, {1, 10}, {3, 40}, {50, 1_440}] do
+        run = Sources.fetch(%{source | failures: failures}, @now)
+        assert_in_delta DateTime.diff(run.retry_at, DateTime.utc_now()), minutes * 60, 2
+      end
+
+      respond("8.8.8.8")
+      assert %{status: :ok} = Sources.fetch(Sources.get(source.id), @now)
+      assert %{failures: 0, next_fetch_at: next} = Sources.get(source.id)
+      assert next == DateTime.add(@now, 60, :minute)
+    end
+
+    test "a run that was cut short is closed by the next one" do
+      source = list("ipv4")
+      cut = Repo.insert!(%FetchRun{source_id: source.id, status: :running, started_at: @now})
+      respond("8.8.8.8")
+      Sources.fetch(source, @now)
+      assert %{status: :failed, error: %{"reason" => "interrupted"}} = Repo.reload!(cut)
+    end
+  end
+
+  describe "schedule" do
+    test "enqueues enabled sources that are due, once each" do
+      past = DateTime.add(DateTime.utc_now(), -1, :minute)
+      future = DateTime.add(DateTime.utc_now(), 1, :hour)
+      never = source_fixture(%{enabled: true})
+      due = source_fixture(%{enabled: true, next_fetch_at: past})
+      source_fixture(%{enabled: true, next_fetch_at: future})
+      source_fixture(%{enabled: false})
+
+      assert :ok = perform_job(Scheduler, %{})
+      assert :ok = perform_job(Scheduler, %{})
+
+      ids = for job <- all_enqueued(worker: FetchWorker), do: job.args["source_id"]
+      assert Enum.sort(ids) == Enum.sort([never.id, due.id])
+    end
+
+    test "the job fetches the source, and copes with one that is gone" do
+      respond("8.8.8.8")
+      source = list("ipv4")
+      assert :ok = perform_job(FetchWorker, %{source_id: source.id})
+      assert observable("8.8.8.8")
+      assert {:cancel, :source_deleted} = perform_job(FetchWorker, %{source_id: 0})
+    end
+  end
+
+  test "presets are installed once, and abuse.ch sources with terms start disabled" do
+    %{organization_id: id} = source_fixture()
+    organization = Repo.get!(Busybody.Accounts.Organization, id)
+    Sources.install_presets(organization)
+    Sources.install_presets(organization)
+
+    presets = Repo.all(from s in Source, where: s.organization_id == ^id and s.confidence != 80)
+    assert length(presets) == 5
+
+    assert Repo.all(
+             from s in Source,
+               where: s.organization_id == ^id and s.enabled,
+               order_by: s.name,
+               select: s.name
+           ) == ["Feodo Tracker", "IPsum", "Spamhaus DROP"]
+  end
+
+  test "secrets are encrypted in the database and hidden from inspect" do
+    source = abuse_ch("threatfox", %{secrets: %{"auth_key" => "very secret"}})
+    query = from s in "sources", where: s.id == ^source.id, select: s.secrets
+    refute Repo.one!(query) =~ "very secret"
+    assert Sources.get(source.id).secrets == %{"auth_key" => "very secret"}
+    refute inspect(source) =~ "very secret"
+  end
+end

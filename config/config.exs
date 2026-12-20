@@ -24,6 +24,15 @@ config :busybody,
   ecto_repos: [Busybody.Repo],
   generators: [timestamp_type: :utc_datetime]
 
+# The scheduler looks for due sources every minute; a failed fetch is retried by it, not by Oban.
+config :busybody, Oban,
+  repo: Busybody.Repo,
+  queues: [fetch: 2, default: 2],
+  plugins: [
+    {Oban.Plugins.Pruner, max_age: 86_400},
+    {Oban.Plugins.Cron, crontab: [{"* * * * *", Busybody.Sources.Scheduler}]}
+  ]
+
 config :busybody, :extractor, Busybody.Extractor.Simple
 
 # Configure the endpoint

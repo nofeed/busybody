@@ -1,0 +1,71 @@
+{
+  "query_status": "ok",
+  "urls": [
+    {
+      "id": 4240711,
+      "urlhaus_reference": "https://urlhaus.abuse.ch/url/4240711/",
+      "url": "https://raw.githubusercontent.com/sardarit-bd/sierrahilbun/refs/heads/main/.vscode/ini",
+      "url_status": "online",
+      "host": "raw.githubusercontent.com",
+      "date_added": "2026-12-20 03:55:06 UTC",
+      "threat": "malware_download",
+      "blacklists": {
+        "spamhaus_dbl": "not listed",
+        "surbl": "not listed"
+      },
+      "reporter": "wristhulk",
+      "larted": "false",
+      "tags": [
+        "DEVPOPPER",
+        "github",
+        "js",
+        "PolinRider",
+        "VSCode"
+      ]
+    },
+    {
+      "id": 4240710,
+      "urlhaus_reference": "https://urlhaus.abuse.ch/url/4240710/",
+      "url": "http://154.23.110.237:30116/.i",
+      "url_status": "online",
+      "host": "154.23.110.237",
+      "date_added": "2026-12-20 03:54:11 UTC",
+      "threat": "malware_download",
+      "blacklists": {
+        "spamhaus_dbl": "not listed",
+        "surbl": "not listed"
+      },
+      "reporter": "ishmaildev",
+      "larted": "true",
+      "tags": [
+        "arm",
+        "elf",
+        "hajime",
+        "honeypot",
+        "telnet"
+      ]
+    },
+    {
+      "id": 4240705,
+      "urlhaus_reference": "https://urlhaus.abuse.ch/url/4240705/",
+      "url": "http://46.184.160.248:62857/.i",
+      "url_status": "offline",
+      "host": "46.184.160.248",
+      "date_added": "2026-12-20 03:54:07 UTC",
+      "threat": "malware_download",
+      "blacklists": {
+        "spamhaus_dbl": "not listed",
+        "surbl": "not listed"
+      },
+      "reporter": "ishmaildev",
+      "larted": "false",
+      "tags": [
+        "arm",
+        "elf",
+        "hajime",
+        "honeypot",
+        "telnet"
+      ]
+    }
+  ]
+}

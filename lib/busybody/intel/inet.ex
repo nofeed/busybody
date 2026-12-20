@@ -1,5 +1,5 @@
 defmodule Busybody.Intel.Inet do
-  @moduledoc "The PostgreSQL `inet` type, written as `\"1.2.3.4\"` or `\"1.2.3.0/24\"`."
+  @moduledoc "The PostgreSQL `inet` type: an address such as 1.2.3.4 or a network such as 1.2.3.0/24."
 
   use Ecto.Type
 
