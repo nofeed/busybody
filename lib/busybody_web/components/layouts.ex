@@ -47,6 +47,12 @@ defmodule BusybodyWeb.Layouts do
           <.link navigate={~p"/"} class="rounded-lg px-3 py-2 hover:bg-gray-700 hover:text-white">
             Search
           </.link>
+          <.link
+            navigate={~p"/blocklists"}
+            class="rounded-lg px-3 py-2 hover:bg-gray-700 hover:text-white"
+          >
+            Blocklists
+          </.link>
           <span class="ml-auto">{@current_scope.user.email}</span>
           <.link navigate={~p"/users/settings"} class="hover:text-white">Settings</.link>
           <.link href={~p"/users/log-out"} method="delete" class="hover:text-white">Log out</.link>

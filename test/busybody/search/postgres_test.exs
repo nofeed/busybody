@@ -1,5 +1,6 @@
 defmodule Busybody.Search.PostgresTest do
-  use Busybody.DataCase, async: true
+  # Not async: a test keeps its rows locked until it ends, and others store the same addresses.
+  use Busybody.DataCase, async: false
 
   import Busybody.SourcesFixtures
 

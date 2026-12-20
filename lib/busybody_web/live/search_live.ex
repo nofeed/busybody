@@ -6,6 +6,7 @@ defmodule BusybodyWeb.SearchLive do
   import BusybodyWeb.IndicatorComponents
 
   alias Busybody.{Extractor, Search}
+  alias Busybody.Intel.Indicator
 
   # Web servers and proxies refuse addresses longer than about 8 kB.
   @max_address 7_500
@@ -46,8 +47,21 @@ defmodule BusybodyWeb.SearchLive do
 
       <div :if={@matches != []} class="mt-8 grid gap-8 lg:grid-cols-[14rem_1fr]">
         <form id="search-filters" phx-change="filter" class="space-y-6">
-          <.filter title="Type" name="types[]" options={@type_options} checked={@types} />
-          <.filter title="Verdict" name="verdicts[]" options={@verdict_options} checked={@verdicts} />
+          <.checkbox_group title="Type" name="types[]" options={@type_options} checked={@types} />
+          <.checkbox_group
+            title="Verdict"
+            name="verdicts[]"
+            options={@verdict_options}
+            checked={@verdicts}
+          />
+          <.link
+            :if={@blocklist_filter}
+            id="save-as-blocklist"
+            navigate={~p"/blocklists/new?#{@blocklist_filter}"}
+            class="text-blue-700 hover:underline"
+          >
+            Save as blocklist…
+          </.link>
         </form>
 
         <div class="min-w-0 space-y-10">
@@ -102,33 +116,6 @@ defmodule BusybodyWeb.SearchLive do
         </div>
       </div>
     </Layouts.app>
-    """
-  end
-
-  attr :title, :string, required: true
-  attr :name, :string, required: true
-  attr :options, :list, required: true
-  attr :checked, :list, required: true
-
-  defp filter(assigns) do
-    ~H"""
-    <fieldset>
-      <legend class="mb-2 text-sm font-semibold text-gray-600">{@title}</legend>
-      <label
-        :for={{value, label, count} <- @options}
-        class="flex cursor-pointer items-center gap-3 py-1"
-      >
-        <input
-          type="checkbox"
-          name={@name}
-          value={value}
-          checked={value in @checked}
-          class="size-4 accent-blue-700"
-        />
-        <span class="grow">{label}</span>
-        <span class="text-gray-500">{count}</span>
-      </label>
-    </fieldset>
     """
   end
 
@@ -204,9 +191,17 @@ defmodule BusybodyWeb.SearchLive do
     socket
     |> assign(type_options: type_options, verdict_options: verdict_options)
     |> assign(types: types, verdicts: verdicts)
+    |> assign(blocklist_filter: blocklist_filter(types, verdicts))
     |> assign(known_count: length(known), missing_count: length(missing))
     |> stream(:known, known, reset: true)
     |> stream(:missing, missing, reset: true)
+  end
+
+  # The verdicts decide, so the lowest score is 0. Values that are not in our data have no verdict.
+  defp blocklist_filter(type_labels, verdicts) do
+    types = for type <- Indicator.types(), type_label(type) in type_labels, do: type
+    verdicts = for verdict <- @verdicts, to_string(verdict) in verdicts, do: verdict
+    if types != [] and verdicts != [], do: %{types: types, verdicts: verdicts, min_score: 0}
   end
 
   defp type_options(known, missing) do

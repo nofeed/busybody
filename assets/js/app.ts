@@ -5,13 +5,14 @@ import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/busybody"
 import topbar from "../vendor/topbar"
+import {Copy} from "./copy"
 import {LocalTime} from "./local_time"
 
 const csrfToken = document.querySelector<HTMLMetaElement>("meta[name='csrf-token']")!.content
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, LocalTime},
+  hooks: {...colocatedHooks, Copy, LocalTime},
 })
 
 // Show progress bar on live navigation and form submits

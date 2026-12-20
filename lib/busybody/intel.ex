@@ -3,7 +3,9 @@ defmodule Busybody.Intel do
 
   import Ecto.Query
 
-  alias Busybody.Intel.{Indicator, Inet, Observable, Score, SourceReport, TLP}
+  alias Busybody.Accounts.Scope
+  alias Busybody.Audit
+  alias Busybody.Intel.{FalsePositive, Indicator, Inet, Observable, Score, SourceReport, TLP}
   alias Busybody.Repo
   alias Busybody.Sources.Source
 
@@ -97,6 +99,81 @@ defmodule Busybody.Intel do
     for day <- Date.range(first, today), do: Map.get(counts, day, 0)
   end
 
+  @doc "The organisation's decision that the observable is harmless, with who took it, or nil."
+  @spec get_false_positive(Scope.t(), Observable.t()) :: FalsePositive.t() | nil
+  def get_false_positive(%Scope{} = scope, %Observable{} = observable),
+    do: scope |> false_positive(observable) |> Repo.one() |> Repo.preload(:user)
+
+  @doc "Takes the observable off every blocklist of the organisation."
+  @spec mark_false_positive(Scope.t(), Observable.t()) :: :ok
+  def mark_false_positive(%Scope{user: user} = scope, %Observable{} = observable) do
+    change_false_positive(scope, observable, "false_positive.mark", fn ->
+      Repo.insert_all(
+        FalsePositive,
+        [
+          %{
+            organization_id: user.organization_id,
+            observable_id: observable.id,
+            user_id: user.id,
+            inserted_at: DateTime.utc_now()
+          }
+        ],
+        on_conflict: :nothing
+      )
+    end)
+  end
+
+  @spec unmark_false_positive(Scope.t(), Observable.t()) :: :ok
+  def unmark_false_positive(%Scope{} = scope, %Observable{} = observable) do
+    change_false_positive(scope, observable, "false_positive.unmark", fn ->
+      scope |> false_positive(observable) |> Repo.delete_all()
+    end)
+  end
+
+  defp false_positive(%Scope{user: user}, observable) do
+    from f in FalsePositive,
+      where: f.organization_id == ^user.organization_id and f.observable_id == ^observable.id
+  end
+
+  # A repeated click changes nothing, and is not recorded.
+  defp change_false_positive(scope, observable, action, change) do
+    {:ok, :ok} =
+      Repo.transact(fn ->
+        with {1, _} <- change.(), do: Audit.log!(scope, action, observable.value)
+        {:ok, :ok}
+      end)
+
+    :ok
+  end
+
+  @doc """
+  Scores every observable again, because reports lose weight as they age.
+
+  It skips rows that a fetch has locked: the fetch is scoring them, and waiting could deadlock.
+  """
+  @spec rescore(DateTime.t()) :: :ok
+  def rescore(now), do: rescore(0, now)
+
+  defp rescore(last_id, now) do
+    {:ok, ids} =
+      Repo.transact(fn ->
+        ids =
+          Repo.all(
+            from o in Observable,
+              where: o.id > ^last_id and (o.expires_at > ^now or o.score > 0),
+              order_by: o.id,
+              limit: @batch_size,
+              lock: "FOR UPDATE SKIP LOCKED",
+              select: o.id
+          )
+
+        score(ids, now)
+        {:ok, ids}
+      end)
+
+    if ids == [], do: :ok, else: ids |> List.last() |> rescore(now)
+  end
+
   defp ingest_batch(source, batch, now) do
     valid = Enum.flat_map(batch, &validate/1)
     # The order keeps two sources that share values from deadlocking.
@@ -172,10 +249,12 @@ defmodule Busybody.Intel do
     Map.new(observables, &{{&1.type, &1.value}, &1.id})
   end
 
-  defp ip(type, value) when type in [:ipv4, :ipv6, :ipv4_cidr, :ipv6_cidr],
+  @doc "The address or network of a normalised value, and nil for the other types."
+  @spec ip(Indicator.type(), String.t()) :: Postgrex.INET.t() | nil
+  def ip(type, value) when type in [:ipv4, :ipv6, :ipv4_cidr, :ipv6_cidr],
     do: Ecto.Type.cast!(Inet, value)
 
-  defp ip(_type, _value), do: nil
+  def ip(_type, _value), do: nil
 
   defp report(source, entry, observable_id, previous, now) do
     seen_at = seen_at(entry, now)
