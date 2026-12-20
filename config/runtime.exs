@@ -77,6 +77,8 @@ if config_env() == :prod do
 
   config :busybody, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
+  config :busybody, :secret_key_base, secret_key_base
+
   config :busybody, BusybodyWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
     http: [

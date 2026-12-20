@@ -1,0 +1,71 @@
+defmodule BusybodyWeb.IndicatorLiveTest do
+  use BusybodyWeb.ConnCase, async: true
+
+  import Busybody.SourcesFixtures
+  import Phoenix.LiveViewTest
+
+  alias Busybody.Intel
+  alias Busybody.Intel.Observable
+  alias Busybody.Repo
+
+  defp ingest(source, attrs, days_ago \\ 0) do
+    seen = DateTime.add(DateTime.utc_now(), -days_ago, :day)
+    entry = Map.merge(%{type: :ipv4, value: "8.8.8.8", raw: %{}}, attrs)
+    Intel.ingest(source, [entry], seen)
+    Repo.get_by!(Observable, value: "8.8.8.8")
+  end
+
+  test "needs a signed-in user", %{conn: conn} do
+    observable = ingest(source_fixture(), %{})
+
+    assert {:error, {:redirect, %{to: "/users/log-in"}}} =
+             live(conn, ~p"/indicators/#{observable}")
+  end
+
+  describe "signed in" do
+    setup :register_and_log_in_user
+
+    test "explains the score and shows what each source says", %{conn: conn} do
+      ingest(source_fixture(%{name: "List", confidence: 50, tlp: :green}), %{})
+
+      observable =
+        ingest(source_fixture(%{name: "ThreatFox", confidence: 75}), %{
+          description: "AsyncRAT botnet C2, port 6606"
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+
+      assert has_element?(view, "#verdict", "85")
+      assert has_element?(view, "#verdict", "Malicious")
+      assert has_element?(view, "#verdict li", "ThreatFox reports it with confidence 75")
+      assert has_element?(view, "#verdict li", "1 more source reports it: +10")
+      assert has_element?(view, "#source-reports tr:first-child", "AsyncRAT botnet C2, port 6606")
+      assert has_element?(view, "#source-reports tr:last-child", "TLP:GREEN")
+
+      assert has_element?(
+               view,
+               "#reports-chart[aria-label='Reports per day: 2 in the last 60 days']"
+             )
+    end
+
+    test "says when every report has expired", %{conn: conn} do
+      observable = ingest(source_fixture(), %{}, 40)
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+
+      assert has_element?(view, "#verdict", "Unknown")
+      assert has_element?(view, "#verdict li", "Every report about it has expired")
+    end
+
+    test "an unknown indicator is not found", %{conn: conn} do
+      assert_raise Ecto.NoResultsError, fn -> live(conn, ~p"/indicators/0") end
+    end
+  end
+
+  test "counts reports for each day, up to today" do
+    source = source_fixture()
+    for days_ago <- [0, 2, 2, 70], do: ingest(source, %{}, days_ago)
+    observable = ingest(source_fixture(), %{}, 2)
+
+    assert Intel.reports_per_day(observable, Date.utc_today(), 4) == [0, 2, 0, 1]
+  end
+end
