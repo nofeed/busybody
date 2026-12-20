@@ -116,9 +116,8 @@ defmodule Busybody.Intel.Indicator do
   @spec classify(String.t()) :: {:ok, type(), String.t()} | {:error, :invalid}
   def classify(value) do
     Enum.find_value(@types, {:error, :invalid}, fn type ->
-      with {:ok, normal} <- normalise(type, value) do
-        {:ok, type, normal}
-      else
+      case normalise(type, value) do
+        {:ok, normal} -> {:ok, type, normal}
         {:error, :invalid} -> nil
       end
     end)

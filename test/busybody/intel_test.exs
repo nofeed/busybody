@@ -1,0 +1,111 @@
+defmodule Busybody.IntelTest do
+  use Busybody.DataCase, async: true
+
+  import Busybody.SourcesFixtures
+
+  alias Busybody.Intel
+  alias Busybody.Intel.{Observable, SourceReport}
+
+  @now ~U[2026-12-20 12:00:00.000000Z]
+
+  defp entry(type, value, attrs \\ %{}),
+    do: Map.merge(%{type: type, value: value, raw: %{"v" => value}}, attrs)
+
+  defp days(time, days), do: DateTime.add(time, days, :day)
+
+  test "stores an entry with the source's defaults" do
+    source = source_fixture(%{confidence: 75, tlp: :green})
+
+    assert Intel.ingest(source, [entry(:domain, "EVIL.com")], @now) ==
+             %{new: 1, updated: 0, unchanged: 0, rejected: 0}
+
+    assert [observable] = Repo.all(Observable)
+    expires_at = days(@now, 90)
+
+    assert %{
+             type: :domain,
+             value: "evil.com",
+             ip: nil,
+             score: 75,
+             verdict: :malicious,
+             tlp: :green,
+             first_seen: @now,
+             last_seen: @now,
+             expires_at: ^expires_at
+           } = observable
+
+    assert [%{confidence: 75, raw: %{"v" => "EVIL.com"}}] = Repo.all(SourceReport)
+  end
+
+  test "each kind of indicator has its own time to live, unless the source sets one" do
+    entries = [entry(:ipv4, "8.8.8.8"), entry(:md5, String.duplicate("a", 32))]
+    Intel.ingest(source_fixture(), entries, @now)
+
+    assert Repo.all(from o in Observable, order_by: o.type, select: o.expires_at) ==
+             [days(@now, 30), days(@now, 365)]
+
+    Intel.ingest(source_fixture(%{ttl_days: 2}), [entry(:ipv4, "9.9.9.9")], @now)
+    assert Repo.get_by!(Observable, value: "9.9.9.9").expires_at == days(@now, 2)
+  end
+
+  test "counts invalid and non-public values as rejected" do
+    entries = [entry(:ipv4, "10.0.0.1"), entry(:ipv4, "nope"), entry(:ipv4, "8.8.8.8")]
+    assert %{new: 1, rejected: 2} = Intel.ingest(source_fixture(), entries, @now)
+  end
+
+  test "tells confirmed reports from changed ones, and keeps the whole period" do
+    source = source_fixture()
+    Intel.ingest(source, [entry(:ipv4, "8.8.8.8"), entry(:ipv4, "9.9.9.9")], @now)
+    later = days(@now, 3)
+
+    entries = [entry(:ipv4, "8.8.8.8"), entry(:ipv4, "9.9.9.9", %{labels: ["asyncrat"]})]
+
+    assert Intel.ingest(source, entries, later) ==
+             %{new: 0, updated: 1, unchanged: 1, rejected: 0}
+
+    assert %{first_seen: @now, last_seen: ^later} = Repo.get_by!(Observable, value: "8.8.8.8")
+    assert Repo.aggregate(SourceReport, :count) == 2
+    assert Repo.aggregate("report_days", :count) == 4
+  end
+
+  test "an older sighting does not move last seen back" do
+    source = source_fixture()
+    Intel.ingest(source, [entry(:ipv4, "8.8.8.8")], @now)
+    old = days(@now, -5)
+    Intel.ingest(source, [entry(:ipv4, "8.8.8.8", %{last_seen: old})], @now)
+    assert %{first_seen: ^old, last_seen: @now} = Repo.one!(Observable)
+
+    assert Repo.all(from d in "report_days", order_by: d.day, select: d.day) ==
+             [~D[2026-12-15], ~D[2026-12-20]]
+  end
+
+  test "a second source raises the score and the strictest marking wins" do
+    Intel.ingest(source_fixture(%{confidence: 60}), [entry(:ipv4, "8.8.8.8")], @now)
+
+    assert %{new: 1} =
+             Intel.ingest(
+               source_fixture(%{confidence: 50, tlp: :amber}),
+               [entry(:ipv4, "8.8.8.8")],
+               @now
+             )
+
+    assert %{score: 70, verdict: :malicious, tlp: :amber} = Repo.one!(Observable)
+  end
+
+  test "a value repeated in one feed is stored once" do
+    entries = [entry(:domain, "evil.com"), entry(:domain, "EVIL.com.")]
+    assert %{new: 1, rejected: 0} = Intel.ingest(source_fixture(), entries, @now)
+  end
+
+  test "reads entries in batches" do
+    entries = Stream.map(1..2_500, &entry(:domain, "d#{&1}.com"))
+    assert %{new: 2_500} = Intel.ingest(source_fixture(), entries, @now)
+  end
+
+  test "PostgreSQL finds an address inside a stored network" do
+    Intel.ingest(source_fixture(), [entry(:ipv4_cidr, "1.10.16.0/20")], @now)
+    {:ok, ip} = Ecto.Type.cast(Busybody.Intel.Inet, "1.10.17.5")
+    query = from o in Observable, where: fragment("? >>= ?", o.ip, type(^ip, o.ip))
+    assert [%{value: "1.10.16.0/20"}] = Repo.all(query)
+  end
+end
