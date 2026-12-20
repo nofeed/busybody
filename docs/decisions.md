@@ -30,3 +30,13 @@ Choices the phase 1 spec left open. Newest first.
   7,500 characters, because servers and proxies refuse longer addresses.
 - **Pages score again when they are shown**, because the stored score is from the last report.
 - **Times** are formatted by the browser, which knows its time zone. The server needs no time zone data.
+- **Blocklist tokens are shown once**, because only their hash is stored. "Copy URL" later gives the
+  address without the token.
+- **Blocklists prefer missing a threat to breaking a network.** An excluded address also keeps out
+  networks that overlap it, and a false positive keeps out networks that contain it.
+- **Scores are stored again every six hours**, because blocklists filter on the stored score.
+- **`ETag` is a digest of the list.** `If-Modified-Since` is ignored: a value that expires changes the
+  list without changing any date.
+- **Pulls** keep the last time for each user agent, not a row for every request.
+- **Speed**: a list of all 36,500 indicators takes about 0.15 s, and about 5 s with 500 false positives
+  and 500 excludes.

@@ -5,7 +5,7 @@ defmodule BusybodyWeb.IndicatorLive do
 
   import BusybodyWeb.IndicatorComponents
 
-  alias Busybody.Intel
+  alias Busybody.{Blocklists, Intel}
 
   @chart_days 60
 
@@ -19,10 +19,59 @@ defmodule BusybodyWeb.IndicatorLive do
       </nav>
 
       <div class="rounded-xl border border-gray-200 bg-white p-6 sm:p-8">
-        <h1 id="indicator-value" class="break-all font-mono text-2xl font-semibold sm:text-4xl">
-          {@observable.value}
-        </h1>
-        <p class="mt-1 text-gray-600">{type_label(@observable.type)}</p>
+        <div class="flex flex-wrap items-start justify-between gap-6">
+          <div class="min-w-0">
+            <h1 id="indicator-value" class="break-all font-mono text-2xl font-semibold sm:text-4xl">
+              {@observable.value}
+            </h1>
+            <p class="mt-1 text-gray-600">{type_label(@observable.type)}</p>
+          </div>
+          <div class="flex flex-wrap items-start gap-3">
+            <.form
+              :if={@blocklists != [] and !@false_positive}
+              for={@add_form}
+              id="add-to-blocklist"
+              phx-submit="add_to_blocklist"
+              class="flex items-start gap-2"
+            >
+              <.input
+                field={@add_form[:blocklist_id]}
+                type="select"
+                aria-label="Blocklist"
+                options={for blocklist <- @blocklists, do: {blocklist.name, blocklist.id}}
+              />
+              <.button variant="primary" phx-disable-with="Adding…">Add to blocklist</.button>
+            </.form>
+            <.button
+              :if={!@false_positive}
+              id="mark-false-positive"
+              phx-click="mark_false_positive"
+              phx-disable-with="Marking…"
+            >
+              Mark false positive
+            </.button>
+          </div>
+        </div>
+
+        <div
+          :if={@false_positive}
+          id="false-positive"
+          class="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-green-50 p-4 text-green-900"
+        >
+          <p>
+            <strong>False positive.</strong>
+            {marked_by(@false_positive)} on
+            <.local_time id="marked-at" at={@false_positive.inserted_at} format="date" />. It is off
+            every blocklist, and so is any network that contains it.
+          </p>
+          <.button
+            id="unmark-false-positive"
+            phx-click="unmark_false_positive"
+            phx-disable-with="Undoing…"
+          >
+            Undo
+          </.button>
+        </div>
 
         <div class="mt-6 grid gap-8 lg:grid-cols-[2fr_3fr]">
           <div id="verdict" class={["rounded-xl p-6", verdict_class(@observable.verdict)]}>
@@ -51,6 +100,17 @@ defmodule BusybodyWeb.IndicatorLive do
               <.fact title="Marking">
                 <span class="rounded bg-gray-900 px-2 py-1 text-sm text-white">
                   {tlp_label(@observable.tlp)}
+                </span>
+              </.fact>
+              <.fact title="On blocklists">
+                <span id="on-blocklists">
+                  <%= for blocklist <- @on_blocklists do %>
+                    <.link
+                      navigate={~p"/blocklists/#{blocklist}"}
+                      class="block text-blue-700 hover:underline"
+                    >{blocklist.name}</.link>
+                  <% end %>
+                  <span :if={@on_blocklists == []} class="font-normal text-gray-500">None</span>
                 </span>
               </.fact>
             </dl>
@@ -96,13 +156,52 @@ defmodule BusybodyWeb.IndicatorLive do
     [{observable, reasons}] = Intel.assess([Intel.get_observable!(id)], now)
 
     {:ok,
-     assign(socket,
+     socket
+     |> assign(
        page_title: observable.value,
        observable: observable,
        reasons: reasons,
-       days: Intel.reports_per_day(observable, DateTime.to_date(now), @chart_days)
-     )}
+       days: Intel.reports_per_day(observable, DateTime.to_date(now), @chart_days),
+       blocklists: Blocklists.list(socket.assigns.current_scope),
+       add_form: to_form(%{}, as: "add")
+     )
+     |> load_decisions()}
   end
+
+  defp load_decisions(socket) do
+    %{current_scope: scope, observable: observable} = socket.assigns
+
+    assign(socket,
+      false_positive: Intel.get_false_positive(scope, observable),
+      on_blocklists: Blocklists.list_with(scope, observable, DateTime.utc_now())
+    )
+  end
+
+  @impl true
+  def handle_event("mark_false_positive", _params, socket) do
+    :ok = Intel.mark_false_positive(socket.assigns.current_scope, socket.assigns.observable)
+    {:noreply, socket |> clear_flash() |> load_decisions()}
+  end
+
+  def handle_event("unmark_false_positive", _params, socket) do
+    :ok = Intel.unmark_false_positive(socket.assigns.current_scope, socket.assigns.observable)
+    {:noreply, load_decisions(socket)}
+  end
+
+  def handle_event("add_to_blocklist", %{"add" => %{"blocklist_id" => id}}, socket) do
+    %{current_scope: scope, observable: observable} = socket.assigns
+    blocklist = Blocklists.get!(scope, id)
+    entry = Map.take(observable, [:type, :value])
+
+    # Only public values are ever stored as observables.
+    :ok = Blocklists.put_entries(scope, blocklist, :include, [entry])
+
+    {:noreply,
+     socket |> put_flash(:info, "It is now always on #{blocklist.name}.") |> load_decisions()}
+  end
+
+  defp marked_by(%{user: %{email: email}}), do: "Marked by #{email}"
+  defp marked_by(%{user: nil}), do: "Marked by a deleted user"
 
   defp verdict_class(:malicious), do: "bg-red-50 text-red-900"
   defp verdict_class(:suspicious), do: "bg-amber-50 text-amber-900"

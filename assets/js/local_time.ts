@@ -16,9 +16,23 @@ function formatRelative(time: Date): string {
   return relative.format(Math.trunc(days / 30), "month")
 }
 
+function formatAgo(time: Date): string {
+  const minutes = Math.round((time.getTime() - Date.now()) / 60_000)
+  if (minutes > -1) return "just now"
+  if (minutes > -60) return relative.format(minutes, "minute")
+  if (minutes > -1_440) return relative.format(Math.trunc(minutes / 60), "hour")
+  return formatRelative(time)
+}
+
+const formats: Record<string, (time: Date) => string> = {
+  date: time => date.format(time),
+  relative: formatRelative,
+  ago: formatAgo,
+}
+
 function show(el: HTMLTimeElement) {
   const time = new Date(el.dateTime)
-  el.textContent = el.dataset.format === "relative" ? formatRelative(time) : date.format(time)
+  el.textContent = formats[el.dataset.format!](time)
   el.title = time.toLocaleString()
 }
 

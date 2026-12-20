@@ -1,0 +1,244 @@
+defmodule Busybody.BlocklistsTest do
+  # Not async: a test keeps its rows locked until it ends, and others store the same addresses.
+  use Busybody.DataCase, async: false
+
+  import Busybody.AccountsFixtures
+  import Busybody.BlocklistsFixtures
+  import Busybody.SourcesFixtures
+
+  alias Busybody.Accounts.{Organization, Scope}
+  alias Busybody.Audit.Event
+  alias Busybody.{Blocklists, Extractor, Intel}
+  alias Busybody.Intel.Observable
+
+  @now ~U[2026-12-20 12:00:00.000000Z]
+  @all_types Busybody.Intel.Indicator.types()
+
+  setup do
+    %{scope: user_scope_fixture()}
+  end
+
+  defp ingest(value, attrs \\ %{}, source \\ source_fixture(%{confidence: 90})) do
+    [%{type: type, value: value}] = Extractor.extract(value)
+    Intel.ingest(source, [Map.merge(%{type: type, value: value, raw: %{}}, attrs)], @now)
+    Repo.get_by!(Observable, type: type, value: value)
+  end
+
+  defp values(blocklist, now \\ @now) do
+    blocklist
+    |> Blocklists.reduce_while(now, [], fn rows, acc -> {:cont, acc ++ rows} end)
+    |> Enum.map(& &1.value)
+  end
+
+  defp put(scope, blocklist, kind, text),
+    do: Blocklists.put_entries(scope, blocklist, kind, Extractor.extract(text))
+
+  defp actions, do: Repo.all(from e in Event, order_by: e.id, select: {e.action, e.subject})
+
+  describe "the filter" do
+    test "selects by type, verdict and score", %{scope: scope} do
+      ingest("8.8.8.8")
+      ingest("9.9.9.9", %{confidence: 60})
+      ingest("evil.com")
+
+      {default, _} = blocklist_fixture(scope)
+      assert values(default) == ["8.8.8.8"]
+
+      {domains, _} = blocklist_fixture(scope, %{types: [:domain]})
+      assert values(domains) == ["evil.com"]
+
+      {suspicious, _} = blocklist_fixture(scope, %{verdicts: [:suspicious], min_score: 50})
+      assert values(suspicious) == ["9.9.9.9"]
+
+      {high, _} = blocklist_fixture(scope, %{min_score: 95})
+      assert values(high) == []
+      assert Blocklists.count(default, @now) == 1
+    end
+
+    test "selects by label, in any case, from reports that still count", %{scope: scope} do
+      {blocklist, _} = blocklist_fixture(scope, %{labels: ["asyncrat"]})
+      ingest("8.8.8.8", %{labels: ["AsyncRAT", "c2"]})
+      ingest("8.8.4.4", %{labels: ["Emotet"]})
+      ingest("9.9.9.9", %{labels: ["AsyncRAT"]}, source_fixture(%{confidence: 90, ttl_days: 1}))
+      ingest("9.9.9.9")
+
+      assert values(blocklist) == ["8.8.8.8", "9.9.9.9"]
+      assert values(blocklist, DateTime.add(@now, 2, :day)) == ["8.8.8.8"]
+    end
+
+    test "leaves out what is marked more strictly", %{scope: scope} do
+      ingest("8.8.8.8", %{tlp: :amber})
+      {green, _} = blocklist_fixture(scope)
+      {amber, _} = blocklist_fixture(scope, %{max_tlp: :amber})
+
+      assert values(green) == []
+      assert values(amber) == ["8.8.8.8"]
+    end
+
+    test "leaves out what has expired", %{scope: scope} do
+      ingest("8.8.8.8")
+      {blocklist, _} = blocklist_fixture(scope)
+      assert values(blocklist, DateTime.add(@now, 29, :day)) == ["8.8.8.8"]
+      assert values(blocklist, DateTime.add(@now, 30, :day)) == []
+    end
+
+    test "follows scores down as reports age", %{scope: scope} do
+      ingest("8.8.8.8")
+      {blocklist, _} = blocklist_fixture(scope)
+      later = DateTime.add(@now, 20, :day)
+
+      assert Intel.rescore(later) == :ok
+      assert Repo.get_by!(Observable, value: "8.8.8.8").score == 60
+      assert values(blocklist, later) == []
+
+      assert Intel.rescore(DateTime.add(@now, 31, :day)) == :ok
+      assert %{score: 0, verdict: :unknown} = Repo.get_by!(Observable, value: "8.8.8.8")
+    end
+  end
+
+  describe "manual entries" do
+    test "includes are listed whatever the filter says, once", %{scope: scope} do
+      ingest("8.8.8.8")
+      {blocklist, _} = blocklist_fixture(scope)
+      assert put(scope, blocklist, :include, "8.8.8.8 other.com") == :ok
+      assert values(blocklist) == ["other.com", "8.8.8.8"]
+    end
+
+    test "private and reserved addresses cannot be included", %{scope: scope} do
+      {blocklist, _} = blocklist_fixture(scope)
+
+      assert put(scope, blocklist, :include, "8.8.8.8 10.0.0.1") ==
+               {:error, {:not_public, "10.0.0.1"}}
+
+      assert put(scope, blocklist, :include, "0.0.0.0/0") == {:error, {:not_public, "0.0.0.0/0"}}
+      assert values(blocklist) == []
+    end
+
+    test "an exclude keeps out the value and every network that overlaps it", %{scope: scope} do
+      for value <- ["8.8.8.8", "8.8.0.0/16", "9.9.0.0/16", "9.9.9.9", "1.1.1.1"],
+          do: ingest(value)
+
+      {blocklist, _} = blocklist_fixture(scope)
+
+      assert put(scope, blocklist, :exclude, "8.8.8.8 9.9.0.0/16") == :ok
+      assert values(blocklist) == ["1.1.1.1"]
+    end
+
+    test "a value is either included or excluded, and can be removed", %{scope: scope} do
+      ingest("8.8.8.8")
+      {blocklist, _} = blocklist_fixture(scope)
+      put(scope, blocklist, :include, "8.8.8.8")
+      put(scope, blocklist, :exclude, "8.8.8.8")
+      assert [%{kind: :exclude} = entry] = Blocklists.get!(scope, "#{blocklist.id}").entries
+      assert values(blocklist) == []
+
+      assert Blocklists.delete_entry(scope, blocklist, "#{entry.id}") == :ok
+      assert Blocklists.delete_entry(scope, blocklist, "#{entry.id}") == :ok
+      assert values(blocklist) == ["8.8.8.8"]
+    end
+  end
+
+  describe "false positives" do
+    test "are off every blocklist, even when included by hand", %{scope: scope} do
+      observable = ingest("8.8.8.8")
+      ingest("8.8.0.0/16")
+      ingest("8.8.4.4")
+      {blocklist, _} = blocklist_fixture(scope)
+      {other, _} = blocklist_fixture(scope, %{min_score: 0})
+      put(scope, blocklist, :include, "8.8.8.8")
+
+      assert Intel.mark_false_positive(scope, observable) == :ok
+      assert values(blocklist) == ["8.8.4.4"]
+      assert values(other) == ["8.8.4.4"]
+
+      assert Intel.unmark_false_positive(scope, observable) == :ok
+      assert values(blocklist) == ["8.8.4.4", "8.8.8.8", "8.8.0.0/16"]
+    end
+
+    test "a network that is one does not clear the addresses inside it", %{scope: scope} do
+      network = ingest("8.8.0.0/16")
+      ingest("8.8.8.8")
+      {blocklist, _} = blocklist_fixture(scope)
+      Intel.mark_false_positive(scope, network)
+      assert values(blocklist) == ["8.8.8.8"]
+    end
+
+    test "are recorded once, with who decided", %{scope: scope} do
+      observable = ingest("8.8.8.8")
+      Intel.mark_false_positive(scope, observable)
+      Intel.mark_false_positive(scope, observable)
+      Intel.unmark_false_positive(scope, observable)
+      Intel.unmark_false_positive(scope, observable)
+
+      assert actions() == [
+               {"false_positive.mark", "8.8.8.8"},
+               {"false_positive.unmark", "8.8.8.8"}
+             ]
+
+      assert [%{actor: actor} | _] = Repo.all(Event)
+      assert actor == scope.user.email
+    end
+  end
+
+  describe "access" do
+    test "another organisation sees nothing", %{scope: scope} do
+      {blocklist, _} = blocklist_fixture(scope)
+      other = Repo.insert!(%Organization{name: "Other"})
+      stranger = Scope.for_user(%{scope.user | organization_id: other.id})
+
+      assert Blocklists.list(stranger) == []
+      assert_raise Ecto.NoResultsError, fn -> Blocklists.get!(stranger, "#{blocklist.id}") end
+    end
+
+    test "needs the current token", %{scope: scope} do
+      {%{id: id, slug: slug} = blocklist, token} = blocklist_fixture(scope)
+      assert {:ok, %{id: ^id}} = Blocklists.authenticate(slug, token)
+      assert Blocklists.authenticate(slug, "wrong") == {:error, :unauthorized}
+      assert Blocklists.authenticate("nope", token) == {:error, :unauthorized}
+
+      {:ok, rotated, new_token} = Blocklists.rotate_token(scope, blocklist)
+      assert Blocklists.authenticate(slug, token) == {:error, :unauthorized}
+      assert {:ok, %{id: ^id}} = Blocklists.authenticate(slug, new_token)
+      refute rotated.token_hash =~ new_token
+    end
+  end
+
+  test "refuses a bad address, a taken one, and a filter without types or verdicts", %{
+    scope: scope
+  } do
+    {blocklist, _} = blocklist_fixture(scope)
+
+    assert {:error, changeset} =
+             Blocklists.create(scope, %{name: "A", slug: "../x", types: [], verdicts: []})
+
+    assert %{slug: [_], types: [_], verdicts: [_]} = errors_on(changeset)
+
+    assert {:error, changeset} = Blocklists.create(scope, %{name: "B", slug: blocklist.slug})
+    assert %{slug: ["has already been taken"]} = errors_on(changeset)
+  end
+
+  test "records every change, without the token", %{scope: scope} do
+    {%{slug: slug} = blocklist, _} = blocklist_fixture(scope, %{types: @all_types})
+    {:ok, blocklist} = Blocklists.update(scope, blocklist, %{min_score: 50})
+    {:ok, blocklist, _token} = Blocklists.rotate_token(scope, blocklist)
+    put(scope, blocklist, :exclude, "8.8.8.8")
+    {:ok, _} = Blocklists.delete(scope, blocklist)
+    assert {:error, _} = Blocklists.delete(scope, blocklist)
+
+    assert actions() ==
+             for(
+               action <- ~w(create update rotate_token exclude delete),
+               do: {"blocklist.#{action}", slug}
+             )
+
+    assert [_, %{details: %{"min_score" => 50}}, %{details: rotated} | _] =
+             Repo.all(from e in Event, order_by: e.id)
+
+    assert rotated == %{}
+  end
+
+  test "an audit event cannot be changed", %{scope: scope} do
+    blocklist_fixture(scope)
+    assert_raise Postgrex.Error, ~r/cannot be changed/, fn -> Repo.delete_all(Event) end
+  end
+end

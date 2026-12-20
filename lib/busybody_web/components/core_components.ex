@@ -71,7 +71,7 @@ defmodule BusybodyWeb.CoreComponents do
       <.button phx-click="go" variant="primary">Send!</.button>
       <.button navigate={~p"/"}>Home</.button>
   """
-  attr :rest, :global, include: ~w(href navigate patch method download name value disabled)
+  attr :rest, :global, include: ~w(href navigate patch method download name value type disabled)
   attr :class, :any, default: nil, doc: "classes to add"
   attr :variant, :string, values: ~w(primary secondary), default: "secondary"
   slot :inner_block, required: true
@@ -278,6 +278,37 @@ defmodule BusybodyWeb.CoreComponents do
     """
   end
 
+  @doc "Renders checkboxes that together give a list. Nothing checked sends a list of one empty string."
+  attr :title, :string, required: true
+  attr :name, :string, required: true
+  attr :options, :list, required: true, doc: "tuples of a value, a label, and a count or nil"
+  attr :checked, :list, required: true
+  attr :errors, :list, default: []
+
+  def checkbox_group(assigns) do
+    ~H"""
+    <fieldset>
+      <legend class="mb-2 text-sm font-semibold text-gray-600">{@title}</legend>
+      <input type="hidden" name={@name} value="" />
+      <label
+        :for={{value, label, count} <- @options}
+        class="flex cursor-pointer items-center gap-3 py-1"
+      >
+        <input
+          type="checkbox"
+          name={@name}
+          value={value}
+          checked={value in @checked}
+          class="size-4 accent-blue-700"
+        />
+        <span class="grow">{label}</span>
+        <span :if={count} class="text-gray-500">{count}</span>
+      </label>
+      <.error :for={error <- @errors}>{translate_error(error)}</.error>
+    </fieldset>
+    """
+  end
+
   defp input_class(errors) do
     [
       "block w-full rounded-lg border bg-white px-3 py-2 read-only:bg-gray-100",
@@ -378,13 +409,14 @@ defmodule BusybodyWeb.CoreComponents do
   end
 
   @doc """
-  Renders a time in the time zone of the browser, as a date or relative to now.
+  Renders a time in the time zone of the browser: as a date, in days from now (`relative`), or in
+  minutes and hours since then (`ago`).
 
   It shows the UTC date until the script has run.
   """
   attr :id, :string, required: true
   attr :at, DateTime, required: true
-  attr :format, :string, values: ~w(date relative), required: true
+  attr :format, :string, values: ~w(date relative ago), required: true
 
   def local_time(assigns) do
     ~H"""

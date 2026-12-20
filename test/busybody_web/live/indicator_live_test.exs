@@ -1,6 +1,8 @@
 defmodule BusybodyWeb.IndicatorLiveTest do
-  use BusybodyWeb.ConnCase, async: true
+  # Not async: a test keeps its rows locked until it ends, and others store the same addresses.
+  use BusybodyWeb.ConnCase, async: false
 
+  import Busybody.BlocklistsFixtures
   import Busybody.SourcesFixtures
   import Phoenix.LiveViewTest
 
@@ -54,6 +56,35 @@ defmodule BusybodyWeb.IndicatorLiveTest do
 
       assert has_element?(view, "#verdict", "Unknown")
       assert has_element?(view, "#verdict li", "Every report about it has expired")
+    end
+
+    test "puts the indicator on a blocklist", %{conn: conn, scope: scope} do
+      observable = ingest(source_fixture(%{confidence: 40}), %{})
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      refute has_element?(view, "#add-to-blocklist")
+
+      {blocklist, _token} = blocklist_fixture(scope, %{name: "Firewall"})
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      assert has_element?(view, "#on-blocklists", "None")
+
+      view |> form("#add-to-blocklist", add: %{blocklist_id: blocklist.id}) |> render_submit()
+      assert has_element?(view, "#on-blocklists a", "Firewall")
+    end
+
+    test "marks a false positive, and undoes it", %{conn: conn, scope: scope, user: user} do
+      observable = ingest(source_fixture(%{confidence: 90}), %{})
+      blocklist_fixture(scope, %{name: "Firewall"})
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      assert has_element?(view, "#on-blocklists a", "Firewall")
+
+      view |> element("#mark-false-positive") |> render_click()
+      assert has_element?(view, "#false-positive", user.email)
+      assert has_element?(view, "#on-blocklists", "None")
+      refute has_element?(view, "#add-to-blocklist")
+
+      view |> element("#unmark-false-positive") |> render_click()
+      refute has_element?(view, "#false-positive")
+      assert has_element?(view, "#on-blocklists a", "Firewall")
     end
 
     test "an unknown indicator is not found", %{conn: conn} do

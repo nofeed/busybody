@@ -30,7 +30,11 @@ config :busybody, Oban,
   queues: [fetch: 2, default: 2],
   plugins: [
     {Oban.Plugins.Pruner, max_age: 86_400},
-    {Oban.Plugins.Cron, crontab: [{"* * * * *", Busybody.Sources.Scheduler}]}
+    {Oban.Plugins.Cron,
+     crontab: [
+       {"* * * * *", Busybody.Sources.Scheduler},
+       {"20 */6 * * *", Busybody.Intel.RescoreWorker}
+     ]}
   ]
 
 config :busybody, :extractor, Busybody.Extractor.Simple
@@ -90,6 +94,9 @@ config :logger, :default_formatter,
 
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
+
+# Tokens give access to blocklists and accounts, so they stay out of the logs.
+config :phoenix, :filter_parameters, ["password", "token"]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

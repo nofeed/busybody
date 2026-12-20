@@ -1,5 +1,6 @@
 defmodule BusybodyWeb.SearchLiveTest do
-  use BusybodyWeb.ConnCase, async: true
+  # Not async: a test keeps its rows locked until it ends, and others store the same addresses.
+  use BusybodyWeb.ConnCase, async: false
 
   import Busybody.SourcesFixtures
   import Phoenix.LiveViewTest

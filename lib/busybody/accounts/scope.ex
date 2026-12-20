@@ -18,6 +18,8 @@ defmodule Busybody.Accounts.Scope do
 
   alias Busybody.Accounts.User
 
+  @type t :: %__MODULE__{user: %User{}}
+
   defstruct user: nil
 
   @doc """

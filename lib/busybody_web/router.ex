@@ -18,14 +18,9 @@ defmodule BusybodyWeb.Router do
     plug :fetch_current_scope_for_user
   end
 
-  pipeline :api do
-    plug :accepts, ["json"]
+  pipeline :feed do
+    plug :put_secure_browser_headers, %{"content-security-policy" => "default-src 'none'"}
   end
-
-  # Other scopes may use custom stacks.
-  # scope "/api", BusybodyWeb do
-  #   pipe_through :api
-  # end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
   if Application.compile_env(:busybody, :dev_routes) do
@@ -44,6 +39,13 @@ defmodule BusybodyWeb.Router do
     end
   end
 
+  # Firewalls authenticate with the token of the blocklist, without a session.
+  scope "/feeds", BusybodyWeb do
+    pipe_through :feed
+
+    get "/:file", FeedController, :show
+  end
+
   ## Authentication routes
 
   scope "/", BusybodyWeb do
@@ -53,6 +55,10 @@ defmodule BusybodyWeb.Router do
       on_mount: [{BusybodyWeb.UserAuth, :require_authenticated}] do
       live "/", SearchLive
       live "/indicators/:id", IndicatorLive
+      live "/blocklists", BlocklistLive.Index
+      live "/blocklists/new", BlocklistLive.Show, :new
+      live "/blocklists/:id", BlocklistLive.Show, :show
+      live "/blocklists/:id/edit", BlocklistLive.Show, :edit
       live "/users/settings", UserLive.Settings, :edit
       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
     end

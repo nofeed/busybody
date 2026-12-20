@@ -1,0 +1,160 @@
+defmodule BusybodyWeb.BlocklistLiveTest do
+  # Not async: a test keeps its rows locked until it ends, and others store the same addresses.
+  use BusybodyWeb.ConnCase, async: false
+
+  import Busybody.AccountsFixtures
+  import Busybody.BlocklistsFixtures
+  import Busybody.SourcesFixtures
+  import Phoenix.LiveViewTest
+
+  alias Busybody.{Blocklists, Intel}
+
+  test "every page needs a signed-in user", %{conn: conn} do
+    {blocklist, _token} = blocklist_fixture(user_scope_fixture())
+
+    for path <- [
+          ~p"/blocklists",
+          ~p"/blocklists/new",
+          ~p"/blocklists/#{blocklist}",
+          ~p"/blocklists/#{blocklist}/edit"
+        ],
+        do: assert({:error, {:redirect, %{to: "/users/log-in"}}} = live(conn, path))
+  end
+
+  describe "signed in" do
+    setup :register_and_log_in_user
+
+    setup do
+      entries = [
+        %{type: :ipv4, value: "8.8.8.8", raw: %{}},
+        %{type: :ipv4, value: "9.9.9.9", raw: %{}, confidence: 40}
+      ]
+
+      Intel.ingest(source_fixture(%{confidence: 90}), entries, DateTime.utc_now())
+      :ok
+    end
+
+    test "lists blocklists with their filter, size and last client", %{conn: conn, scope: scope} do
+      {:ok, view, _html} = live(conn, ~p"/blocklists")
+      assert has_element?(view, "#no-blocklists")
+
+      {blocklist, _token} = blocklist_fixture(scope, %{slug: "fw"})
+      Blocklists.record_pull(blocklist, "FortiGate/7.4", DateTime.utc_now())
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists")
+      row = "#blocklist-#{blocklist.id}"
+      assert has_element?(view, row, "IPv4, IPv6, CIDR · malicious · score 70+")
+      assert has_element?(view, "#{row} td", ~r/^\s*1\s*$/)
+      assert has_element?(view, row, "FortiGate")
+      assert has_element?(view, "#{row} [data-copy$='/feeds/fw.txt']")
+    end
+
+    test "makes a blocklist and shows its token once", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/blocklists/new")
+
+      view
+      |> form("#blocklist-form", blocklist: %{name: "Firewall · Más alta", labels: "a, b"})
+      |> render_submit()
+
+      "/blocklists/" <> id = path = assert_patch(view)
+      assert has_element?(view, "#count", "0")
+
+      [url] =
+        view
+        |> element("#token-url")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.text()
+        |> List.wrap()
+
+      %{path: "/feeds/firewall-mas-alta.txt" = feed, query: query} = URI.parse(String.trim(url))
+      assert build_conn() |> get("#{feed}?#{query}") |> response(200) == ""
+
+      {:ok, view, _html} = live(conn, path)
+      refute has_element?(view, "#new-token")
+      assert id =~ ~r/^\d+$/
+    end
+
+    test "says what is wrong with the filter", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/blocklists/new")
+
+      view
+      |> form("#blocklist-form")
+      |> render_submit(blocklist: %{name: "A", types: [""], min_score: "101"})
+
+      assert has_element?(view, "#blocklist-form fieldset", "choose at least one")
+      assert has_element?(view, "#blocklist-form", "must be less than or equal to 100")
+    end
+
+    test "starts from a search", %{conn: conn} do
+      {:ok, search, _html} = live(conn, ~p"/?q=8.8.8.8+9.9.9.9+other.com")
+
+      {:ok, view, _html} =
+        search |> element("#save-as-blocklist") |> render_click() |> follow_redirect(conn)
+
+      assert has_element?(view, "input[value=suspicious][checked]")
+      assert has_element?(view, "input[value=domain][checked]")
+      refute has_element?(view, "input[value=ipv6][checked]")
+
+      view |> form("#blocklist-form", blocklist: %{name: "Both"}) |> render_submit()
+      assert has_element?(view, "#count", "2")
+    end
+
+    test "changes the filter", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      assert has_element?(view, "#count", "1")
+
+      view |> element("#edit") |> render_click()
+
+      view
+      |> form("#blocklist-form",
+        blocklist: %{verdicts: ["malicious", "suspicious"], min_score: 30}
+      )
+      |> render_submit()
+
+      assert has_element?(view, "#count", "2")
+    end
+
+    test "adds and removes manual entries", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      add = &(view |> form("#entry-form", entry: %{text: &1, kind: &2}) |> render_submit())
+
+      add.("8.8.8[.]8", "exclude")
+      assert has_element?(view, "#entries tr", "8.8.8.8")
+      assert has_element?(view, "#count", "0")
+
+      add.("192.168.1.1", "include")
+      assert has_element?(view, "#flash-error", "192.168.1.1 is private")
+      add.("hello", "include")
+      assert has_element?(view, "#flash-error", "No indicator found")
+
+      view |> element("#entries button") |> render_click()
+      refute has_element?(view, "#entries")
+      assert has_element?(view, "#count", "1")
+    end
+
+    test "makes a new token, and deletes", %{conn: conn, scope: scope} do
+      {blocklist, token} = blocklist_fixture(scope)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+
+      view |> element("#rotate-token") |> render_click()
+      assert has_element?(view, "#token-url")
+      assert Blocklists.authenticate(blocklist.slug, token) == {:error, :unauthorized}
+
+      view |> element("#delete") |> render_click()
+      assert_redirect(view, ~p"/blocklists")
+      assert Blocklists.list(scope) == []
+    end
+
+    test "survives somebody else deleting the blocklist", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      Blocklists.delete(scope, blocklist)
+
+      view |> element("#rotate-token") |> render_click()
+      assert %{"error" => "Somebody else" <> _} = assert_redirect(view, ~p"/blocklists")
+    end
+  end
+end

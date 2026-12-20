@@ -1,0 +1,61 @@
+defmodule BusybodyWeb.BlocklistComponents do
+  @moduledoc "How blocklists, their filters and their addresses are shown."
+
+  use BusybodyWeb, :html
+
+  import BusybodyWeb.IndicatorComponents
+
+  @doc "The filter in one line, such as \"IPv4, CIDR · malicious · score 70+ · not expired\"."
+  def filter_summary(blocklist) do
+    types = blocklist.types |> Enum.map(&type_label/1) |> Enum.uniq() |> Enum.join(", ")
+    verdicts = Enum.map_join(blocklist.verdicts, ", ", &String.downcase(verdict_label(&1)))
+
+    [
+      types,
+      verdicts,
+      if(blocklist.min_score > 0, do: "score #{blocklist.min_score}+"),
+      if(blocklist.labels != [], do: "label #{Enum.join(blocklist.labels, " or ")}"),
+      "up to #{tlp_label(blocklist.max_tlp)}",
+      "not expired"
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
+  end
+
+  def feed_path(blocklist, format), do: ~p"/feeds/#{"#{blocklist.slug}.#{format}"}"
+
+  def feed_url(blocklist, format, params \\ %{}),
+    do: url(~p"/feeds/#{"#{blocklist.slug}.#{format}"}?#{params}")
+
+  @doc "The name a client gives itself, without the version."
+  def client_name(user_agent), do: user_agent |> String.split(["/", " "], parts: 2) |> hd()
+
+  attr :pulls, :list, required: true
+  attr :id, :string, required: true
+
+  def last_pull(assigns) do
+    ~H"""
+    <%= case @pulls do %>
+      <% [pull | _] -> %>
+        <span title={pull.user_agent}>{client_name(pull.user_agent)}</span>
+        <div class="text-sm text-gray-500">
+          <.local_time id={@id} at={pull.pulled_at} format="ago" />
+        </div>
+      <% [] -> %>
+        <span class="text-gray-500">Never</span>
+    <% end %>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :text, :string, required: true
+  slot :inner_block, required: true
+
+  def copy_button(assigns) do
+    ~H"""
+    <.button id={@id} type="button" phx-hook="Copy" data-copy={@text} class="whitespace-nowrap">
+      {render_slot(@inner_block)}
+    </.button>
+    """
+  end
+end
