@@ -9,8 +9,8 @@ merges what they say, and scores each one. It is made for small and medium compa
 security providers with one or two security people, and runs as one Elixir application plus
 PostgreSQL: no Redis, OpenSearch or message broker.
 
-> **Status: early development.** busybody collects and scores indicators today. It has no search,
-> blocklists or Docker image yet, so it is not ready to use. See the [roadmap](#roadmap).
+> **Status: early development.** you can look up indicators today. There are no blocklists and
+> no Docker image yet, and anyone who can reach it can register, so it is not ready to use. See the [roadmap](#roadmap).
 
 ## What works today
 
@@ -19,6 +19,9 @@ PostgreSQL: no Redis, OpenSearch or message broker.
   each source said is kept, with its original record.
 - **A score you can explain.** From 0 to 100, based on the most confident source, how many others
   agree, and how old the reports are.
+- **Search.** Paste IPs, networks, domains, URLs or hashes, defanged or not. An address is also found
+  through a known network around it, and a network through the known addresses inside it.
+- **A page for each indicator**, with the reasons for its score and what each source says.
 - **Expiry.** Addresses expire after 30 days, domains and URLs after 90, hashes after a year,
   unless a source reports them again.
 - **No self-inflicted outages.** Private and reserved addresses in feeds are rejected. A malware URL
@@ -66,7 +69,7 @@ The choices behind the design are in [docs/decisions.md](docs/decisions.md).
 Version 0.1:
 
 - [x] Feeds, deduplication, scoring and expiry
-- [ ] Search by value or network, and a page for each indicator
+- [x] Search by value or network, and a page for each indicator
 - [ ] Blocklists that a firewall can fetch from a URL
 - [ ] Pages to manage sources, blocklists and users
 - [ ] Read-only JSON API with an OpenAPI description

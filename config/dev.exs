@@ -1,5 +1,8 @@
 import Config
 
+secret_key_base = "0caV5xyfT7nYRcmPD8tqWxt18OKJNIOn5m6s++5hrnjyrXg+RBG+v1k5U3Stf8NJ"
+config :busybody, :secret_key_base, secret_key_base
+
 # Configure your database
 config :busybody, Busybody.Repo,
   username: "postgres",
@@ -23,7 +26,7 @@ config :busybody, BusybodyWeb.Endpoint,
   check_origin: false,
   code_reloader: true,
   debug_errors: true,
-  secret_key_base: "0caV5xyfT7nYRcmPD8tqWxt18OKJNIOn5m6s++5hrnjyrXg+RBG+v1k5U3Stf8NJ",
+  secret_key_base: secret_key_base,
   watchers: [
     esbuild: {Esbuild, :install_and_run, [:busybody, ~w(--sourcemap=inline --watch)]},
     tailwind: {Tailwind, :install_and_run, [:busybody, ~w(--watch)]}

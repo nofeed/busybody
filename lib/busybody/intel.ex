@@ -44,6 +44,59 @@ defmodule Busybody.Intel do
     end)
   end
 
+  @doc "Raises `Ecto.NoResultsError` when there is none."
+  @spec get_observable!(String.t()) :: Observable.t()
+  def get_observable!(id), do: Repo.get!(Observable, id)
+
+  @doc """
+  Scores observables as of `now`, and says why.
+
+  The stored score is from the last time a source reported the value, and reports have aged since.
+  The observables come back in the same order, with their reports, the most confident first. The
+  reports leave out `raw`.
+  """
+  @spec assess([Observable.t()], DateTime.t()) :: [{Observable.t(), [Score.reason()]}]
+  def assess(observables, now) do
+    reports =
+      from r in SourceReport,
+        select: struct(r, ^(SourceReport.__schema__(:fields) -- [:raw])),
+        order_by: [desc: r.confidence, asc: r.source_id],
+        preload: :source
+
+    for observable <- Repo.preload(observables, source_reports: reports) do
+      {score, verdict, reasons} =
+        observable.source_reports
+        |> Enum.map(
+          &%{
+            source: &1.source.name,
+            confidence: &1.confidence,
+            last_seen: &1.last_seen,
+            expires_at: &1.expires_at
+          }
+        )
+        |> Score.compute(now)
+
+      {%{observable | score: score, verdict: verdict}, reasons}
+    end
+  end
+
+  @doc "Counts the sources that reported the observable on each of the `count` days up to `today`."
+  @spec reports_per_day(Observable.t(), Date.t(), pos_integer()) :: [non_neg_integer()]
+  def reports_per_day(%Observable{id: id}, today, count) do
+    first = Date.add(today, 1 - count)
+
+    counts =
+      Repo.all(
+        from d in "report_days",
+          where: d.observable_id == ^id and d.day >= ^first,
+          group_by: d.day,
+          select: {d.day, count()}
+      )
+      |> Map.new()
+
+    for day <- Date.range(first, today), do: Map.get(counts, day, 0)
+  end
+
   defp ingest_batch(source, batch, now) do
     valid = Enum.flat_map(batch, &validate/1)
     # The order keeps two sources that share values from deadlocking.

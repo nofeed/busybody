@@ -26,3 +26,7 @@ Choices the phase 1 spec left open. Newest first.
   GitHub, and blocking those would break the customer's network.
 - **No Broadway.** Feeds are pulled, and read lazily in batches, so a slow database slows the download.
 - **Stored keys** are encrypted with a key derived from `SECRET_KEY_BASE`. Changing it means entering them again.
+- **Searches are in the address** (`/?q=`), so "back" and reload keep them. That limits one search to about
+  7,500 characters, because servers and proxies refuse longer addresses.
+- **Pages score again when they are shown**, because the stored score is from the last report.
+- **Times** are formatted by the browser, which knows its time zone. The server needs no time zone data.

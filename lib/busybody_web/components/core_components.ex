@@ -1,31 +1,6 @@
 defmodule BusybodyWeb.CoreComponents do
-  @moduledoc """
-  Provides core UI components.
+  @moduledoc "The building blocks of the pages: buttons, inputs, tables, badges and times."
 
-  At first glance, this module may seem daunting, but its goal is to provide
-  core building blocks for your application, such as tables, forms, and
-  inputs. The components consist mostly of markup and are well-documented
-  with doc strings and declarative assigns. You may customize and style
-  them in any way you want, based on your application growth and needs.
-
-  The foundation for styling is Tailwind CSS, a utility-first CSS framework,
-  augmented with daisyUI, a Tailwind CSS plugin that provides UI components
-  and themes. Here are useful references:
-
-    * [daisyUI](https://daisyui.com/docs/intro/) - a good place to get
-      started and see the available components.
-
-    * [Tailwind CSS](https://tailwindcss.com) - the foundational framework
-      we build on. You will use it for layout, sizing, flexbox, grid, and
-      spacing.
-
-    * [Heroicons](https://heroicons.com) - see `icon/1` for usage.
-
-    * [Phoenix.Component](https://phoenix-live-view.hexdocs.pm/Phoenix.Component.html) -
-      the component system used by Phoenix. Some components, such as `<.link>`
-      and `<.form>`, are defined there.
-
-  """
   use Phoenix.Component
   use Gettext, backend: BusybodyWeb.Gettext
 
@@ -64,13 +39,13 @@ defmodule BusybodyWeb.CoreComponents do
       id={@id}
       phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
       role="alert"
-      class="toast toast-top toast-end z-50"
+      class="fixed top-20 right-4 z-50"
       {@rest}
     >
       <div class={[
-        "alert w-80 sm:w-96 max-w-80 sm:max-w-96 text-wrap",
-        @kind == :info && "alert-info",
-        @kind == :error && "alert-error"
+        "flex w-80 items-start gap-3 rounded-lg border bg-white p-4 shadow-lg sm:w-96",
+        @kind == :info && "border-blue-200 text-blue-900",
+        @kind == :error && "border-red-200 text-red-900"
       ]}>
         <.icon :if={@kind == :info} name="hero-information-circle" class="size-5 shrink-0" />
         <.icon :if={@kind == :error} name="hero-exclamation-circle" class="size-5 shrink-0" />
@@ -97,17 +72,24 @@ defmodule BusybodyWeb.CoreComponents do
       <.button navigate={~p"/"}>Home</.button>
   """
   attr :rest, :global, include: ~w(href navigate patch method download name value disabled)
-  attr :class, :any
-  attr :variant, :string, values: ~w(primary)
+  attr :class, :any, default: nil, doc: "classes to add"
+  attr :variant, :string, values: ~w(primary secondary), default: "secondary"
   slot :inner_block, required: true
 
   def button(%{rest: rest} = assigns) do
-    variants = %{"primary" => "btn-primary", nil => "btn-primary btn-soft"}
+    variants = %{
+      "primary" => "border-blue-700 bg-blue-700 text-white hover:bg-blue-800",
+      "secondary" => "border-gray-300 bg-white text-gray-900 hover:bg-gray-50"
+    }
 
     assigns =
-      assign_new(assigns, :class, fn ->
-        ["btn", Map.fetch!(variants, assigns[:variant])]
-      end)
+      assign(assigns, :class, [
+        "inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border px-4 py-2",
+        "font-semibold transition-colors disabled:cursor-wait disabled:opacity-60",
+        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700",
+        Map.fetch!(variants, assigns.variant),
+        assigns.class
+      ])
 
     if rest[:href] || rest[:navigate] || rest[:patch] do
       ~H"""
@@ -182,8 +164,7 @@ defmodule BusybodyWeb.CoreComponents do
   attr :prompt, :string, default: nil, doc: "the prompt for select inputs"
   attr :options, :list, doc: "the options to pass to Phoenix.HTML.Form.options_for_select/2"
   attr :multiple, :boolean, default: false, doc: "the multiple flag for select inputs"
-  attr :class, :any, default: nil, doc: "the input class to use over defaults"
-  attr :error_class, :any, default: nil, doc: "the input error class to use over defaults"
+  attr :class, :any, default: nil, doc: "classes to add to the input"
 
   attr :rest, :global,
     include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
@@ -213,7 +194,7 @@ defmodule BusybodyWeb.CoreComponents do
       end)
 
     ~H"""
-    <div class="fieldset mb-2">
+    <div class="mb-3">
       <label for={@id}>
         <input
           type="hidden"
@@ -222,14 +203,14 @@ defmodule BusybodyWeb.CoreComponents do
           disabled={@rest[:disabled]}
           form={@rest[:form]}
         />
-        <span class="label">
+        <span class="flex items-center gap-2">
           <input
             type="checkbox"
             id={@id}
             name={@name}
             value="true"
             checked={@checked}
-            class={@class || "checkbox checkbox-sm"}
+            class={["size-4 accent-blue-700", @class]}
             {@rest}
           />{@label}
         </span>
@@ -241,13 +222,13 @@ defmodule BusybodyWeb.CoreComponents do
 
   def input(%{type: "select"} = assigns) do
     ~H"""
-    <div class="fieldset mb-2">
+    <div class="mb-3">
       <label for={@id}>
-        <span :if={@label} class="label mb-1">{@label}</span>
+        <span :if={@label} class="mb-1 block text-sm font-medium text-gray-700">{@label}</span>
         <select
           id={@id}
           name={@name}
-          class={[@class || "w-full select", @errors != [] && (@error_class || "select-error")]}
+          class={[input_class(@errors), @class]}
           multiple={@multiple}
           {@rest}
         >
@@ -262,16 +243,13 @@ defmodule BusybodyWeb.CoreComponents do
 
   def input(%{type: "textarea"} = assigns) do
     ~H"""
-    <div class="fieldset mb-2">
+    <div class="mb-3">
       <label for={@id}>
-        <span :if={@label} class="label mb-1">{@label}</span>
+        <span :if={@label} class="mb-1 block text-sm font-medium text-gray-700">{@label}</span>
         <textarea
           id={@id}
           name={@name}
-          class={[
-            @class || "w-full textarea",
-            @errors != [] && (@error_class || "textarea-error")
-          ]}
+          class={[input_class(@errors), @class]}
           {@rest}
         >{Form.normalize_value("textarea", @value)}</textarea>
       </label>
@@ -283,18 +261,15 @@ defmodule BusybodyWeb.CoreComponents do
   # All other inputs text, datetime-local, url, password, etc. are handled here...
   def input(assigns) do
     ~H"""
-    <div class="fieldset mb-2">
+    <div class="mb-3">
       <label for={@id}>
-        <span :if={@label} class="label mb-1">{@label}</span>
+        <span :if={@label} class="mb-1 block text-sm font-medium text-gray-700">{@label}</span>
         <input
           type={@type}
           name={@name}
           id={@id}
           value={Form.normalize_value(@type, @value)}
-          class={[
-            @class || "w-full input",
-            @errors != [] && (@error_class || "input-error")
-          ]}
+          class={[input_class(@errors), @class]}
           {@rest}
         />
       </label>
@@ -303,10 +278,18 @@ defmodule BusybodyWeb.CoreComponents do
     """
   end
 
+  defp input_class(errors) do
+    [
+      "block w-full rounded-lg border bg-white px-3 py-2 read-only:bg-gray-100",
+      "focus:outline-2 focus:outline-blue-700",
+      if(errors == [], do: "border-gray-300", else: "border-red-600")
+    ]
+  end
+
   # Helper used by inputs to generate form errors
   defp error(assigns) do
     ~H"""
-    <p class="mt-1.5 flex gap-2 items-center text-sm text-error">
+    <p class="mt-1.5 flex gap-2 items-center text-sm text-red-700">
       <.icon name="hero-exclamation-circle" class="size-5" />
       {render_slot(@inner_block)}
     </p>
@@ -324,10 +307,10 @@ defmodule BusybodyWeb.CoreComponents do
     ~H"""
     <header class={[@actions != [] && "flex items-center justify-between gap-6", "pb-4"]}>
       <div>
-        <h1 class="text-lg font-semibold leading-8">
+        <h1 class="font-display text-3xl font-bold sm:text-4xl">
           {render_slot(@inner_block)}
         </h1>
-        <p :if={@subtitle != []} class="text-sm text-base-content/70">
+        <p :if={@subtitle != []} class="mt-2 text-gray-600">
           {render_slot(@subtitle)}
         </p>
       </div>
@@ -337,7 +320,7 @@ defmodule BusybodyWeb.CoreComponents do
   end
 
   @doc """
-  Renders a table with generic styling.
+  Renders a table. The rows are a list or a stream.
 
   ## Examples
 
@@ -347,82 +330,71 @@ defmodule BusybodyWeb.CoreComponents do
       </.table>
   """
   attr :id, :string, required: true
-  attr :rows, :list, required: true
-  attr :row_id, :any, default: nil, doc: "the function for generating the row id"
-  attr :row_click, :any, default: nil, doc: "the function for handling phx-click on each row"
-
-  attr :row_item, :any,
-    default: &Function.identity/1,
-    doc: "the function for mapping each row before calling the :col and :action slots"
+  attr :rows, :any, required: true
+  attr :row_id, :any, default: nil, doc: "the function that gives a row of a list its id"
 
   slot :col, required: true do
     attr :label, :string
   end
 
-  slot :action, doc: "the slot for showing user actions in the last table column"
-
-  def table(assigns) do
+  def table(%{rows: rows, row_id: row_id} = assigns) do
     assigns =
-      with %{rows: %Phoenix.LiveView.LiveStream{}} <- assigns do
-        assign(assigns, row_id: assigns.row_id || fn {id, _item} -> id end)
+      case rows do
+        %Phoenix.LiveView.LiveStream{} -> assign(assigns, stream: "stream")
+        rows -> assign(assigns, stream: nil, rows: Enum.map(rows, &{row_id && row_id.(&1), &1}))
       end
 
     ~H"""
-    <table class="table table-zebra">
-      <thead>
-        <tr>
-          <th :for={col <- @col}>{col[:label]}</th>
-          <th :if={@action != []}>
-            <span class="sr-only">{gettext("Actions")}</span>
-          </th>
-        </tr>
-      </thead>
-      <tbody id={@id} phx-update={is_struct(@rows, Phoenix.LiveView.LiveStream) && "stream"}>
-        <tr :for={row <- @rows} id={@row_id && @row_id.(row)}>
-          <td
-            :for={col <- @col}
-            phx-click={@row_click && @row_click.(row)}
-            class={@row_click && "hover:cursor-pointer"}
-          >
-            {render_slot(col, @row_item.(row))}
-          </td>
-          <td :if={@action != []} class="w-0 font-semibold">
-            <div class="flex gap-4">
-              <%= for action <- @action do %>
-                {render_slot(action, @row_item.(row))}
-              <% end %>
-            </div>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div class="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+      <table class="w-full text-left">
+        <thead class="border-b border-gray-200 bg-gray-50 text-sm text-gray-600">
+          <tr>
+            <th :for={col <- @col} class="px-5 py-3 font-semibold">{col[:label]}</th>
+          </tr>
+        </thead>
+        <tbody id={@id} phx-update={@stream} class="divide-y divide-gray-200">
+          <tr :for={{id, row} <- @rows} id={id}>
+            <td :for={col <- @col} class="px-5 py-3">{render_slot(col, row)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  @doc "Renders a short status in a colour."
+  attr :kind, :atom, values: [:malicious, :suspicious, :unknown], required: true
+  slot :inner_block, required: true
+
+  def badge(assigns) do
+    ~H"""
+    <span class={[
+      "inline-block rounded-full px-3 py-1 text-sm font-semibold whitespace-nowrap",
+      @kind == :malicious && "bg-red-100 text-red-800",
+      @kind == :suspicious && "bg-amber-100 text-amber-800",
+      @kind == :unknown && "bg-gray-200 text-gray-700"
+    ]}>{render_slot(@inner_block)}</span>
     """
   end
 
   @doc """
-  Renders a data list.
+  Renders a time in the time zone of the browser, as a date or relative to now.
 
-  ## Examples
-
-      <.list>
-        <:item title="Title">{@post.title}</:item>
-        <:item title="Views">{@post.views}</:item>
-      </.list>
+  It shows the UTC date until the script has run.
   """
-  slot :item, required: true do
-    attr :title, :string, required: true
-  end
+  attr :id, :string, required: true
+  attr :at, DateTime, required: true
+  attr :format, :string, values: ~w(date relative), required: true
 
-  def list(assigns) do
+  def local_time(assigns) do
     ~H"""
-    <ul class="list">
-      <li :for={item <- @item} class="list-row">
-        <div class="list-col-grow">
-          <div class="font-bold">{item.title}</div>
-          <div>{render_slot(item)}</div>
-        </div>
-      </li>
-    </ul>
+    <time
+      id={@id}
+      datetime={DateTime.to_iso8601(@at)}
+      data-format={@format}
+      phx-hook="LocalTime"
+      class="whitespace-nowrap"
+    >{Calendar.strftime(@at, "%-d %b %Y")}</time>
     """
   end
 

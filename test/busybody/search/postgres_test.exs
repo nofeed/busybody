@@ -1,0 +1,85 @@
+defmodule Busybody.Search.PostgresTest do
+  use Busybody.DataCase, async: true
+
+  import Busybody.SourcesFixtures
+
+  alias Busybody.{Extractor, Intel, Search}
+
+  @now ~U[2026-12-20 12:00:00.000000Z]
+
+  defp ingest(source, entries, now \\ @now) do
+    Intel.ingest(
+      source,
+      for({type, value} <- entries, do: %{type: type, value: value, raw: %{}}),
+      now
+    )
+  end
+
+  defp lookup(text, now \\ @now) do
+    %{known: known, missing: missing} = text |> Extractor.extract() |> Search.lookup(now)
+
+    {Enum.map(known, &{&1.observable.value, &1.relation, &1.known_ips}),
+     Enum.map(missing, &{&1.match.value, &1.known_ips})}
+  end
+
+  test "finds exact values in the order they were asked for, and lists the rest as missing" do
+    ingest(source_fixture(), ipv4: "8.8.8.8", domain: "evil.com")
+
+    assert lookup("evil[.]com 8.8.8.8 other.com") ==
+             {[{"evil.com", :exact, 0}, {"8.8.8.8", :exact, 0}], [{"other.com", 0}]}
+  end
+
+  test "an address inside a known network is known through the network" do
+    ingest(source_fixture(), ipv4_cidr: "1.10.16.0/20", ipv6_cidr: "2a00:1::/32")
+
+    assert lookup("1.10.16.5 2a00:1::7 1.10.32.1") ==
+             {[
+                {"1.10.16.0/20", {:contains, "1.10.16.5"}, 0},
+                {"2a00:1::/32", {:contains, "2a00:1::7"}, 0}
+              ], [{"1.10.32.1", 0}]}
+  end
+
+  test "a searched network finds the known addresses inside it" do
+    ingest(source_fixture(), ipv4: "8.8.8.8", ipv4: "8.8.4.4", ipv4: "9.9.9.9")
+
+    assert lookup("8.8.0.0/16") ==
+             {[
+                {"8.8.4.4", {:inside, "8.8.0.0/16"}, 0},
+                {"8.8.8.8", {:inside, "8.8.0.0/16"}, 0}
+              ], [{"8.8.0.0/16", 2}]}
+  end
+
+  test "a known network counts the addresses inside it, and is listed once" do
+    ingest(source_fixture(), ipv4: "8.8.8.8", ipv4_cidr: "8.8.0.0/16")
+
+    assert lookup("8.8.0.0/16 8.8.8.8") ==
+             {[{"8.8.0.0/16", :exact, 1}, {"8.8.8.8", :exact, 0}], []}
+  end
+
+  test "returns at most 100 addresses of a network, but counts them all" do
+    ingest(source_fixture(), for(n <- 1..120, do: {:ipv4, "8.8.8.#{n}"}))
+
+    assert {known, [{"8.8.8.0/24", 120}]} = lookup("8.8.8.0/24")
+    assert length(known) == 100
+  end
+
+  test "scores as of now, not as of the last report" do
+    ingest(source_fixture(%{confidence: 80}), ipv4: "8.8.8.8")
+    [match] = Extractor.extract("8.8.8.8")
+
+    score = fn days ->
+      %{known: [%{observable: observable}]} =
+        Search.lookup([match], DateTime.add(@now, days, :day))
+
+      {observable.score, observable.verdict}
+    end
+
+    assert score.(0) == {80, :malicious}
+    assert score.(15) == {60, :suspicious}
+    assert score.(31) == {0, :unknown}
+  end
+
+  test "nothing to look up" do
+    assert lookup("hello") == {[], []}
+  end
+end

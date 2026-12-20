@@ -1,3 +1,6 @@
 inputs:
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
+
+# Phoenix expects PostgreSQL on 5432, so fail when it is taken instead of moving to another port.
+strict_ports: true

@@ -7,6 +7,9 @@
     lsp.enable = false;
   };
 
+  # Only for `tsc`. esbuild builds the scripts, without Node.
+  packages = [ pkgs.typescript ];
+
   # The role and password are the ones in config/dev.exs and config/test.exs.
   services.postgres = {
     enable = true;
@@ -19,6 +22,7 @@
     check-credo.exec = "MIX_ENV=test mix credo --strict";
     check-sobelow.exec = "MIX_ENV=test mix sobelow --strict --exit low";
     check-dialyzer.exec = "MIX_ENV=test mix dialyzer";
+    check-typescript.exec = "tsc --project assets";
     check-docs.exec = "mix docs --warnings-as-errors";
 
     # The compiler's type checker reports violations as warnings.
@@ -43,6 +47,7 @@
     check-tests
     check-credo
     check-sobelow
+    check-typescript
     check-dialyzer
     check-docs
   '';

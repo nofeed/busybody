@@ -1,5 +1,8 @@
 import Config
 
+secret_key_base = "h0t+9HEB6Br+DPt3UZfeK4k2O+pLKgrvgUKQaXzC5eYzV/GSXvxssr350s7mUaqe"
+config :busybody, :secret_key_base, secret_key_base
+
 # Only in tests, remove the complexity from the password hashing algorithm
 config :bcrypt_elixir, :log_rounds, 1
 
@@ -20,7 +23,7 @@ config :busybody, Busybody.Repo,
 # you can enable the server option below.
 config :busybody, BusybodyWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
-  secret_key_base: "h0t+9HEB6Br+DPt3UZfeK4k2O+pLKgrvgUKQaXzC5eYzV/GSXvxssr350s7mUaqe",
+  secret_key_base: secret_key_base,
   server: false
 
 config :busybody, Oban, testing: :manual

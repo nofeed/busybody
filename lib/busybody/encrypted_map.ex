@@ -32,9 +32,5 @@ defmodule Busybody.EncryptedMap do
   @impl true
   def embed_as(_format), do: :dump
 
-  defp secret,
-    do:
-      :busybody
-      |> Application.fetch_env!(BusybodyWeb.Endpoint)
-      |> Keyword.fetch!(:secret_key_base)
+  defp secret, do: Application.fetch_env!(:busybody, :secret_key_base)
 end
