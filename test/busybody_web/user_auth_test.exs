@@ -1,10 +1,10 @@
 defmodule BusybodyWeb.UserAuthTest do
   use BusybodyWeb.ConnCase, async: true
 
-  alias Phoenix.LiveView
   alias Busybody.Accounts
   alias Busybody.Accounts.Scope
   alias BusybodyWeb.UserAuth
+  alias Phoenix.LiveView
 
   import Busybody.AccountsFixtures
 

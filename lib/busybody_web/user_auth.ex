@@ -1,4 +1,6 @@
 defmodule BusybodyWeb.UserAuth do
+  @moduledoc "Signs users in and out, and guards the pages that need a signed-in user."
+
   use BusybodyWeb, :verified_routes
 
   import Plug.Conn

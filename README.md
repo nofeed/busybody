@@ -1,18 +1,81 @@
-# Busybody
+<p align="center"><img src="priv/static/images/icon.png" alt="" width="160"></p>
 
-To start your Phoenix server:
+# busybody
 
-* Run `mix setup` to install and setup dependencies
-* Start Phoenix endpoint with `mix phx.server` or inside IEx with `iex -S mix phx.server`
+Open-source cyber threat intelligence for teams without a threat intelligence team.
 
-Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
+busybody collects lists of malicious IP addresses, domains, URLs and file hashes from public feeds,
+merges what they say, and scores each one. It is made for small and medium companies and small
+security providers with one or two security people, and runs as one Elixir application plus
+PostgreSQL: no Redis, OpenSearch or message broker.
 
-Ready to run in production? Please [check our deployment guides](https://phoenix.hexdocs.pm/deployment.html).
+> **Status: early development.** busybody collects and scores indicators today. It has no search,
+> blocklists or Docker image yet, so it is not ready to use. See the [roadmap](#roadmap).
 
-## Learn more
+## What works today
 
-* Official website: https://www.phoenixframework.org/
-* Guides: https://phoenix.hexdocs.pm/overview.html
-* Docs: https://phoenix.hexdocs.pm
-* Forum: https://elixirforum.com/c/phoenix-forum
-* Source: https://github.com/phoenixframework/phoenix
+- **Feeds on a schedule.** Failed fetches are recorded and retried, with longer waits each time.
+- **One record per indicator.** Values are brought to one form, duplicates are merged, and what
+  each source said is kept, with its original record.
+- **A score you can explain.** From 0 to 100, based on the most confident source, how many others
+  agree, and how old the reports are.
+- **Expiry.** Addresses expire after 30 days, domains and URLs after 90, hashes after a year,
+  unless a source reports them again.
+- **No self-inflicted outages.** Private and reserved addresses in feeds are rejected. A malware URL
+  on a shared host such as GitHub never turns into an entry for the whole host.
+
+## Sources
+
+| Source | Reports | Key | At first start |
+|---|---|---|---|
+| [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) | Networks run by criminals | No | On |
+| [Feodo Tracker](https://feodotracker.abuse.ch/) | Botnet servers | No | On |
+| [IPsum](https://github.com/stamparm/ipsum) | Addresses found on three or more blocklists | No | On |
+| [ThreatFox](https://threatfox.abuse.ch/) | IPs, domains, URLs and hashes, with the malware family | Yes | Off |
+| [URLhaus](https://urlhaus.abuse.ch/) | URLs that spread malware | Yes | Off |
+| [MalwareBazaar](https://bazaar.abuse.ch/) | Hashes of malware samples | Yes | Off |
+
+The last three need a free Auth-Key from [auth.abuse.ch](https://auth.abuse.ch/). Their
+[terms](https://abuse.ch/terms-of-use/) say that commercial use may require a paid subscription, so
+read them before you turn these on. Each installation downloads the feeds itself, under its own
+agreement with the provider. DROP data is © The Spamhaus Project.
+
+## Development
+
+You need [Nix](https://nixos.org/download/) and [devenv](https://devenv.sh/getting-started/), which
+provide Elixir 1.20, Erlang/OTP 29 and PostgreSQL.
+
+```console
+$ git clone https://github.com/nofeed/busybody.git
+$ cd busybody
+$ devenv up -d         # starts PostgreSQL
+$ devenv shell
+$ mix setup            # dependencies, database, default sources
+$ mix phx.server       # http://localhost:4000
+```
+
+Feeds that need no key start to download within a minute. To give the abuse.ch sources a key, set
+`ABUSECH_AUTH_KEY` in the environment.
+
+`devenv test` runs every check, and CI runs the same command.
+
+The choices behind the design are in [docs/decisions.md](docs/decisions.md).
+
+## Roadmap
+
+Version 0.1:
+
+- [x] Feeds, deduplication, scoring and expiry
+- [ ] Search by value or network, and a page for each indicator
+- [ ] Blocklists that a firewall can fetch from a URL
+- [ ] Pages to manage sources, blocklists and users
+- [ ] Read-only JSON API with an OpenAPI description
+- [ ] `docker compose up`, with a signed image and SBOM
+
+Later: pasting whole reports with [defang](https://github.com/nofeed/defang), TAXII sources with
+[deniro](https://github.com/nofeed/deniro), ATT&CK and STIX export with
+[stix](https://github.com/nofeed/stix), enrichment, and exports for SIEMs.
+
+## Licence
+
+[AGPL-3.0-only](LICENSE).
