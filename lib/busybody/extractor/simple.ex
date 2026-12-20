@@ -1,0 +1,33 @@
+defmodule Busybody.Extractor.Simple do
+  @moduledoc """
+  Reads values separated by whitespace or commas, undoing the common ways of defanging them.
+  """
+
+  @behaviour Busybody.Extractor
+
+  alias Busybody.Intel.Indicator
+
+  @impl true
+  def extract(text) do
+    text
+    |> String.split(~r/[\s,]+/u, trim: true)
+    |> Enum.flat_map(&match/1)
+    |> Enum.uniq_by(&{&1.type, &1.value})
+  end
+
+  defp match(raw) do
+    case raw |> refang() |> Indicator.classify() do
+      {:ok, type, value} -> [%{type: type, value: value, raw: raw}]
+      {:error, :invalid} -> []
+    end
+  end
+
+  defp refang(raw) do
+    raw
+    |> String.replace(["[.]", "(.)", "{.}", "[dot]", "(dot)"], ".")
+    |> String.replace(["[@]", "(@)", "[at]", "(at)"], "@")
+    |> String.replace("[:]", ":")
+    |> String.replace("[://]", "://")
+    |> String.replace(~r/^h(xx|\*\*|XX)p(s?):/i, "http\\2:")
+  end
+end
