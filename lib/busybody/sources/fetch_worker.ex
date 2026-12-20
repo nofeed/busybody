@@ -1,0 +1,22 @@
+defmodule Busybody.Sources.FetchWorker do
+  @moduledoc """
+  Fetches one source. A source has at most one job at a time, so its runs never overlap.
+
+  A failed fetch is a normal result, recorded on the run. Only a bug makes the job itself fail.
+  """
+
+  use Oban.Worker,
+    queue: :fetch,
+    max_attempts: 1,
+    unique: [period: :infinity, keys: [:source_id], states: :incomplete]
+
+  alias Busybody.Sources
+
+  @impl true
+  def perform(%Oban.Job{args: %{"source_id" => id}}) do
+    case Sources.get(id) do
+      nil -> {:cancel, :source_deleted}
+      source -> with %{} <- Sources.fetch(source, DateTime.utc_now()), do: :ok
+    end
+  end
+end

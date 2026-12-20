@@ -1,11 +1,7 @@
-# Script for populating the database. You can run it as:
-#
-#     mix run priv/repo/seeds.exs
-#
-# Inside the script, you can read and write to any of your
-# repositories directly:
-#
-#     Busybody.Repo.insert!(%Busybody.SomeSchema{})
-#
-# We recommend using the bang functions (`insert!`, `update!`
-# and so on) as they will fail if something goes wrong.
+# The organisation of this instance and the sources that ship with busybody.
+
+alias Busybody.Accounts.Organization
+alias Busybody.{Repo, Sources}
+
+organization = Repo.one(Organization) || Repo.insert!(%Organization{name: "My organisation"})
+Sources.install_presets(organization)

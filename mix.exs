@@ -75,6 +75,7 @@ defmodule Busybody.MixProject do
       {:gettext, "~> 1.0"},
       {:jason, "~> 1.2"},
       {:dns_cluster, "~> 0.2.0"},
+      {:oban, "~> 2.24"},
       {:bandit, "~> 1.5"},
       {:stream_data, "~> 1.4", only: [:dev, :test]},
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},

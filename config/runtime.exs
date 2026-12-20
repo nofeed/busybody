@@ -40,6 +40,9 @@ if config_env() == :dev do
     ]
 end
 
+# Used by the abuse.ch sources that have no key of their own.
+config :busybody, :abusech_auth_key, System.get_env("ABUSECH_AUTH_KEY")
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||

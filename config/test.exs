@@ -23,6 +23,9 @@ config :busybody, BusybodyWeb.Endpoint,
   secret_key_base: "h0t+9HEB6Br+DPt3UZfeK4k2O+pLKgrvgUKQaXzC5eYzV/GSXvxssr350s7mUaqe",
   server: false
 
+config :busybody, Oban, testing: :manual
+config :busybody, :req_options, plug: {Req.Test, Busybody.Sources.HTTP}
+
 # In test we don't send emails
 config :busybody, Busybody.Mailer, adapter: Swoosh.Adapters.Test
 

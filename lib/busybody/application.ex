@@ -12,8 +12,7 @@ defmodule Busybody.Application do
       Busybody.Repo,
       {DNSCluster, query: Application.get_env(:busybody, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Busybody.PubSub},
-      # Start a worker by calling: Busybody.Worker.start_link(arg)
-      # {Busybody.Worker, arg},
+      {Oban, Application.fetch_env!(:busybody, Oban)},
       # Start to serve requests, typically the last entry
       BusybodyWeb.Endpoint
     ]
