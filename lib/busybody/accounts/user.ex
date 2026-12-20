@@ -2,8 +2,6 @@ defmodule Busybody.Accounts.User do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias Busybody.Accounts.Organization
-
   schema "users" do
     field :email, :string
     field :password, :string, virtual: true, redact: true
@@ -11,7 +9,6 @@ defmodule Busybody.Accounts.User do
     field :confirmed_at, :utc_datetime
     field :authenticated_at, :utc_datetime, virtual: true
 
-    belongs_to :organization, Organization
     timestamps(type: :utc_datetime)
   end
 

@@ -10,7 +10,6 @@ defmodule Busybody.Audit do
           Event.t()
   def log!(%Scope{user: user}, action, subject, details \\ %{}) do
     Repo.insert!(%Event{
-      organization_id: user.organization_id,
       user_id: user.id,
       actor: user.email,
       action: action,

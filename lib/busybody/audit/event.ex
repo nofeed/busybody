@@ -6,7 +6,6 @@ defmodule Busybody.Audit.Event do
   @type t :: %__MODULE__{}
 
   schema "audit_events" do
-    field :organization_id, :integer
     field :user_id, :integer
     field :actor, :string
     field :action, :string

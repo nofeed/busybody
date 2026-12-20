@@ -16,13 +16,13 @@ defmodule Busybody.Blocklists.Contents do
   @doc "Selects the type, value, score, last_seen, expires_at and updated_at, each value once."
   @spec query(Blocklist.t(), DateTime.t()) :: Ecto.Query.t()
   def query(%Blocklist{} = blocklist, now) do
-    included = blocklist |> included() |> without_false_positives(blocklist) |> without_allowed()
+    included = blocklist |> included() |> without_false_positives() |> without_allowed()
 
     listed =
       blocklist
       |> filtered(now)
       |> without_excluded(blocklist)
-      |> without_false_positives(blocklist)
+      |> without_false_positives()
       |> without_allowed()
       |> union(^included)
 
@@ -83,11 +83,9 @@ defmodule Busybody.Blocklists.Contents do
     ])
   end
 
-  defp without_false_positives(query, blocklist) do
+  defp without_false_positives(query) do
     false_positives =
-      from f in FalsePositive,
-        join: o in assoc(f, :observable),
-        where: f.organization_id == ^blocklist.organization_id
+      from f in FalsePositive, join: o in assoc(f, :observable)
 
     without(query, false_positives, [
       dynamic([f, o], o.type == parent_as(:item).type and o.value == parent_as(:item).value),

@@ -5,7 +5,6 @@ defmodule Busybody.Blocklists.Blocklist do
 
   import Ecto.Changeset
 
-  alias Busybody.Accounts.Organization
   alias Busybody.Blocklists.{Entry, Pull}
   alias Busybody.Intel.{Indicator, TLP}
 
@@ -29,7 +28,6 @@ defmodule Busybody.Blocklists.Blocklist do
     field :max_tlp, Ecto.Enum, values: TLP.levels(), default: :green
     field :token_hash, :binary, redact: true
 
-    belongs_to :organization, Organization
     has_many :entries, Entry
     has_many :pulls, Pull
     timestamps(type: :utc_datetime_usec)

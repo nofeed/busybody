@@ -101,12 +101,12 @@ defmodule Busybody.Intel do
     for day <- Date.range(first, today), do: Map.get(counts, day, 0)
   end
 
-  @doc "The organisation's decision that the observable is harmless, with who took it, or nil."
+  @doc "The decision that the observable is harmless, with who took it, or nil."
   @spec get_false_positive(Scope.t(), Observable.t()) :: FalsePositive.t() | nil
-  def get_false_positive(%Scope{} = scope, %Observable{} = observable),
-    do: scope |> false_positive(observable) |> Repo.one() |> Repo.preload(:user)
+  def get_false_positive(%Scope{}, %Observable{} = observable),
+    do: observable |> false_positive() |> Repo.one() |> Repo.preload(:user)
 
-  @doc "Takes the observable off every blocklist of the organisation."
+  @doc "Takes the observable off every blocklist."
   @spec mark_false_positive(Scope.t(), Observable.t()) :: :ok
   def mark_false_positive(%Scope{user: user} = scope, %Observable{} = observable) do
     change_false_positive(scope, observable, "false_positive.mark", fn ->
@@ -114,7 +114,6 @@ defmodule Busybody.Intel do
         FalsePositive,
         [
           %{
-            organization_id: user.organization_id,
             observable_id: observable.id,
             user_id: user.id,
             inserted_at: DateTime.utc_now()
@@ -128,14 +127,12 @@ defmodule Busybody.Intel do
   @spec unmark_false_positive(Scope.t(), Observable.t()) :: :ok
   def unmark_false_positive(%Scope{} = scope, %Observable{} = observable) do
     change_false_positive(scope, observable, "false_positive.unmark", fn ->
-      scope |> false_positive(observable) |> Repo.delete_all()
+      observable |> false_positive() |> Repo.delete_all()
     end)
   end
 
-  defp false_positive(%Scope{user: user}, observable) do
-    from f in FalsePositive,
-      where: f.organization_id == ^user.organization_id and f.observable_id == ^observable.id
-  end
+  defp false_positive(observable),
+    do: from(f in FalsePositive, where: f.observable_id == ^observable.id)
 
   # A repeated click changes nothing, and is not recorded.
   defp change_false_positive(scope, observable, action, change) do

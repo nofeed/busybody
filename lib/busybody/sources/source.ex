@@ -3,7 +3,6 @@ defmodule Busybody.Sources.Source do
 
   use Ecto.Schema
 
-  alias Busybody.Accounts.Organization
   alias Busybody.EncryptedMap
   alias Busybody.Intel.TLP
 
@@ -27,7 +26,6 @@ defmodule Busybody.Sources.Source do
     field :next_fetch_at, :utc_datetime_usec
     field :failures, :integer, default: 0
 
-    belongs_to :organization, Organization
     timestamps(type: :utc_datetime_usec)
   end
 end

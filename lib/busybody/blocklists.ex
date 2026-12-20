@@ -23,21 +23,18 @@ defmodule Busybody.Blocklists do
 
   @doc "Lists the blocklists by name, each with its latest pull in `pulls`."
   @spec list(Scope.t()) :: [Blocklist.t()]
-  def list(%Scope{} = scope) do
+  def list(%Scope{}) do
     latest = from p in Pull, distinct: p.blocklist_id, order_by: [desc: p.pulled_at]
-    Repo.all(from b in owned(scope), order_by: b.name, preload: [pulls: ^latest])
+    Repo.all(from b in Blocklist, order_by: b.name, preload: [pulls: ^latest])
   end
 
-  @doc "Raises `Ecto.NoResultsError` when the organisation has no such blocklist."
+  @doc "Raises `Ecto.NoResultsError` when there is no such blocklist."
   @spec get!(Scope.t(), String.t()) :: Blocklist.t()
-  def get!(%Scope{} = scope, id) do
+  def get!(%Scope{}, id) do
     pulls = from p in Pull, order_by: [desc: p.pulled_at]
     entries = from e in Entry, order_by: [e.type, e.value]
-    scope |> owned() |> Repo.get!(id) |> Repo.preload(pulls: pulls, entries: entries)
+    Blocklist |> Repo.get!(id) |> Repo.preload(pulls: pulls, entries: entries)
   end
-
-  defp owned(%Scope{user: user}),
-    do: from(b in Blocklist, where: b.organization_id == ^user.organization_id)
 
   @spec change(Blocklist.t(), map()) :: Ecto.Changeset.t()
   def change(%Blocklist{} = blocklist, attrs \\ %{}), do: Blocklist.changeset(blocklist, attrs)
@@ -45,10 +42,10 @@ defmodule Busybody.Blocklists do
   @doc "Returns the token too. Only its hash is stored, so it cannot be read again."
   @spec create(Scope.t(), map()) ::
           {:ok, Blocklist.t(), token :: String.t()} | {:error, Ecto.Changeset.t()}
-  def create(%Scope{user: user} = scope, attrs) do
+  def create(%Scope{} = scope, attrs) do
     {token, hash} = new_token()
 
-    %Blocklist{organization_id: user.organization_id, token_hash: hash}
+    %Blocklist{token_hash: hash}
     |> change(attrs)
     |> save(scope, "blocklist.create", &Repo.insert/1)
     |> with_token(token)
