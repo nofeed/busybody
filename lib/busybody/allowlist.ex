@@ -10,7 +10,7 @@ defmodule Busybody.Allowlist do
 
   import Ecto.Query
 
-  alias Busybody.Accounts.Scope
+  alias Busybody.Accounts.{Scope, User}
   alias Busybody.Allowlist.Entry
   alias Busybody.Audit
   alias Busybody.Extractor
@@ -61,7 +61,7 @@ defmodule Busybody.Allowlist do
   end
 
   @spec add(Scope.t(), [Extractor.match()], String.t()) :: :ok
-  def add(%Scope{} = scope, matches, name) do
+  def add(%Scope{user: %User{role: :admin}} = scope, matches, name) do
     rows = Enum.map(matches, &row(&1, name, false))
 
     {:ok, :ok} =
@@ -80,7 +80,7 @@ defmodule Busybody.Allowlist do
 
   @doc "Removes an entry that a person added. One that is already gone is fine."
   @spec remove(Scope.t(), String.t()) :: :ok
-  def remove(%Scope{} = scope, id) do
+  def remove(%Scope{user: %User{role: :admin}} = scope, id) do
     {:ok, :ok} =
       Repo.transact(fn ->
         removed = from e in Entry, where: e.id == ^id and not e.preset, select: e

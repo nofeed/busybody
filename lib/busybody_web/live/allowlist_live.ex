@@ -5,6 +5,7 @@ defmodule BusybodyWeb.AllowlistLive do
 
   import BusybodyWeb.IndicatorComponents
 
+  alias Busybody.Accounts.Scope
   alias Busybody.{Allowlist, Extractor}
 
   @impl true
@@ -23,7 +24,11 @@ defmodule BusybodyWeb.AllowlistLive do
         </:subtitle>
       </.header>
 
+      <p :if={!Scope.admin?(@current_scope)} id="admins-only" class="mb-4 text-gray-600">
+        Only admins can change this list.
+      </p>
       <.form
+        :if={Scope.admin?(@current_scope)}
         for={@form}
         id="allowlist-form"
         phx-submit="add"
@@ -58,6 +63,7 @@ defmodule BusybodyWeb.AllowlistLive do
         <:col :let={entry} label="Type">{type_label(entry.type)}</:col>
         <:col :let={entry} label="">
           <button
+            :if={Scope.admin?(@current_scope)}
             type="button"
             phx-click="remove"
             phx-value-id={entry.id}

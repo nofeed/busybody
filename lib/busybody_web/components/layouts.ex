@@ -5,6 +5,8 @@ defmodule BusybodyWeb.Layouts do
   """
   use BusybodyWeb, :html
 
+  alias Busybody.Accounts.Scope
+
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML
   # skeleton of your application, namely HTML headers
@@ -53,17 +55,34 @@ defmodule BusybodyWeb.Layouts do
           >
             Blocklists
           </.link>
+          <.link
+            :if={Scope.admin?(@current_scope)}
+            id="nav-users"
+            navigate={~p"/users"}
+            class="rounded-lg px-3 py-2 hover:bg-gray-700 hover:text-white"
+          >
+            Users
+          </.link>
           <span class="ml-auto">{@current_scope.user.email}</span>
           <.link navigate={~p"/users/settings"} class="hover:text-white">Settings</.link>
           <.link href={~p"/users/log-out"} method="delete" class="hover:text-white">Log out</.link>
         <% else %>
-          <.link navigate={~p"/users/register"} class="ml-auto hover:text-white">Register</.link>
-          <.link navigate={~p"/users/log-in"} class="hover:text-white">Log in</.link>
+          <.link navigate={~p"/users/log-in"} class="ml-auto hover:text-white">Log in</.link>
         <% end %>
       </nav>
     </header>
 
     <main class="mx-auto max-w-7xl px-4 py-10 sm:px-6">
+      <p
+        :if={@current_scope && !@current_scope.user.hashed_password}
+        id="no-password"
+        class="mb-8 rounded-xl bg-amber-50 p-4 text-amber-900"
+      >
+        You have no password yet, so you cannot sign in again without a new link. <.link
+          navigate={~p"/users/settings"}
+          class="font-semibold underline"
+        >Set a password</.link>.
+      </p>
       {render_slot(@inner_block)}
     </main>
 

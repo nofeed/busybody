@@ -20,6 +20,10 @@ if System.get_env("PHX_SERVER") do
   config :busybody, BusybodyWeb.Endpoint, server: true
 end
 
+if admin_email = System.get_env("BUSYBODY_ADMIN_EMAIL") do
+  config :busybody, :admin_email, admin_email
+end
+
 config :busybody, BusybodyWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 

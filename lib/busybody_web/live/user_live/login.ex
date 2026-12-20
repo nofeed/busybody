@@ -15,11 +15,7 @@ defmodule BusybodyWeb.UserLive.Login do
               <%= if @current_scope do %>
                 You need to reauthenticate to perform sensitive actions on your account.
               <% else %>
-                Don't have an account? <.link
-                  navigate={~p"/users/register"}
-                  class="font-semibold text-blue-700 hover:underline"
-                  phx-no-format
-                >Sign up</.link> for an account now.
+                No account? Ask an admin to invite you.
               <% end %>
             </:subtitle>
           </.header>
