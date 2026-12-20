@@ -6,7 +6,7 @@ defmodule BusybodyWeb.FeedControllerTest do
   import Busybody.BlocklistsFixtures
   import Busybody.SourcesFixtures
 
-  alias Busybody.{Blocklists, Intel}
+  alias Busybody.{Blocklists, Intel, Repo}
 
   setup do
     scope = user_scope_fixture()
@@ -44,6 +44,15 @@ defmodule BusybodyWeb.FeedControllerTest do
              ~s("http://evil.com/a,""b""",url,90,) <> _,
              ""
            ] = conn |> fetch(blocklist, "csv", token) |> response(200) |> String.split("\r\n")
+  end
+
+  test "CSV values cannot start a formula", %{conn: conn, scope: scope} do
+    {blocklist, token} = blocklist_fixture(scope, %{types: [:email]})
+
+    :ok =
+      Blocklists.put_entries(scope, blocklist, :include, [%{type: :email, value: "=1+1@evil.com"}])
+
+    assert conn |> fetch(blocklist, "csv", token) |> response(200) =~ ~s("'=1+1@evil.com",email)
   end
 
   test "an empty list is still a list", %{conn: conn, scope: scope} do
@@ -91,5 +100,72 @@ defmodule BusybodyWeb.FeedControllerTest do
 
     assert ["curl/8.4", "FortiGate/7.4"] =
              Enum.map(Blocklists.get!(scope, "#{blocklist.id}").pulls, & &1.user_agent)
+  end
+
+  test "tells clients apart by address, and sends no referrer", context do
+    %{conn: conn, scope: scope, blocklist: blocklist, token: token} = context
+
+    for ip <- [{9, 9, 9, 1}, {9, 9, 9, 2}],
+        do: fetch(%{conn | remote_ip: ip}, blocklist, "txt", token)
+
+    pulls = Blocklists.get!(scope, "#{blocklist.id}").pulls
+    assert pulls |> Enum.map(& &1.ip) |> Enum.sort() == ["9.9.9.1", "9.9.9.2"]
+
+    conn = fetch(conn, blocklist, "txt", token)
+    assert get_resp_header(conn, "referrer-policy") == ["no-referrer"]
+  end
+
+  @tag :capture_log
+  test "says it is unavailable when the database is down", context do
+    %{conn: conn, blocklist: blocklist, token: token} = context
+
+    down =
+      start_supervised!(
+        {Repo,
+         name: nil, port: 1, pool: DBConnection.ConnectionPool, queue_target: 1, queue_interval: 1}
+      )
+
+    sandbox = Repo.put_dynamic_repo(down)
+    conn = fetch(conn, blocklist, "txt", token)
+    Repo.put_dynamic_repo(sandbox)
+
+    assert response(conn, 503) == "Try again later"
+    assert get_resp_header(conn, "retry-after") == ["60"]
+  end
+
+  @tag :capture_log
+  test "a list that breaks halfway is a failed download, not a short list", context do
+    %{scope: scope, blocklist: blocklist, token: token} = context
+    values = for n <- 1..600, do: %{type: :ipv4, value: "9.9.#{div(n, 256)}.#{rem(n, 256)}"}
+    :ok = Blocklists.put_entries(scope, blocklist, :include, values)
+
+    # Sorts last, and cannot be read: by then the first rows have been sent.
+    Repo.query!("UPDATE blocklist_entries SET type = 'zzz' WHERE value = '9.9.0.1'")
+
+    server =
+      start_supervised!(
+        {Bandit, plug: BusybodyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+    {:ok, socket} = :gen_tcp.connect(:localhost, port, [:binary, active: false])
+
+    :ok =
+      :gen_tcp.send(
+        socket,
+        "GET /feeds/#{blocklist.slug}.txt?token=#{token} HTTP/1.1\r\nhost: localhost\r\n\r\n"
+      )
+
+    received = read_all(socket, "")
+    assert received =~ "HTTP/1.1 200"
+    assert received =~ "9.9.0.2\n"
+    refute String.ends_with?(received, "0\r\n\r\n")
+  end
+
+  defp read_all(socket, received) do
+    case :gen_tcp.recv(socket, 0, 5_000) do
+      {:ok, data} -> read_all(socket, received <> data)
+      {:error, :closed} -> received
+    end
   end
 end

@@ -108,4 +108,33 @@ defmodule Busybody.IntelTest do
     query = from o in Observable, where: fragment("? >>= ?", o.ip, type(^ip, o.ip))
     assert [%{value: "1.10.16.0/20"}] = Repo.all(query)
   end
+
+  test "refuses networks that are too large for the source" do
+    entries = [
+      entry(:ipv4_cidr, "8.0.0.0/12"),
+      entry(:ipv4_cidr, "9.8.0.0/15"),
+      entry(:ipv4_cidr, "9.9.0.0/16"),
+      entry(:ipv6_cidr, "2a00::/31"),
+      entry(:ipv6_cidr, "2a00:1450::/32")
+    ]
+
+    assert %{new: 2, rejected: 3} = Intel.ingest(source_fixture(), entries, @now)
+
+    assert %{new: 4, rejected: 1} =
+             Intel.ingest(source_fixture(%{min_ipv4_prefix: 12}), entries, @now)
+  end
+
+  test "one hostile entry does not stop the others" do
+    entries = [
+      entry(:domain, "a.com", %{description: "a" <> <<0>>}),
+      entry(:domain, "b.com", %{raw: %{"x" => <<0>>}}),
+      entry(:url, "http://c.com/" <> <<255>>),
+      entry(:url, "http://d.com/" <> String.duplicate("a", 3_000)),
+      entry(:domain, "e.com", %{description: String.duplicate("é", 5_000)})
+    ]
+
+    assert %{new: 1, rejected: 4} = Intel.ingest(source_fixture(), entries, @now)
+    assert [%{description: description}] = Repo.all(SourceReport)
+    assert String.length(description) == 500
+  end
 end

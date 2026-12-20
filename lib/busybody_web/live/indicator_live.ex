@@ -3,9 +3,10 @@ defmodule BusybodyWeb.IndicatorLive do
 
   use BusybodyWeb, :live_view
 
+  import BusybodyWeb.BlocklistComponents, only: [refusal_text: 1]
   import BusybodyWeb.IndicatorComponents
 
-  alias Busybody.{Blocklists, Intel}
+  alias Busybody.{Allowlist, Blocklists, Intel}
 
   @chart_days 60
 
@@ -22,13 +23,13 @@ defmodule BusybodyWeb.IndicatorLive do
         <div class="flex flex-wrap items-start justify-between gap-6">
           <div class="min-w-0">
             <h1 id="indicator-value" class="break-all font-mono text-2xl font-semibold sm:text-4xl">
-              {@observable.value}
+              {display_value(@observable)}
             </h1>
             <p class="mt-1 text-gray-600">{type_label(@observable.type)}</p>
           </div>
           <div class="flex flex-wrap items-start gap-3">
             <.form
-              :if={@blocklists != [] and !@false_positive}
+              :if={@blocklists != [] and !@false_positive and !@allowed_by}
               for={@add_form}
               id="add-to-blocklist"
               phx-submit="add_to_blocklist"
@@ -52,6 +53,17 @@ defmodule BusybodyWeb.IndicatorLive do
             </.button>
           </div>
         </div>
+
+        <p
+          :if={@allowed_by}
+          id="allowed-by"
+          class="mt-6 rounded-xl bg-blue-50 p-4 text-blue-900"
+        >
+          <strong>Never blocked.</strong>
+          {@allowed_by.name} is on the
+          <.link navigate={~p"/allowlist"} class="underline">“Never block” list</.link>
+          with {@allowed_by.value}.
+        </p>
 
         <div
           :if={@false_positive}
@@ -173,6 +185,7 @@ defmodule BusybodyWeb.IndicatorLive do
 
     assign(socket,
       false_positive: Intel.get_false_positive(scope, observable),
+      allowed_by: Allowlist.covering(observable.type, observable.value),
       on_blocklists: Blocklists.list_with(scope, observable, DateTime.utc_now())
     )
   end
@@ -193,11 +206,14 @@ defmodule BusybodyWeb.IndicatorLive do
     blocklist = Blocklists.get!(scope, id)
     entry = Map.take(observable, [:type, :value])
 
-    # Only public values are ever stored as observables.
-    :ok = Blocklists.put_entries(scope, blocklist, :include, [entry])
+    case Blocklists.put_entries(scope, blocklist, :include, [entry]) do
+      :ok ->
+        {:noreply,
+         socket |> put_flash(:info, "It is now always on #{blocklist.name}.") |> load_decisions()}
 
-    {:noreply,
-     socket |> put_flash(:info, "It is now always on #{blocklist.name}.") |> load_decisions()}
+      {:error, refusal} ->
+        {:noreply, socket |> put_flash(:error, refusal_text(refusal)) |> load_decisions()}
+    end
   end
 
   defp marked_by(%{user: %{email: email}}), do: "Marked by #{email}"

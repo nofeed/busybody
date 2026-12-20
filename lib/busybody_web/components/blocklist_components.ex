@@ -30,6 +30,12 @@ defmodule BusybodyWeb.BlocklistComponents do
   @doc "The name a client gives itself, without the version."
   def client_name(user_agent), do: user_agent |> String.split(["/", " "], parts: 2) |> hd()
 
+  def refusal_text({:not_public, value}),
+    do: "#{value} is private or reserved. Blocking it could break your network."
+
+  def refusal_text({:allowlisted, value, name}),
+    do: "#{value} is never blocked, because of “#{name}” on the “Never block” list."
+
   attr :pulls, :list, required: true
   attr :id, :string, required: true
 

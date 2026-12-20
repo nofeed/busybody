@@ -19,7 +19,10 @@ defmodule BusybodyWeb.Router do
   end
 
   pipeline :feed do
-    plug :put_secure_browser_headers, %{"content-security-policy" => "default-src 'none'"}
+    plug :put_secure_browser_headers, %{
+      "content-security-policy" => "default-src 'none'",
+      "referrer-policy" => "no-referrer"
+    }
   end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
@@ -56,6 +59,7 @@ defmodule BusybodyWeb.Router do
       live "/", SearchLive
       live "/indicators/:id", IndicatorLive
       live "/blocklists", BlocklistLive.Index
+      live "/allowlist", AllowlistLive
       live "/blocklists/new", BlocklistLive.Show, :new
       live "/blocklists/:id", BlocklistLive.Show, :show
       live "/blocklists/:id/edit", BlocklistLive.Show, :edit

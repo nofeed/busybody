@@ -4,6 +4,7 @@ defmodule Busybody.Blocklists do
   import Ecto.Query
 
   alias Busybody.Accounts.Scope
+  alias Busybody.Allowlist
   alias Busybody.Audit
   alias Busybody.Blocklists.{Blocklist, Contents, Entry, Pull}
   alias Busybody.Intel
@@ -104,17 +105,29 @@ defmodule Busybody.Blocklists do
   @doc """
   Puts values on a blocklist, or keeps them off it, whatever its filter says.
 
-  Refuses to include private and reserved addresses, because blocking them would break the network.
+  Refuses to include private and reserved addresses, because blocking them would break the network,
+  and values on the allowlist.
   """
   @spec put_entries(Scope.t(), Blocklist.t(), :include | :exclude, [
           %{:type => Indicator.type(), :value => String.t(), optional(atom()) => term()}
-        ]) :: :ok | {:error, {:not_public, String.t()}}
+        ]) ::
+          :ok
+          | {:error, {:not_public, value :: String.t()}}
+          | {:error, {:allowlisted, value :: String.t(), name :: String.t()}}
   def put_entries(%Scope{} = scope, %Blocklist{} = blocklist, kind, values) do
-    case kind == :include &&
-           Enum.find(values, &(Indicator.check_public(&1.type, &1.value) != :ok)) do
-      %{value: value} -> {:error, {:not_public, value}}
-      _all_allowed -> insert_entries(scope, blocklist, kind, values)
-    end
+    with :ok <- check_entries(kind, values), do: insert_entries(scope, blocklist, kind, values)
+  end
+
+  defp check_entries(:exclude, _values), do: :ok
+
+  defp check_entries(:include, values) do
+    Enum.find_value(values, :ok, fn %{type: type, value: value} ->
+      case {Indicator.check_public(type, value), Allowlist.covering(type, value)} do
+        {:ok, nil} -> nil
+        {:ok, entry} -> {:error, {:allowlisted, value, entry.name}}
+        {{:error, :not_public}, _} -> {:error, {:not_public, value}}
+      end
+    end)
   end
 
   defp insert_entries(scope, blocklist, kind, values) do
@@ -258,16 +271,18 @@ defmodule Busybody.Blocklists do
   end
 
   @doc "Remembers who fetched a blocklist, and when."
-  @spec record_pull(Blocklist.t(), String.t(), DateTime.t()) :: :ok
-  def record_pull(%Blocklist{} = blocklist, user_agent, now) do
+  @spec record_pull(Blocklist.t(), user_agent :: String.t(), ip :: String.t(), DateTime.t()) ::
+          :ok
+  def record_pull(%Blocklist{} = blocklist, user_agent, ip, now) do
     Repo.insert!(
       %Pull{
         blocklist_id: blocklist.id,
         user_agent: String.slice(user_agent, 0, @max_user_agent),
+        ip: ip,
         pulled_at: now
       },
       on_conflict: {:replace, [:pulled_at]},
-      conflict_target: [:blocklist_id, :user_agent]
+      conflict_target: [:blocklist_id, :user_agent, :ip]
     )
 
     :telemetry.execute([:busybody, :blocklist, :pull], %{count: 1}, %{blocklist: blocklist})

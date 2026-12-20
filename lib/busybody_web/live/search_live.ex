@@ -1,5 +1,10 @@
 defmodule BusybodyWeb.SearchLive do
-  @moduledoc "Looks up pasted values. The search is in the address, so it survives \"back\" and reload."
+  @moduledoc """
+  Looks up pasted values.
+
+  People paste alerts and emails, so the text stays in the memory of this process: it is not stored,
+  not logged, and not in the address.
+  """
 
   use BusybodyWeb, :live_view
 
@@ -8,8 +13,7 @@ defmodule BusybodyWeb.SearchLive do
   alias Busybody.{Extractor, Search}
   alias Busybody.Intel.Indicator
 
-  # Web servers and proxies refuse addresses longer than about 8 kB.
-  @max_address 7_500
+  @max_paste 100_000
 
   @verdicts [:malicious, :suspicious, :unknown]
 
@@ -28,7 +32,7 @@ defmodule BusybodyWeb.SearchLive do
       <.form for={@form} id="search-form" phx-submit="search" class="flex flex-col gap-4 sm:flex-row">
         <div class="grow">
           <.input
-            field={@form[:q]}
+            field={@form[:paste]}
             type="textarea"
             rows="4"
             aria-label="Values to look up"
@@ -71,8 +75,8 @@ defmodule BusybodyWeb.SearchLive do
               <:col :let={row} label="Indicator">
                 <.link
                   navigate={~p"/indicators/#{row.observable.id}"}
-                  class="break-all font-mono text-blue-700 hover:underline"
-                >{row.observable.value}</.link>
+                  class="inline-block min-w-48 break-all font-mono text-blue-700 hover:underline"
+                >{display_value(row.observable)}</.link>
                 <div class="text-sm text-gray-500">{note(row)}</div>
               </:col>
               <:col :let={row} label="Verdict">
@@ -102,7 +106,7 @@ defmodule BusybodyWeb.SearchLive do
             <p class="mb-3 text-gray-600">No source has reported these.</p>
             <.table id="missing-rows" rows={@streams.missing}>
               <:col :let={row} label="Indicator">
-                <span class="break-all font-mono">{row.match.raw}</span>
+                <span class="inline-block min-w-48 break-all font-mono">{row.match.raw}</span>
               </:col>
               <:col :let={row} label="Type">
                 {type_label(row.match.type)}{known_ips(row.known_ips)}
@@ -135,37 +139,30 @@ defmodule BusybodyWeb.SearchLive do
     {:ok,
      socket
      |> stream_configure(:known, dom_id: &"known-#{&1.observable.id}")
-     |> stream_configure(:missing, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")}
+     |> stream_configure(:missing, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
+     |> search("")}
   end
 
   @impl true
-  def handle_params(params, _uri, socket) do
-    q = query(params)
-    matches = Extractor.extract(q)
-
-    {:noreply,
-     socket
-     |> assign(form: to_form(%{"q" => q}, as: "search"), matches: matches)
-     |> assign(summary: summary(q, matches))
-     |> load(:all)}
-  end
-
-  defp query(%{"q" => q}) when is_binary(q), do: q
-  defp query(_params), do: ""
-
-  @impl true
-  def handle_event("search", %{"search" => %{"q" => q}}, socket) do
-    path = ~p"/?#{%{q: q}}"
-
-    if byte_size(path) > @max_address do
+  def handle_event("search", %{"search" => %{"paste" => text}}, socket) do
+    if byte_size(text) > @max_paste do
       {:noreply, put_flash(socket, :error, "Too much text for one search. Paste fewer values.")}
     else
-      {:noreply, socket |> clear_flash() |> push_patch(to: path)}
+      {:noreply, socket |> clear_flash() |> search(text)}
     end
   end
 
   def handle_event("filter", params, socket) do
     {:noreply, load(socket, {Map.get(params, "types", []), Map.get(params, "verdicts", [])})}
+  end
+
+  defp search(socket, text) do
+    matches = Extractor.extract(text)
+
+    socket
+    |> assign(form: to_form(%{"paste" => text}, as: "search"), matches: matches)
+    |> assign(summary: summary(text, matches))
+    |> load(:all)
   end
 
   defp load(socket, checked) do
@@ -228,10 +225,10 @@ defmodule BusybodyWeb.SearchLive do
 
   defp summary("", _matches), do: nil
 
-  defp summary(_q, []),
+  defp summary(_text, []),
     do: "No indicator found in this text. Separate the values with spaces, commas or new lines."
 
-  defp summary(_q, matches) do
+  defp summary(_text, matches) do
     types =
       matches
       |> Enum.map(& &1.type)

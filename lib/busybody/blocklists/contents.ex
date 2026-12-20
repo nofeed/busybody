@@ -4,24 +4,26 @@ defmodule Busybody.Blocklists.Contents do
 
   Safety goes first. An excluded address also keeps out every network that overlaps it, and a false
   positive every network that contains it, because blocking the network would block the address.
-  Excludes do not apply to manual includes, but false positives do.
+  Excludes do not apply to manual includes, but false positives and the allowlist do.
   """
 
   import Ecto.Query
 
+  alias Busybody.Allowlist
   alias Busybody.Blocklists.{Blocklist, Entry}
   alias Busybody.Intel.{FalsePositive, Observable, SourceReport, TLP}
 
   @doc "Selects the type, value, score, last_seen, expires_at and updated_at, each value once."
   @spec query(Blocklist.t(), DateTime.t()) :: Ecto.Query.t()
   def query(%Blocklist{} = blocklist, now) do
-    included = blocklist |> included() |> without_false_positives(blocklist)
+    included = blocklist |> included() |> without_false_positives(blocklist) |> without_allowed()
 
     listed =
       blocklist
       |> filtered(now)
       |> without_excluded(blocklist)
       |> without_false_positives(blocklist)
+      |> without_allowed()
       |> union(^included)
 
     from(e in subquery(listed))
@@ -73,25 +75,37 @@ defmodule Busybody.Blocklists.Contents do
   end
 
   defp without_excluded(query, blocklist) do
-    excluded =
-      from e in Entry,
-        where: e.blocklist_id == ^blocklist.id and e.kind == :exclude,
-        where:
-          (e.type == parent_as(:item).type and e.value == parent_as(:item).value) or
-            fragment("? && ?", e.ip, parent_as(:item).ip)
+    excluded = from e in Entry, where: e.blocklist_id == ^blocklist.id and e.kind == :exclude
 
-    from q in query, where: not exists(excluded)
+    without(query, excluded, [
+      dynamic([e], e.type == parent_as(:item).type and e.value == parent_as(:item).value),
+      dynamic([e], fragment("? && ?", e.ip, parent_as(:item).ip))
+    ])
   end
 
   defp without_false_positives(query, blocklist) do
     false_positives =
       from f in FalsePositive,
         join: o in assoc(f, :observable),
-        where: f.organization_id == ^blocklist.organization_id,
-        where:
-          (o.type == parent_as(:item).type and o.value == parent_as(:item).value) or
-            fragment("? <<= ?", o.ip, parent_as(:item).ip)
+        where: f.organization_id == ^blocklist.organization_id
 
-    from q in query, where: not exists(false_positives)
+    without(query, false_positives, [
+      dynamic([f, o], o.type == parent_as(:item).type and o.value == parent_as(:item).value),
+      dynamic(
+        [f, o],
+        parent_as(:item).type in [:ipv4_cidr, :ipv6_cidr] and
+          fragment("? <<= ?", o.ip, parent_as(:item).ip)
+      )
+    ])
+  end
+
+  defp without_allowed(query), do: without(query, Allowlist.Entry, Allowlist.covers())
+
+  # One condition at a time, so that PostgreSQL can use an index for each.
+  defp without(query, others, conditions) do
+    Enum.reduce(conditions, query, fn condition, query ->
+      matching = from o in others, where: ^condition
+      from q in query, where: not exists(matching)
+    end)
   end
 end

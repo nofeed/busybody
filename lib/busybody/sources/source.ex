@@ -16,6 +16,9 @@ defmodule Busybody.Sources.Source do
     field :interval_minutes, :integer
     field :enabled, :boolean, default: false
     field :confidence, :integer
+    # Sources of one provider copy from each other, so they count as one when they agree.
+    field :provider, :string
+    field :min_ipv4_prefix, :integer, default: 16
     field :tlp, Ecto.Enum, values: TLP.levels(), default: :clear
     field :ttl_days, :integer
     field :secrets, EncryptedMap, redact: true

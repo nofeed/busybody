@@ -20,6 +20,10 @@ defmodule BusybodyWeb.IndicatorComponents do
 
   def type_label(type), do: Map.fetch!(@type_labels, type)
 
+  @doc "The value to show. A malicious URL must not become a link when somebody copies the text."
+  def display_value(%{type: :url, value: "http" <> rest}), do: "hxxp" <> rest
+  def display_value(%{value: value}), do: value
+
   def verdict_label(:malicious), do: "Malicious"
   def verdict_label(:suspicious), do: "Suspicious"
   def verdict_label(:unknown), do: "Unknown"

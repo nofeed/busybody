@@ -10,18 +10,38 @@ defmodule BusybodyWeb.FeedController do
 
   alias Busybody.Blocklists
 
+  require Logger
+
   def show(conn, %{"file" => file} = params) do
+    now = DateTime.utc_now()
+
     with {:ok, slug, format} <- parse(file),
          {:ok, token} <- token(conn, params),
-         {:ok, blocklist} <- Blocklists.authenticate(slug, token) do
-      now = DateTime.utc_now()
-      user_agent = conn |> get_req_header("user-agent") |> List.first("unknown")
-      Blocklists.record_pull(blocklist, user_agent, now)
-      send_list(conn, blocklist, format, now)
+         {:ok, blocklist, version} <- prepare(conn, slug, token, format, now) do
+      send_list(conn, blocklist, version, format, now)
     else
       {:error, :not_found} -> conn |> put_status(404) |> text("Not found")
       {:error, :unauthorized} -> unauthorized(conn)
+      {:error, :unavailable} -> unavailable(conn)
     end
+  end
+
+  # Firewalls keep their last list when a fetch fails, but not when they get an empty one.
+  defp prepare(conn, slug, token, format, now) do
+    with {:ok, blocklist} <- Blocklists.authenticate(slug, token) do
+      user_agent = conn |> get_req_header("user-agent") |> List.first("unknown")
+      ip = conn.remote_ip |> :inet.ntoa() |> List.to_string()
+      Blocklists.record_pull(blocklist, user_agent, ip, now)
+      {:ok, blocklist, Blocklists.version(blocklist, format, now)}
+    end
+  rescue
+    error in DBConnection.ConnectionError ->
+      Logger.error(Exception.format(:error, error, __STACKTRACE__))
+      {:error, :unavailable}
+  end
+
+  defp unavailable(conn) do
+    conn |> put_resp_header("retry-after", "60") |> put_status(503) |> text("Try again later")
   end
 
   defp parse(file) do
@@ -47,8 +67,7 @@ defmodule BusybodyWeb.FeedController do
     |> text("Wrong address or token")
   end
 
-  defp send_list(conn, blocklist, format, now) do
-    %{digest: digest, changed_at: changed_at} = Blocklists.version(blocklist, format, now)
+  defp send_list(conn, blocklist, %{digest: digest, changed_at: changed_at}, format, now) do
     etag = ~s("#{digest}")
 
     conn =
@@ -66,6 +85,8 @@ defmodule BusybodyWeb.FeedController do
         conn |> put_content_type(format) |> send_chunked(200) |> send_rows(blocklist, format, now)
   end
 
+  # An error here must crash: the connection then closes before the end of the list, and the client
+  # sees a failed transfer instead of a short list.
   defp send_rows(conn, blocklist, format, now) do
     {_, conn} = send_chunk(conn, header(format))
 
@@ -99,13 +120,17 @@ defmodule BusybodyWeb.FeedController do
   defp line(:txt, row), do: [row.value, ?\n]
 
   defp line(:csv, row) do
-    value = [?", String.replace(row.value, ~s("), ~s("")), ?"]
+    value = [?", row.value |> inert() |> String.replace(~s("), ~s("")), ?"]
     score = if row.score, do: Integer.to_string(row.score), else: ""
     type = Atom.to_string(row.type)
 
     Enum.intersperse([value, type, score, time(row.last_seen), time(row.expires_at)], ?,) ++
       ["\r\n"]
   end
+
+  # A spreadsheet would run a value that starts like a formula.
+  defp inert(<<first, _::binary>> = value) when first in ~c"=+-@", do: "'" <> value
+  defp inert(value), do: value
 
   defp time(nil), do: ""
   defp time(time), do: DateTime.to_iso8601(time)

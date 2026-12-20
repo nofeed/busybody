@@ -48,4 +48,24 @@ defmodule Busybody.Intel.ScoreTest do
                {unquote(score), unquote(verdict), unquote(Macro.escape(reasons))}
     end
   end
+
+  test "sources of one provider count once" do
+    report =
+      &%{
+        source: &1,
+        provider: &2,
+        confidence: &3,
+        last_seen: @now,
+        expires_at: DateTime.add(@now, 1, :day)
+      }
+
+    assert {50, _, [{:confidence, "A", 50}]} =
+             Score.compute([report.("A", "P", 50), report.("B", "P", 40)], @now)
+
+    assert {60, _, [{:confidence, "A", 50}, {:extra_sources, 1, 10}]} =
+             Score.compute(
+               [report.("A", "P", 50), report.("B", "P", 40), report.("C", nil, 40)],
+               @now
+             )
+  end
 end

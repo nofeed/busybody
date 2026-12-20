@@ -30,7 +30,7 @@ defmodule BusybodyWeb.SearchLiveTest do
     end
 
     defp search(view, text),
-      do: view |> form("#search-form", search: %{q: text}) |> render_submit()
+      do: view |> form("#search-form", search: %{paste: text}) |> render_submit()
 
     test "starts empty", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
@@ -49,17 +49,11 @@ defmodule BusybodyWeb.SearchLiveTest do
       assert has_element?(view, "#known-rows tr", "AsyncRAT, botnet C2")
       assert has_element?(view, "#known-rows tr", "Suspicious · 40")
       assert has_element?(view, "#missing-rows tr", "hxxp://other.com/a")
-
-      assert_patch(view)
-    end
-
-    test "opens from a link", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/?q=evil.com")
-      assert has_element?(view, "#known-rows tr", "evil.com")
     end
 
     test "filters by type and verdict", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/?#{%{q: "8.8.8.8 evil.com other.com"}}")
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "8.8.8.8 evil.com other.com")
       filter = &render_change(element(view, "#search-filters"), &1)
 
       filter.(%{types: ["Domain"], verdicts: ["malicious", "suspicious", "missing"]})
@@ -84,19 +78,26 @@ defmodule BusybodyWeb.SearchLiveTest do
       assert has_element?(view, "#search-summary", "No indicator found")
     end
 
-    test "refuses text that would not fit in the address", %{conn: conn} do
+    test "refuses too much text", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
-      search(view, String.duplicate("evil.com ", 1_000))
+      search(view, String.duplicate("evil.com ", 12_000))
       assert has_element?(view, "#flash-error", "Too much text")
     end
 
-    test "ignores a malformed query", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/?q[]=evil.com")
-      refute has_element?(view, "#search-summary")
+    test "pasted text stays out of the logs", %{conn: conn} do
+      level = Logger.level()
+      Logger.configure(level: :debug)
+      on_exit(fn -> Logger.configure(level: level) end)
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      log = ExUnit.CaptureLog.capture_log(fn -> search(view, "From: anna@private.example") end)
+      assert log =~ "[FILTERED]"
+      refute log =~ "From: anna"
     end
 
     test "leads to the indicator", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/?q=8.8.8.8")
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "8.8.8.8")
 
       {:ok, indicator, _html} =
         view |> element("#known-rows a", "8.8.8.8") |> render_click() |> follow_redirect(conn)

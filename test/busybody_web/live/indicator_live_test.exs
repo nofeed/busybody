@@ -90,6 +90,16 @@ defmodule BusybodyWeb.IndicatorLiveTest do
     test "an unknown indicator is not found", %{conn: conn} do
       assert_raise Ecto.NoResultsError, fn -> live(conn, ~p"/indicators/0") end
     end
+
+    test "says when the allowlist covers it, and cannot block it", %{conn: conn, scope: scope} do
+      observable = ingest(source_fixture(), %{})
+      blocklist_fixture(scope)
+      :ok = Busybody.Allowlist.add(scope, [%{type: :ipv4, value: "8.8.8.8"}], "Our office")
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      assert has_element?(view, "#allowed-by", "Our office")
+      refute has_element?(view, "#add-to-blocklist")
+    end
   end
 
   test "counts reports for each day, up to today" do

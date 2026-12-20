@@ -23,6 +23,9 @@ defmodule Busybody.Sources do
       connector: "generic_list",
       config: %{"url" => "https://www.spamhaus.org/drop/drop.txt", "type" => "ipv4_cidr"},
       interval_minutes: 1_440,
+      provider: "Spamhaus",
+      # It lists whole networks that criminals control, some larger than any other feed may send.
+      min_ipv4_prefix: 12,
       confidence: 90,
       enabled: true
     },
@@ -34,6 +37,7 @@ defmodule Busybody.Sources do
         "type" => "ipv4"
       },
       interval_minutes: 60,
+      provider: "abuse.ch",
       confidence: 90,
       enabled: true
     },
@@ -48,9 +52,9 @@ defmodule Busybody.Sources do
       confidence: 60,
       enabled: true
     },
-    %{name: "ThreatFox", connector: "threatfox", confidence: 75},
-    %{name: "URLhaus", connector: "urlhaus", confidence: 80},
-    %{name: "MalwareBazaar", connector: "malware_bazaar", confidence: 90}
+    %{name: "ThreatFox", connector: "threatfox", provider: "abuse.ch", confidence: 75},
+    %{name: "URLhaus", connector: "urlhaus", provider: "abuse.ch", confidence: 80},
+    %{name: "MalwareBazaar", connector: "malware_bazaar", provider: "abuse.ch", confidence: 90}
   ]
 
   @first_retry_minutes 5

@@ -4,7 +4,8 @@ defmodule Busybody.Intel.Score do
 
   Each report counts with its confidence, reduced by age: in full when the source has just seen
   the value, falling in a straight line to half when the report expires. Expired reports do not
-  count. The score is the highest of these, plus a bonus for each further source that agrees.
+  count. The score is the highest of these, plus a bonus for each further provider that
+  agrees. Sources of one provider copy from each other, so together they count once.
 
   Age is relative to the life of the report, because an IP address changes hands within weeks
   while a file hash stays malicious.
@@ -20,6 +21,7 @@ defmodule Busybody.Intel.Score do
 
   @type report :: %{
           :source => String.t(),
+          optional(:provider) => String.t() | nil,
           :confidence => 0..100,
           :last_seen => DateTime.t(),
           :expires_at => DateTime.t(),
@@ -44,7 +46,8 @@ defmodule Busybody.Intel.Score do
 
   defp score([], _now), do: {0, :unknown, []}
 
-  defp score([{aged, best} | others], now) do
+  defp score([{aged, best} | _] = aged_reports, now) do
+    others = aged_reports |> Enum.uniq_by(fn {_aged, report} -> provider(report) end) |> tl()
     bonus = min(length(others) * @weights.per_extra_source, @weights.max_extra_sources)
     score = min(aged + bonus, 100)
 
@@ -54,6 +57,9 @@ defmodule Busybody.Intel.Score do
 
     {score, verdict(score), reasons}
   end
+
+  # A source without a provider stands on its own.
+  defp provider(report), do: report[:provider] || report.source
 
   defp aged_confidence(%{confidence: confidence} = report, now) do
     life = DateTime.diff(report.expires_at, report.last_seen)
