@@ -1,5 +1,3 @@
-<p align="center"><img src="priv/static/images/icon.png" alt="" width="160"></p>
-
 # busybody
 
 Open-source cyber threat intelligence for teams without a threat intelligence team.
