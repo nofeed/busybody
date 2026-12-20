@@ -9,8 +9,9 @@ merges what they say, and scores each one. It is made for small and medium compa
 security providers with one or two security people, and runs as one Elixir application plus
 PostgreSQL: no Redis, OpenSearch or message broker.
 
-> **Status: early development.** you can look up indicators and publish blocklists today. There is
-> no Docker image yet, and anyone who can reach it can register, so do not put it online. See the [roadmap](#roadmap).
+> **Status: early development.** You can look up indicators and publish blocklists today. There is
+> no Docker image yet, and sign-in has no attempt limit or second factor, so do not put it online.
+> See the [roadmap](#roadmap).
 
 ## What works today
 
@@ -28,7 +29,12 @@ PostgreSQL: no Redis, OpenSearch or message broker.
 - **Expiry.** Addresses expire after 30 days, domains and URLs after 90, hashes after a year,
   unless a source reports them again.
 - **No self-inflicted outages.** Private and reserved addresses in feeds are rejected. A malware URL
-  on a shared host such as GitHub never turns into an entry for the whole host.
+  on a shared host such as GitHub never turns into an entry for the whole host. A “Never block” list
+  holds your own addresses and services, next to public DNS servers and large providers.
+- **Users by invitation.** Nobody can register. Admins manage users and the “Never block” list, and
+  analysts search, mark false positives, and make and edit blocklists.
+- **Feeds from the internet only.** A source cannot read addresses of your own network, not even
+  through DNS or a redirect.
 
 ## Sources
 
@@ -60,6 +66,9 @@ $ mix setup            # dependencies, database, default sources
 $ mix phx.server       # http://localhost:4000
 ```
 
+The first start logs a link to sign in as `admin@example.com`, or the address in
+`BUSYBODY_ADMIN_EMAIL`. It works once, for 15 minutes. Start the server again to get a new one.
+
 Feeds that need no key start to download within a minute. To give the abuse.ch sources a key, set
 `ABUSECH_AUTH_KEY` in the environment.
 
@@ -74,7 +83,9 @@ Version 0.1:
 - [x] Feeds, deduplication, scoring and expiry
 - [x] Search by value or network, and a page for each indicator
 - [x] Blocklists that a firewall can fetch from a URL
-- [ ] Pages to manage sources and users
+- [x] Users by invitation, with roles
+- [ ] A page to manage sources
+- [ ] Attempt limits, and a second factor for admins
 - [ ] Read-only JSON API with an OpenAPI description
 - [ ] `docker compose up`, with a signed image and SBOM
 

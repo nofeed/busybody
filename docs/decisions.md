@@ -4,6 +4,12 @@ Choices the phase 1 spec left open. Newest first.
 
 ## 2026-12-20 (Nicholas)
 
+- **Sources cannot read internal addresses.** Allowing some would be a setting of the server only,
+  never of the web pages. It waits until somebody needs it.
+- **One company per instance.** A security provider runs one for each customer.
+- **`BUSYBODY_ENCRYPTION_KEY`** encrypts the keys of sources, apart from `SECRET_KEY_BASE`.
+- **Networks larger than /16** are rejected, except /12 in Spamhaus DROP, which lists a few.
+- **Pasted searches stay out of the address**, because they can hold personal data. Reload clears them.
 - **abuse.ch sources ship disabled.** Its terms say commercial use of ThreatFox, URLhaus and
   MalwareBazaar "may require a paid subscription". An admin enters their own Auth-Key and confirms
   the terms, and the audit log records it. Feodo Tracker is CC0, but its datasets were empty on this date.
@@ -25,9 +31,12 @@ Choices the phase 1 spec left open. Newest first.
 - **URLhaus** reports only the URL, never its host. Much malware sits on shared hosts such as
   GitHub, and blocking those would break the customer's network.
 - **No Broadway.** Feeds are pulled, and read lazily in batches, so a slow database slows the download.
-- **Stored keys** are encrypted with a key derived from `SECRET_KEY_BASE`. Changing it means entering them again.
-- **Searches are in the address** (`/?q=`), so "back" and reload keep them. That limits one search to about
-  7,500 characters, because servers and proxies refuse longer addresses.
+- **Redirects of feeds are not followed.** An admin enters the final address. This also keeps API keys
+  from being sent to another host. Feeds must use HTTPS, and may be 50 MB.
+- **Invitations work for 24 hours**, because an admin passes them on by hand. Links by email and the
+  first admin's link work for 15 minutes.
+- **Only admins delete blocklists and replace their tokens**, because both cut off a firewall.
+- **Nobody changes their own role or removes themselves**, so there is always an admin.
 - **Pages score again when they are shown**, because the stored score is from the last report.
 - **Times** are formatted by the browser, which knows its time zone. The server needs no time zone data.
 - **Blocklist tokens are shown once**, because only their hash is stored. "Copy URL" later gives the
@@ -37,6 +46,6 @@ Choices the phase 1 spec left open. Newest first.
 - **Scores are stored again every six hours**, because blocklists filter on the stored score.
 - **`ETag` is a digest of the list.** `If-Modified-Since` is ignored: a value that expires changes the
   list without changing any date.
-- **Pulls** keep the last time for each user agent, not a row for every request.
-- **Speed**: a list of all 36,500 indicators takes about 0.15 s, and about 5 s with 500 false positives
-  and 500 excludes.
+- **Pulls** keep the last time for each user agent and address, not a row for every request.
+- **Speed**: a list of all 36,500 indicators takes about 0.15 s, and about 1.3 s with 500 false
+  positives and 500 excludes.
