@@ -19,18 +19,8 @@ defmodule Busybody.Sources.Connectors.AbuseCh do
           {:ok, [map()]} | {:error, Connector.reason()}
   def request(%Source{} = source, records_key, options) do
     with {:ok, key} <- auth_key(source),
-         options = Keyword.merge(options, headers: [{"auth-key", key}], decode_body: false),
-         {:ok, response} <- HTTP.request(options),
-         {:ok, body} <- JSON.decode(response.body) do
-      records(body, records_key)
-    else
-      {:error, reason}
-      when reason == :missing_key or
-             elem(reason, 0) in [:http_status, :rate_limited, :unreachable] ->
-        {:error, reason}
-
-      {:error, _not_json} ->
-        {:error, :unexpected_response}
+         {:ok, chunks} <- HTTP.request([{:headers, [{"auth-key", key}]} | options]) do
+      chunks |> Enum.to_list() |> IO.iodata_to_binary() |> JSON.decode() |> records(records_key)
     end
   end
 
@@ -50,9 +40,10 @@ defmodule Busybody.Sources.Connectors.AbuseCh do
     end
   end
 
-  defp records(%{"query_status" => "ok"} = body, key) when is_list(:erlang.map_get(key, body)),
-    do: {:ok, Map.fetch!(body, key)}
+  defp records({:ok, %{"query_status" => "ok"} = body}, key)
+       when is_list(:erlang.map_get(key, body)),
+       do: {:ok, Map.fetch!(body, key)}
 
-  defp records(%{"query_status" => "no_results"}, _key), do: {:ok, []}
-  defp records(_body, _key), do: {:error, :unexpected_response}
+  defp records({:ok, %{"query_status" => "no_results"}}, _key), do: {:ok, []}
+  defp records(_other, _key), do: {:error, :unexpected_response}
 end

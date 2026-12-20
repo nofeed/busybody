@@ -6,7 +6,7 @@ defmodule Busybody.Sources do
   alias Busybody.EncryptedMap
   alias Busybody.Intel
   alias Busybody.Repo
-  alias Busybody.Sources.{Connector, FetchRun, FetchWorker, Source}
+  alias Busybody.Sources.{Connector, FetchRun, FetchWorker, Source, TooLargeError}
 
   require Logger
 
@@ -157,6 +157,9 @@ defmodule Busybody.Sources do
   rescue
     error in [Finch.TransportError, Finch.HTTPError] ->
       {:error, {:unreachable, Exception.message(error)}}
+
+    TooLargeError ->
+      {:error, :too_large}
   end
 
   defp store(source, connector, records, now) do
