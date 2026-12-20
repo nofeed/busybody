@@ -1,8 +1,10 @@
 defmodule Busybody.Accounts.UserNotifier do
+  @moduledoc "Emails about accounts: sign-in links and changes of address."
+
   import Swoosh.Email
 
-  alias Busybody.Mailer
   alias Busybody.Accounts.User
+  alias Busybody.Mailer
 
   # Delivers the email using the application mailer.
   defp deliver(recipient, subject, body) do

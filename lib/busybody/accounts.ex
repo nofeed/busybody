@@ -6,7 +6,7 @@ defmodule Busybody.Accounts do
   import Ecto.Query, warn: false
   alias Busybody.Repo
 
-  alias Busybody.Accounts.{User, UserToken, UserNotifier}
+  alias Busybody.Accounts.{User, UserNotifier, UserToken}
 
   ## Database getters
 

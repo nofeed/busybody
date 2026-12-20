@@ -14,6 +14,7 @@ defmodule Busybody.Extractor do
 
   @implementation Application.compile_env!(:busybody, :extractor)
 
+  @doc "Returns each indicator in the text once, in the order they appear."
   @spec extract(String.t()) :: [match()]
   defdelegate extract(text), to: @implementation
 end

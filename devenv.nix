@@ -38,6 +38,7 @@
     mix local.rebar --force --if-missing
     mix deps.get --check-locked
     mix hex.audit
+    MIX_ENV=test mix deps.audit
     check-format
     check-tests
     check-credo
