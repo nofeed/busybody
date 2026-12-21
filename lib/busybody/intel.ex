@@ -5,7 +5,7 @@ defmodule Busybody.Intel do
 
   alias Busybody.Accounts.Scope
   alias Busybody.Audit
-  alias Busybody.Intel.{FalsePositive, Indicator, Inet, Observable, Score, SourceReport, TLP}
+  alias Busybody.Intel.{FalsePositive, Inet, Normalise, Observable, Score, SourceReport, TLP}
   alias Busybody.Repo
   alias Busybody.Sources.Source
 
@@ -15,7 +15,7 @@ defmodule Busybody.Intel do
 
   @typedoc "One entry of a feed. What it leaves out comes from the source."
   @type entry :: %{
-          :type => Indicator.type(),
+          :type => Normalise.type(),
           :value => String.t(),
           :raw => map(),
           optional(:confidence) => 0..100,
@@ -23,7 +23,8 @@ defmodule Busybody.Intel do
           optional(:labels) => [String.t()],
           optional(:description) => String.t(),
           optional(:first_seen) => DateTime.t(),
-          optional(:last_seen) => DateTime.t()
+          optional(:last_seen) => DateTime.t(),
+          optional(:tags) => [Normalise.tag()]
         }
   @type counts :: %{
           new: non_neg_integer(),
@@ -189,11 +190,11 @@ defmodule Busybody.Intel do
   # PostgreSQL stores no broken UTF-8 and no NUL character, and one entry must not stop the feed.
   defp validate(source, %{type: type, value: value} = entry) do
     with true <- String.valid?(value),
-         {:ok, value} <- Indicator.normalise(type, value),
-         :ok <- Indicator.check_public(type, value),
-         :ok <- Indicator.check_size(type, value, source.min_ipv4_prefix),
+         {:ok, type, value, tags} <- Normalise.normalise(type, value),
+         [] <- tags -- source.accepted_tags,
+         :ok <- Normalise.check_size(type, value, source.min_ipv4_prefix),
          false <- entry |> JSON.encode!() |> String.contains?("\\u0000") do
-      [%{entry | value: value}]
+      [entry |> Map.merge(%{type: type, value: value, tags: tags})]
     else
       _refused -> []
     end
@@ -239,8 +240,10 @@ defmodule Busybody.Intel do
   # Touching existing rows locks them, and returns their ids along with the new ones.
   defp lock_observables(entries, now) do
     rows =
-      for {{type, value}, _entry} <- entries,
-          do: %{type: type, value: value, ip: ip(type, value), inserted_at: now, updated_at: now}
+      for {{type, value}, entry} <- entries do
+        %{type: type, value: value, ip: ip(type, value), tags: entry.tags}
+        |> Map.merge(%{inserted_at: now, updated_at: now})
+      end
 
     {_count, observables} =
       Repo.insert_all(Observable, rows,
@@ -253,7 +256,7 @@ defmodule Busybody.Intel do
   end
 
   @doc "The address or network of a normalised value, and nil for the other types."
-  @spec ip(Indicator.type(), String.t()) :: Postgrex.INET.t() | nil
+  @spec ip(Normalise.type(), String.t()) :: Postgrex.INET.t() | nil
   def ip(type, value) when type in [:ipv4, :ipv6, :ipv4_cidr, :ipv6_cidr],
     do: Ecto.Type.cast!(Inet, value)
 
@@ -289,7 +292,7 @@ defmodule Busybody.Intel do
   defp latest(times), do: Enum.max(times, DateTime)
 
   defp ttl_days(%Source{ttl_days: days}, _type) when is_integer(days), do: days
-  defp ttl_days(_source, type) when type in [:md5, :sha1, :sha256], do: 365
+  defp ttl_days(_source, type) when type in [:md5, :sha1, :sha256, :sha512], do: 365
   defp ttl_days(_source, type) when type in [:domain, :url, :email], do: 90
   defp ttl_days(_source, _ip), do: 30
 

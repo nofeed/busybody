@@ -4,7 +4,7 @@ defmodule Busybody.Sources.Source do
   use Ecto.Schema
 
   alias Busybody.EncryptedMap
-  alias Busybody.Intel.TLP
+  alias Busybody.Intel.{Normalise, TLP}
 
   @type t :: %__MODULE__{}
 
@@ -18,6 +18,11 @@ defmodule Busybody.Sources.Source do
     # Sources of one provider copy from each other, so they count as one when they agree.
     field :provider, :string
     field :min_ipv4_prefix, :integer, default: 16
+    # Values with other tags of `Busybody.Intel.Normalise` are rejected.
+    field :accepted_tags, {:array, Ecto.Enum},
+      values: Normalise.tags(),
+      default: []
+
     field :tlp, Ecto.Enum, values: TLP.levels(), default: :clear
     field :ttl_days, :integer
     field :secrets, EncryptedMap, redact: true

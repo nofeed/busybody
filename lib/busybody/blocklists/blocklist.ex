@@ -6,7 +6,7 @@ defmodule Busybody.Blocklists.Blocklist do
   import Ecto.Changeset
 
   alias Busybody.Blocklists.{Entry, Pull}
-  alias Busybody.Intel.{Indicator, TLP}
+  alias Busybody.Intel.{Normalise, TLP}
 
   @type t :: %__MODULE__{}
 
@@ -16,7 +16,7 @@ defmodule Busybody.Blocklists.Blocklist do
     field :slug, :string
 
     field :types, {:array, Ecto.Enum},
-      values: Indicator.types(),
+      values: Normalise.types(),
       default: [:ipv4, :ipv6, :ipv4_cidr, :ipv6_cidr]
 
     field :verdicts, {:array, Ecto.Enum},

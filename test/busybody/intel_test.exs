@@ -53,6 +53,20 @@ defmodule Busybody.IntelTest do
     assert %{new: 1, rejected: 2} = Intel.ingest(source_fixture(), entries, @now)
   end
 
+  test "a source may accept tagged values, which are stored with their tags" do
+    entries = [
+      entry(:ipv4, "192.0.2.7"),
+      entry(:ipv4, "10.0.0.1"),
+      entry(:ipv6, "::ffff:8.8.8.8")
+    ]
+
+    source = source_fixture(%{accepted_tags: [:documentation]})
+
+    assert %{new: 2, rejected: 1} = Intel.ingest(source, entries, @now)
+    assert Repo.get_by!(Observable, value: "192.0.2.7").tags == [:documentation]
+    assert Repo.get_by!(Observable, value: "8.8.8.8").type == :ipv4
+  end
+
   test "tells confirmed reports from changed ones, and keeps the whole period" do
     source = source_fixture()
     Intel.ingest(source, [entry(:ipv4, "8.8.8.8"), entry(:ipv4, "9.9.9.9")], @now)

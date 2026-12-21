@@ -1,10 +1,10 @@
-defmodule Busybody.Intel.IndicatorTest do
+defmodule Busybody.Intel.NormaliseTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias Busybody.Intel.Indicator
+  alias Busybody.Intel.Normalise
 
-  doctest Indicator
+  doctest Normalise
 
   @sha256 String.duplicate("Ab", 32)
 
@@ -27,8 +27,10 @@ defmodule Busybody.Intel.IndicatorTest do
         {:sha256, @sha256, String.downcase(@sha256)}
       ] do
     test "normalises and classifies #{type} #{value}" do
-      assert Indicator.normalise(unquote(type), unquote(value)) == {:ok, unquote(normal)}
-      assert Indicator.classify(unquote(value)) == {:ok, unquote(type), unquote(normal)}
+      assert {:ok, unquote(type), unquote(normal), _tags} =
+               Normalise.normalise(unquote(type), unquote(value))
+
+      assert {:ok, unquote(type), unquote(normal), _tags} = Normalise.classify(unquote(value))
     end
   end
 
@@ -61,7 +63,7 @@ defmodule Busybody.Intel.IndicatorTest do
         {:md5, String.duplicate("a", 33)}
       ] do
     test "rejects #{inspect(value)} as #{type}" do
-      assert Indicator.normalise(unquote(type), unquote(value)) == {:error, :invalid}
+      assert Normalise.normalise(unquote(type), unquote(value)) == {:error, :invalid}
     end
   end
 
@@ -79,7 +81,6 @@ defmodule Busybody.Intel.IndicatorTest do
         {:ipv4_cidr, "0.0.0.0/0"},
         {:ipv4_cidr, "172.0.0.0/8"},
         {:ipv6, "::1"},
-        {:ipv6, "::ffff:8.8.8.8"},
         {:ipv6, "fe80::1"},
         {:ipv6, "fd00::1"},
         {:ipv6, "2001:db8::1"},
@@ -88,7 +89,7 @@ defmodule Busybody.Intel.IndicatorTest do
         {:url, "http://[::1]/a"}
       ] do
     test "#{type} #{value} is not public" do
-      assert Indicator.check_public(unquote(type), unquote(value)) == {:error, :not_public}
+      assert {:ok, _type, _value, [_ | _]} = Normalise.normalise(unquote(type), unquote(value))
     end
   end
 
@@ -105,18 +106,69 @@ defmodule Busybody.Intel.IndicatorTest do
         {:md5, String.duplicate("a", 32)}
       ] do
     test "#{type} #{value} is public" do
-      assert Indicator.check_public(unquote(type), unquote(value)) == :ok
+      assert {:ok, _type, _value, []} = Normalise.normalise(unquote(type), unquote(value))
+    end
+  end
+
+  # RFC 5952, and the forms of defang 0.1.1, except that a mapped address becomes IPv4.
+  for {type, value, normal_type, normal} <- [
+        {:ipv6, "::1:2", :ipv6, "::1:2"},
+        {:ipv6, "2001:DB8:0:0:1:0:0:1", :ipv6, "2001:db8::1:0:0:1"},
+        {:ipv6, "2001:db8:0:1:1:1:1:1", :ipv6, "2001:db8:0:1:1:1:1:1"},
+        {:ipv6, "0:0:0:0:0:0:0:0", :ipv6, "::"},
+        {:ipv6, "::ffff:8.8.8.8", :ipv4, "8.8.8.8"},
+        {:ipv6, "::FFFF:0808:0808", :ipv4, "8.8.8.8"},
+        {:ipv6_cidr, "::ffff:10.0.0.0/104", :ipv4_cidr, "10.0.0.0/8"},
+        {:ipv6_cidr, "::ffff:0:0/95", :ipv6_cidr, "::fffe:0:0/95"},
+        {:url, "http://[::ffff:8.8.8.8]/a", :url, "http://[::ffff:808:808]/a"},
+        {:sha512, String.duplicate("Ab", 64), :sha512, String.duplicate("ab", 64)}
+      ] do
+    test "writes #{value} as #{normal}" do
+      assert {:ok, unquote(normal_type), unquote(normal), _tags} =
+               Normalise.normalise(unquote(type), unquote(value))
+    end
+  end
+
+  for {value, tags} <- [
+        {"10.1.2.3", [:private]},
+        {"127.0.0.1", [:loopback]},
+        {"169.254.169.254", [:link_local]},
+        {"192.0.2.1", [:documentation]},
+        {"224.0.0.1", [:multicast]},
+        {"100.64.0.1", [:reserved]},
+        {"192.88.99.1", [:reserved]},
+        {"240.0.0.1", [:reserved]},
+        {"::1", [:loopback]},
+        {"::", [:reserved]},
+        {"fd00::1", [:private]},
+        {"fe80::1", [:link_local]},
+        {"ff02::1", [:multicast]},
+        {"2001:db8::1", [:documentation]},
+        {"3fff::1", [:documentation]},
+        {"2001:2::1", [:reserved]},
+        {"4000::1", [:reserved]},
+        {"64:ff9b::a00:1", [:private]},
+        {"64:ff9b::808:808", []},
+        {"2a00:1450::1", []},
+        {"8.8.8.8", []},
+        {"96.0.0.0/3", [:reserved, :loopback]},
+        {"http://[fe80::1]/", [:link_local]},
+        {"http://10.0.0.1:8080/", [:private]},
+        {"http://evil.com/", []}
+      ] do
+    test "tags #{value} as #{inspect(tags)}" do
+      assert {:ok, _type, _value, unquote(tags)} = Normalise.classify(unquote(value))
     end
   end
 
   property "never raises, and a normal form is stable and one line" do
-    check all type <- member_of(Indicator.types()),
+    check all type <- member_of(Normalise.types()),
               value <- one_of([string(:printable), string(:ascii), looks_like()]) do
-      case Indicator.normalise(type, value) do
-        {:ok, normal} ->
-          assert Indicator.normalise(type, normal) == {:ok, normal}
+      case Normalise.normalise(type, value) do
+        {:ok, type, normal, tags} ->
+          assert Normalise.normalise(type, normal) == {:ok, type, normal, tags}
           refute normal =~ ~r/\s/u
-          assert Indicator.check_public(type, normal) in [:ok, {:error, :not_public}]
+          assert tags -- Normalise.tags() == []
 
         {:error, reason} ->
           assert reason == :invalid
@@ -127,8 +179,8 @@ defmodule Busybody.Intel.IndicatorTest do
   property "every IPv4 address and network keeps its meaning" do
     check all bytes <- list_of(integer(0..255), length: 4), prefix <- integer(0..32) do
       ip = Enum.join(bytes, ".")
-      assert Indicator.classify(ip) == {:ok, :ipv4, ip}
-      assert {:ok, :ipv4_cidr, cidr} = Indicator.classify("#{ip}/#{prefix}")
+      assert {:ok, :ipv4, ^ip, _tags} = Normalise.classify(ip)
+      assert {:ok, :ipv4_cidr, cidr, _tags} = Normalise.classify("#{ip}/#{prefix}")
       assert String.ends_with?(cidr, "/#{prefix}")
     end
   end
