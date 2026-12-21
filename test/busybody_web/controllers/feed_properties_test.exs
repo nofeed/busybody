@@ -223,22 +223,25 @@ defmodule BusybodyWeb.FeedPropertiesTest do
   end
 
   # Each candidate is reported on its own, so a value is live when any of its reports is.
-  defp store(context, source, {{type, raw}, {live?, false_positive?, include?}}) do
-    with {:ok, type, value, _tags} <- Normalise.normalise(type, raw) do
-      Intel.ingest(source, [entry(type, value, if(live?, do: @live, else: @expired))], @now)
-      observable = Repo.get_by(Observable, type: type, value: value)
-      if observable && false_positive?, do: Intel.mark_false_positive(context.scope, observable)
-
-      included? =
-        include? and
-          Blocklists.put_entries(context.scope, context.blocklist, :include, [
-            %{type: type, value: value}
-          ]) == :ok
-
-      [{{type, value}, live? and observable != nil, included?}]
-    else
+  defp store(context, source, {{type, raw}, flags}) do
+    case Normalise.normalise(type, raw) do
+      {:ok, type, value, _tags} -> [report(context, source, {type, value}, flags)]
       {:error, :invalid} -> []
     end
+  end
+
+  defp report(context, source, {type, value} = key, {live?, false_positive?, include?}) do
+    Intel.ingest(source, [entry(type, value, if(live?, do: @live, else: @expired))], @now)
+    observable = Repo.get_by(Observable, type: type, value: value)
+    if observable && false_positive?, do: Intel.mark_false_positive(context.scope, observable)
+
+    include = [%{type: type, value: value}]
+
+    included? =
+      include? and
+        Blocklists.put_entries(context.scope, context.blocklist, :include, include) == :ok
+
+    {key, live? and observable != nil, included?}
   end
 
   # The values of the plain-text list, checked against the CSV list, with their types.
