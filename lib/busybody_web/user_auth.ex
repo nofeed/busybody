@@ -277,6 +277,14 @@ defmodule BusybodyWeb.UserAuth do
     end)
   end
 
+  @doc "Tells someone who tried too often how long to wait, in whole minutes."
+  @spec wait_message(pos_integer()) :: String.t()
+  def wait_message(seconds) do
+    minutes = div(seconds + 59, 60)
+
+    "Too many attempts. Try again in #{minutes} #{if minutes == 1, do: "minute", else: "minutes"}."
+  end
+
   @doc "Returns the path to redirect to after log in."
   # the user was already logged in, redirect to settings
   def signed_in_path(%Plug.Conn{assigns: %{current_scope: %Scope{user: %Accounts.User{}}}}) do

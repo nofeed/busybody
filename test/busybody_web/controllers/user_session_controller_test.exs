@@ -70,6 +70,23 @@ defmodule BusybodyWeb.UserSessionControllerTest do
       assert Phoenix.Flash.get(conn.assigns.flash, :error) == "Invalid email or password"
       assert redirected_to(conn) == ~p"/users/log-in"
     end
+
+    test "makes the address wait after 5 failures in a row", %{conn: conn, user: user} do
+      user = set_password(user)
+
+      sign_in =
+        &post(conn, ~p"/users/log-in", %{"user" => %{"email" => user.email, "password" => &1}})
+
+      for _ <- 1..5, do: sign_in.("invalid_password")
+
+      conn = sign_in.(valid_user_password())
+
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) ==
+               "Too many attempts. Try again in 1 minute."
+
+      assert redirected_to(conn) == ~p"/users/log-in"
+      refute get_session(conn, :user_token)
+    end
   end
 
   describe "POST /users/log-in - magic link" do
@@ -127,6 +144,18 @@ defmodule BusybodyWeb.UserSessionControllerTest do
 
       assert redirected_to(conn) == ~p"/users/log-in"
     end
+  end
+
+  test "allows one address 5 links an hour", %{conn: conn, user: user} do
+    for _ <- 1..5, do: post(conn, ~p"/users/log-in", %{"user" => %{"token" => "wrong"}})
+    {token, _hashed} = generate_user_magic_link_token(user)
+
+    conn = post(conn, ~p"/users/log-in", %{"user" => %{"token" => token}})
+
+    assert Phoenix.Flash.get(conn.assigns.flash, :error) ==
+             "Too many attempts. Try again in 60 minutes."
+
+    refute get_session(conn, :user_token)
   end
 
   describe "DELETE /users/log-out" do

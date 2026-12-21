@@ -7,7 +7,7 @@ defmodule Busybody.Accounts do
   alias Busybody.Repo
 
   alias Busybody.Accounts.{Scope, User, UserNotifier, UserToken}
-  alias Busybody.Audit
+  alias Busybody.{Attempts, Audit}
 
   ## Database getters
 
@@ -302,9 +302,11 @@ defmodule Busybody.Accounts do
      `mix help phx.gen.auth`.
   """
   def login_user_by_magic_link(token) do
-    {:ok, query} = UserToken.verify_magic_link_token_query(token)
+    # A token that is not even well formed finds nobody either.
+    found =
+      with {:ok, query} <- UserToken.verify_magic_link_token_query(token), do: Repo.one(query)
 
-    case Repo.one(query) do
+    case found do
       # Prevent session fixation attacks by disallowing magic links for unconfirmed users with password
       {%User{confirmed_at: nil, hashed_password: hash}, _token} when not is_nil(hash) ->
         raise """
@@ -324,7 +326,7 @@ defmodule Busybody.Accounts do
         Repo.delete!(token)
         {:ok, {user, []}}
 
-      nil ->
+      not_found when not_found in [nil, :error] ->
         {:error, :not_found}
     end
   end
@@ -351,6 +353,76 @@ defmodule Busybody.Accounts do
       when is_function(magic_link_url_fun, 1) do
     token = insert_email_token(user, "login")
     UserNotifier.deliver_login_instructions(user, magic_link_url_fun.(token))
+  end
+
+  ## Signing in
+
+  @typep refused :: {:error, {:retry_after, pos_integer()}}
+
+  @doc """
+  Signs in with a password. One IP address may try 10 times a minute, and an address that failed
+  5 times in a row waits longer each time (`Busybody.Attempts.back_off/1`). Each sign-in and
+  each failure goes in the audit log; a refused attempt does not.
+  """
+  @spec sign_in_with_password(String.t(), String.t(), ip :: String.t()) ::
+          {:ok, User.t()} | {:error, :invalid} | refused()
+  def sign_in_with_password(email, password, ip) do
+    # Hashed, so that the table holds no address, nor a password typed in the wrong field.
+    account = "sign-in:" <> Base.encode64(:crypto.hash(:sha256, String.downcase(email)))
+
+    with :ok <- Attempts.limit("sign-in-ip:" <> ip, 10, 60),
+         :ok <- Attempts.back_off(account) do
+      if user = get_user_by_email_and_password(email, password) do
+        Attempts.clear(account)
+        signed_in(user, "password", ip)
+      else
+        wrong_password(email, ip)
+      end
+    end
+  end
+
+  defp wrong_password(email, ip) do
+    subject = if user = get_user_by_email(email), do: user.email, else: "unknown address"
+    Audit.log!(nil, "user.sign_in_failed", subject, %{method: "password", ip: ip})
+    {:error, :invalid}
+  end
+
+  @doc """
+  Signs in with a link from `deliver_login_instructions/2`, an invitation or the setup link. One
+  IP address may try 5 times an hour.
+  """
+  @spec sign_in_with_link(token :: String.t(), ip :: String.t()) ::
+          {:ok, {User.t(), [UserToken.t()]}} | {:error, :invalid} | refused()
+  def sign_in_with_link(token, ip) do
+    with :ok <- Attempts.limit("link-ip:" <> ip, 5, 3600) do
+      case login_user_by_magic_link(token) do
+        {:ok, {user, expired_tokens}} ->
+          {:ok, user} = signed_in(user, "link", ip)
+          {:ok, {user, expired_tokens}}
+
+        {:error, :not_found} ->
+          Audit.log!(nil, "user.sign_in_failed", "unknown link", %{method: "link", ip: ip})
+          {:error, :invalid}
+      end
+    end
+  end
+
+  @doc """
+  Emails a sign-in link if a user has this address, and says nothing either way. One IP address
+  may ask 5 times an hour.
+  """
+  @spec request_sign_in_link(String.t(), ip :: String.t(), (String.t() -> String.t())) ::
+          :ok | refused()
+  def request_sign_in_link(email, ip, magic_link_url_fun) do
+    with :ok <- Attempts.limit("link-request-ip:" <> ip, 5, 3600) do
+      if user = get_user_by_email(email), do: deliver_login_instructions(user, magic_link_url_fun)
+      :ok
+    end
+  end
+
+  defp signed_in(user, method, ip) do
+    Audit.log!(Scope.for_user(user), "user.sign_in", user.email, %{method: method, ip: ip})
+    {:ok, user}
   end
 
   @doc """
