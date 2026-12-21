@@ -168,6 +168,27 @@ defmodule Busybody.Intel.Normalise do
     end)
   end
 
+  @doc """
+  Whether an address lies in a network or is that address. An IPv4-mapped IPv6 address is its IPv4
+  address. Anything that is not an address or a network gives false.
+
+      iex> Busybody.Intel.Normalise.within?("::ffff:10.1.2.3", "10.0.0.0/8")
+      true
+  """
+  @spec within?(String.t(), String.t()) :: boolean()
+  def within?(address, network) do
+    with {:ok, type, value, _tags} when type in [:ipv4, :ipv6] <- classify(address),
+         {:ok, net_type, net_value, _tags} <- classify(network),
+         true <-
+           {type, net_type} in [ipv4: :ipv4, ipv4: :ipv4_cidr, ipv6: :ipv6, ipv6: :ipv6_cidr],
+         {:ok, bits} <- network(type, value),
+         {:ok, net} <- network(net_type, net_value) do
+      overlap?(net, bits)
+    else
+      _other -> false
+    end
+  end
+
   @doc "Checks that a normalised network is not so large that one mistake blocks much of the internet."
   @spec check_size(type(), String.t(), min_ipv4_prefix :: 0..32) :: :ok | {:error, :too_large}
   def check_size(:ipv4_cidr, value, min_prefix), do: check_prefix(:ipv4_cidr, value, min_prefix)

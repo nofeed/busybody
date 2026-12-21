@@ -40,6 +40,8 @@ config :busybody, Oban,
 
 config :busybody, :extractor, Busybody.Extractor.Simple
 config :busybody, :search, Busybody.Search.Postgres
+# Proxies whose X-Forwarded-For is believed. See BusybodyWeb.ClientIp.
+config :busybody, :trusted_proxies, []
 
 # Configure the endpoint
 config :busybody, BusybodyWeb.Endpoint,
