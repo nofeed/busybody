@@ -47,6 +47,14 @@ end
 # Used by the abuse.ch sources that have no key of their own.
 config :busybody, :abusech_auth_key, System.get_env("ABUSECH_AUTH_KEY")
 
+# Addresses or networks, separated by commas, such as the reverse proxy in front of busybody.
+config :busybody,
+       :trusted_proxies,
+       "BUSYBODY_TRUSTED_PROXIES"
+       |> System.get_env("")
+       |> String.split(",", trim: true)
+       |> Enum.map(&String.trim/1)
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||

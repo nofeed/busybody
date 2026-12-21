@@ -99,7 +99,11 @@ defmodule BusybodyWeb.UserLive.Login do
 
     form = to_form(%{"email" => email}, as: "user")
 
-    ip = BusybodyWeb.ip_text(get_connect_info(socket, :peer_data).address)
+    peer = get_connect_info(socket, :peer_data).address
+
+    ip =
+      BusybodyWeb.ip_text(BusybodyWeb.ClientIp.from(peer, get_connect_info(socket, :x_headers)))
+
     {:ok, assign(socket, form: form, trigger_submit: false, ip: ip)}
   end
 

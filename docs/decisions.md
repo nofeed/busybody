@@ -4,6 +4,14 @@ Choices the phase 1 spec left open. Newest first.
 
 ## 2026-12-21 (Nicholas)
 
+- **The client's address behind a proxy** comes from `X-Forwarded-For`, and only when the request
+  comes from an address or network in `BUSYBODY_TRUSTED_PROXIES`, which is empty unless set. The
+  client is the last entry that is not a trusted proxy; a malformed entry leaves the proxy's
+  address. `Forwarded`, `X-Real-IP` and similar headers are never read, because a proxy such as
+  Caddy passes them on from the client. `remote_ip` was tried and dropped: it reads the header
+  from any peer, and it depends on `combine` 0.10.0, last released in 2017, only to parse
+  `Forwarded`.
+
 - **Secrets are encrypted by busybody itself, not with Cloak.** `cloak` 1.1.4 and `cloak_ecto`
   1.3.0, both last released 2024-04-06, have open advisories with no fixed release:
   EEF-CVE-2026-95105 (HIGH, AES-CTR has no authentication) and EEF-CVE-2026-94206 (MEDIUM, the
@@ -35,8 +43,7 @@ Choices the phase 1 spec left open. Newest first.
   hour at most at a time. Unknown addresses wait the same way, so the wait tells nothing.
 - **Limits per IP address**: 10 sign-ins a minute, 5 emailed links an hour, 5 uses of a link
   (email, invitation or setup) an hour, and 60 pulls of each feed a minute. Feeds answer 429 with
-  `Retry-After`. Behind a reverse proxy every client has the proxy's address, which the Docker step
-  will have to settle.
+  `Retry-After`. Behind a reverse proxy, see the client's address above.
 - **The audit log records each sign-in and each failure**, with the IP address. A failure for an
   address nobody has records "unknown address", not what was typed.
 - **Two-step sign-in** (TOTP, with `nimble_totp` and `eqrcode`) is required for admins and open to
