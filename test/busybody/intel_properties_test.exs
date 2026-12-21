@@ -81,5 +81,74 @@ defmodule Busybody.IntelPropertiesTest do
     end
   end
 
+  describe "hash siblings" do
+    property "are linked by sample, in any order, across sources and batches, and only by sample" do
+      check all samples <- uniq_list_of(hash_sample(), min_length: 1, max_length: 4),
+                known <- list_of(algorithms(), length: length(samples)),
+                copies <- list_of(integer(1..2), length: length(samples)),
+                records <- shuffle(records(samples, known, copies)),
+                splits <- list_of(integer(0..2), length: length(records)),
+                max_runs: runs(:db) do
+        rolled_back(fn ->
+          sources = for _ <- 0..2, do: source_fixture(%{confidence: 80})
+
+          ingest = fn ->
+            records
+            |> Enum.zip(splits)
+            |> Enum.chunk_by(&elem(&1, 1))
+            |> Enum.each(fn [{_, split} | _] = batch ->
+              entries = Enum.flat_map(batch, &elem(&1, 0))
+              Intel.ingest(Enum.at(sources, split), entries, @now)
+            end)
+          end
+
+          ingest.()
+          groups = groups()
+          scores = scores()
+
+          for {sample, algos} <- Enum.zip(samples, known) do
+            hashes = for algo <- algos, do: sample[algo]
+            ids = for hash <- hashes, do: Repo.get_by!(Observable, value: hash).id
+
+            for id <- ids, do: assert(groups[id] == MapSet.new(ids))
+
+            assessed = ids |> Enum.map(&Repo.get!(Observable, &1)) |> Intel.assess(@now)
+            assert assessed |> Enum.map(&verdict/1) |> Enum.uniq() |> length() == 1
+          end
+
+          ingest.()
+          assert groups() == groups
+          assert scores() == scores
+        end)
+      end
+    end
+  end
+
   defp prefix(value), do: value |> String.split("/") |> List.last() |> String.to_integer()
+
+  defp algorithms do
+    gen all count <- integer(2..4), algos <- shuffle([:md5, :sha1, :sha256, :sha512]) do
+      Enum.take(algos, count)
+    end
+  end
+
+  # A record carries the hashes its source knows of the sample, which follow each other.
+  defp records(samples, known, copies) do
+    for {{sample, algos}, count} <- Enum.zip(Enum.zip(samples, known), copies), _ <- 1..count do
+      for algo <- algos, do: entry(algo, sample[algo], %{sample: sample.sha256})
+    end
+  end
+
+  defp groups do
+    links = Repo.all(from l in "observable_links", select: {l.observable_id, l.linked_id})
+
+    for id <- Repo.all(from o in Observable, select: o.id), into: %{} do
+      {id, MapSet.new([id | for({^id, linked} <- links, do: linked)])}
+    end
+  end
+
+  defp scores,
+    do: Repo.all(from o in Observable, order_by: o.id, select: {o.id, o.score, o.verdict})
+
+  defp verdict({observable, _reasons}), do: {observable.score, observable.verdict}
 end
