@@ -2,6 +2,20 @@
 
 Choices the phase 1 spec left open. Newest first.
 
+## 2026-12-21 (Nicholas)
+
+- **Attempts are counted in the database**, so the rule of no process state outside Oban and PubSub
+  stands, and counts hold across restarts. Counts older than a day are deleted every hour.
+- **An account waits after 5 wrong passwords in a row**: 1 minute, then 2, 4 and so on, up to an
+  hour. A refused attempt does not make the wait longer, so a stranger can keep an admin out for an
+  hour at most at a time. Unknown addresses wait the same way, so the wait tells nothing.
+- **Limits per IP address**: 10 sign-ins a minute, 5 emailed links an hour, 5 uses of a link
+  (email, invitation or setup) an hour, and 60 pulls of each feed a minute. Feeds answer 429 with
+  `Retry-After`. Behind a reverse proxy every client has the proxy's address, which the Docker step
+  will have to settle.
+- **The audit log records each sign-in and each failure**, with the IP address. A failure for an
+  address nobody has records "unknown address", not what was typed.
+
 ## 2026-12-20 (Nicholas)
 
 - **Sources cannot read internal addresses.** Allowing some would be a setting of the server only,

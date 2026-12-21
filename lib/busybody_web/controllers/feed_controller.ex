@@ -8,7 +8,7 @@ defmodule BusybodyWeb.FeedController do
 
   use BusybodyWeb, :controller
 
-  alias Busybody.Blocklists
+  alias Busybody.{Attempts, Blocklists}
 
   require Logger
 
@@ -23,14 +23,18 @@ defmodule BusybodyWeb.FeedController do
       {:error, :not_found} -> conn |> put_status(404) |> text("Not found")
       {:error, :unauthorized} -> unauthorized(conn)
       {:error, :unavailable} -> unavailable(conn)
+      {:error, {:retry_after, seconds}} -> too_many_requests(conn, seconds)
     end
   end
 
-  # Firewalls keep their last list when a fetch fails, but not when they get an empty one.
+  # Firewalls keep their last list when a fetch fails, but not when they get an empty one. One IP
+  # address may pull a list 60 times a minute, with a right token or a wrong one.
   defp prepare(conn, slug, token, format, now) do
-    with {:ok, blocklist} <- Blocklists.authenticate(slug, token) do
+    ip = BusybodyWeb.ip_text(conn.remote_ip)
+
+    with :ok <- Attempts.limit("feed-ip:#{slug}:#{ip}", 60, 60),
+         {:ok, blocklist} <- Blocklists.authenticate(slug, token) do
       user_agent = conn |> get_req_header("user-agent") |> List.first("unknown")
-      ip = conn.remote_ip |> :inet.ntoa() |> List.to_string()
       Blocklists.record_pull(blocklist, user_agent, ip, now)
       {:ok, blocklist, Blocklists.version(blocklist, format, now)}
     end
@@ -38,6 +42,13 @@ defmodule BusybodyWeb.FeedController do
     error in DBConnection.ConnectionError ->
       Logger.error(Exception.format(:error, error, __STACKTRACE__))
       {:error, :unavailable}
+  end
+
+  defp too_many_requests(conn, seconds) do
+    conn
+    |> put_resp_header("retry-after", Integer.to_string(seconds))
+    |> put_status(429)
+    |> text("Too many requests")
   end
 
   defp unavailable(conn) do

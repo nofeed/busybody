@@ -115,6 +115,20 @@ defmodule BusybodyWeb.FeedControllerTest do
     assert get_resp_header(conn, "referrer-policy") == ["no-referrer"]
   end
 
+  test "allows one address 60 pulls of a list a minute, with any token", context do
+    %{conn: conn, blocklist: blocklist, token: token} = context
+    for _ <- 1..60, do: fetch(conn, blocklist, "txt", "wrong")
+
+    conn = fetch(conn, blocklist, "txt", token)
+    assert response(conn, 429) == "Too many requests"
+    assert [wait] = get_resp_header(conn, "retry-after")
+    assert String.to_integer(wait) in 59..60
+
+    assert %{context.conn | remote_ip: {9, 9, 9, 9}}
+           |> fetch(blocklist, "txt", token)
+           |> response(200)
+  end
+
   @tag :capture_log
   test "says it is unavailable when the database is down", context do
     %{conn: conn, blocklist: blocklist, token: token} = context

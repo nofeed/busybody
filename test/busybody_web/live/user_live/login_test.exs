@@ -41,6 +41,20 @@ defmodule BusybodyWeb.UserLive.LoginTest do
 
       assert html =~ "If your email is in our system"
     end
+
+    test "sends links to one address 5 times an hour", %{conn: conn} do
+      submit = fn ->
+        {:ok, lv, _html} = live(conn, ~p"/users/log-in")
+
+        form(lv, "#login_form_magic", user: %{email: "someone@example.com"})
+        |> render_submit()
+        |> follow_redirect(conn, ~p"/users/log-in")
+      end
+
+      for _ <- 1..5, do: assert({:ok, _lv, "" <> _} = submit.())
+      {:ok, _lv, html} = submit.()
+      assert html =~ "Too many attempts. Try again in 60 minutes."
+    end
   end
 
   describe "user login - password" do

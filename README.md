@@ -10,7 +10,7 @@ security providers with one or two security people, and runs as one Elixir appli
 PostgreSQL: no Redis, OpenSearch or message broker.
 
 > **Status: early development.** You can look up indicators and publish blocklists today. There is
-> no Docker image yet, and sign-in has no attempt limit or second factor, so do not put it online.
+> no Docker image yet, and admins have no second factor, so do not put it online.
 > See the [roadmap](#roadmap).
 
 ## What works today
@@ -85,7 +85,8 @@ Version 0.1:
 - [x] Blocklists that a firewall can fetch from a URL
 - [x] Users by invitation, with roles
 - [ ] A page to manage sources
-- [ ] Attempt limits, and a second factor for admins
+- [x] Limits on sign-in attempts and feed pulls
+- [ ] A second factor for admins
 - [ ] Read-only JSON API with an OpenAPI description
 - [ ] `docker compose up`, with a signed image and SBOM
 
