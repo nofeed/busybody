@@ -286,6 +286,7 @@ defmodule Busybody.Generators do
   end
 
   @hash_bytes %{md5: 16, sha1: 20, sha256: 32, sha512: 64}
+  @crypto %{md5: :md5, sha1: :sha, sha256: :sha256, sha512: :sha512}
 
   @doc "A hash of the algorithm in hex, in mixed case."
   def hex_hash(algo) do
@@ -299,7 +300,7 @@ defmodule Busybody.Generators do
   def hash_sample do
     map(binary(min_length: 1, max_length: 64), fn bytes ->
       Map.new(@hash_bytes, fn {algo, _size} ->
-        {algo, :crypto.hash(algo, bytes) |> Base.encode16(case: :lower)}
+        {algo, :crypto.hash(@crypto[algo], bytes) |> Base.encode16(case: :lower)}
       end)
     end)
   end
