@@ -59,7 +59,7 @@ defmodule BusybodyWeb.UserLive.LoginTest do
 
   describe "user login - password" do
     test "redirects if user logs in with valid credentials", %{conn: conn} do
-      user = user_fixture() |> set_password()
+      user = user_fixture(%{role: :analyst}) |> set_password()
 
       {:ok, lv, _html} = live(conn, ~p"/users/log-in")
 

@@ -9,7 +9,7 @@ defmodule Busybody.AccountsSignInTest do
   @ip "203.0.113.7"
 
   setup do
-    %{user: set_password(user_fixture())}
+    %{user: set_password(user_fixture(%{role: :analyst}))}
   end
 
   defp events,

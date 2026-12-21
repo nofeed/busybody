@@ -7,7 +7,7 @@ defmodule Busybody.Accounts do
   alias Busybody.Repo
 
   alias Busybody.Accounts.{Scope, User, UserNotifier, UserToken}
-  alias Busybody.{Attempts, Audit}
+  alias Busybody.{Attempts, Audit, EncryptedMap}
 
   ## Database getters
 
@@ -363,9 +363,11 @@ defmodule Busybody.Accounts do
   Signs in with a password. One IP address may try 10 times a minute, and an address that failed
   5 times in a row waits longer each time (`Busybody.Attempts.back_off/1`). Each sign-in and
   each failure goes in the audit log; a refused attempt does not.
+
+  A user with two-step sign-in is not signed in yet: `sign_in_with_code/4` finishes.
   """
   @spec sign_in_with_password(String.t(), String.t(), ip :: String.t()) ::
-          {:ok, User.t()} | {:error, :invalid} | refused()
+          {:ok, User.t()} | {:code_needed, User.t()} | {:error, :invalid} | refused()
   def sign_in_with_password(email, password, ip) do
     # Hashed, so that the table holds no address, nor a password typed in the wrong field.
     account = "sign-in:" <> Base.encode64(:crypto.hash(:sha256, String.downcase(email)))
@@ -374,7 +376,7 @@ defmodule Busybody.Accounts do
          :ok <- Attempts.back_off(account) do
       if user = get_user_by_email_and_password(email, password) do
         Attempts.clear(account)
-        signed_in(user, "password", ip)
+        first_step_done(user, "password", ip)
       else
         wrong_password(email, ip)
       end
@@ -389,16 +391,16 @@ defmodule Busybody.Accounts do
 
   @doc """
   Signs in with a link from `deliver_login_instructions/2`, an invitation or the setup link. One
-  IP address may try 5 times an hour.
+  IP address may try 5 times an hour. Like `sign_in_with_password/3`, it may need a code.
   """
   @spec sign_in_with_link(token :: String.t(), ip :: String.t()) ::
-          {:ok, {User.t(), [UserToken.t()]}} | {:error, :invalid} | refused()
+          {:ok | :code_needed, {User.t(), [UserToken.t()]}} | {:error, :invalid} | refused()
   def sign_in_with_link(token, ip) do
     with :ok <- Attempts.limit("link-ip:" <> ip, 5, 3600) do
       case login_user_by_magic_link(token) do
         {:ok, {user, expired_tokens}} ->
-          {:ok, user} = signed_in(user, "link", ip)
-          {:ok, {user, expired_tokens}}
+          {status, user} = first_step_done(user, "link", ip)
+          {status, {user, expired_tokens}}
 
         {:error, :not_found} ->
           Audit.log!(nil, "user.sign_in_failed", "unknown link", %{method: "link", ip: ip})
@@ -420,10 +422,154 @@ defmodule Busybody.Accounts do
     end
   end
 
+  defp first_step_done(user, method, ip),
+    do: if(two_step?(user), do: {:code_needed, user}, else: signed_in(user, method, ip))
+
   defp signed_in(user, method, ip) do
     Audit.log!(Scope.for_user(user), "user.sign_in", user.email, %{method: method, ip: ip})
     {:ok, user}
   end
+
+  ## Two-step sign-in
+
+  @doc "Whether the user enters a code after the password or the link."
+  @spec two_step?(User.t()) :: boolean()
+  def two_step?(%User{two_step: two_step}), do: not is_nil(two_step)
+
+  @doc "Whether the user must set up two-step sign-in before anything else, as admins must."
+  @spec needs_two_step_setup?(User.t()) :: boolean()
+  def needs_two_step_setup?(%User{role: role} = user), do: role == :admin and not two_step?(user)
+
+  @doc "A new secret for `enable_two_step/3`, and the address that gives it to an authenticator app."
+  @spec new_two_step(User.t()) :: {secret :: binary(), uri :: String.t()}
+  def new_two_step(%User{email: email}) do
+    secret = NimbleTOTP.secret()
+    {secret, NimbleTOTP.otpauth_uri("busybody:" <> email, secret, issuer: "busybody")}
+  end
+
+  @doc """
+  Turns on two-step sign-in with `secret`, once `code` shows that the app has it. Returns 10
+  backup codes, which each work once and are stored only as hashes.
+  """
+  @spec enable_two_step(Scope.t(), secret :: binary(), code :: String.t()) ::
+          {:ok, [String.t()]} | {:error, :invalid_code | :already_on}
+  def enable_two_step(%Scope{user: %User{id: id}} = scope, secret, code) do
+    Repo.transact(fn ->
+      user = Repo.one!(from u in User, where: u.id == ^id, lock: "FOR UPDATE")
+      now = System.os_time(:second)
+
+      cond do
+        two_step?(user) ->
+          {:error, :already_on}
+
+        not app_code?(secret, normalize_code(code), now, nil) ->
+          {:error, :invalid_code}
+
+        true ->
+          turn_on_two_step(scope, user, secret, now)
+      end
+    end)
+  end
+
+  defp turn_on_two_step(scope, user, secret, now) do
+    codes = for _ <- 1..10, do: Base.encode32(:crypto.strong_rand_bytes(5), case: :lower)
+    backup = Enum.map(codes, &:crypto.hash(:sha256, &1))
+    two_step = %{"secret" => secret, "used_at" => now, "backup" => backup}
+    user |> Ecto.Changeset.change(two_step: two_step) |> Repo.update!()
+    Audit.log!(scope, "user.two_step_on", user.email)
+    {:ok, Enum.map(codes, &(String.slice(&1, 0, 4) <> "-" <> String.slice(&1, 4, 4)))}
+  end
+
+  @doc """
+  Finishes a sign-in with a code from the authenticator app, or with a backup code, which then
+  stops working. Wrong codes make the user wait as wrong passwords do. `method` is how the first
+  step was made, for the audit log.
+  """
+  @spec sign_in_with_code(
+          user_id :: integer(),
+          String.t(),
+          method :: String.t(),
+          ip :: String.t()
+        ) ::
+          {:ok, User.t()} | {:error, :invalid} | refused()
+  def sign_in_with_code(user_id, code, method, ip) do
+    key = "code:#{user_id}"
+
+    with :ok <- Attempts.back_off(key) do
+      case use_code(user_id, normalize_code(code)) do
+        {:ok, user} ->
+          Attempts.clear(key)
+          signed_in(user, method <> "+code", ip)
+
+        {:error, :invalid} ->
+          wrong_code(user_id, ip)
+      end
+    end
+  end
+
+  defp wrong_code(user_id, ip) do
+    subject = if user = Repo.get(User, user_id), do: user.email, else: "unknown user"
+    Audit.log!(nil, "user.sign_in_failed", subject, %{method: "code", ip: ip})
+    {:error, :invalid}
+  end
+
+  # The lock keeps a code from being used twice at once.
+  defp use_code(user_id, code), do: Repo.transact(fn -> use_locked_code(user_id, code) end)
+
+  defp use_locked_code(user_id, code) do
+    user = Repo.one(from u in User, where: u.id == ^user_id, lock: "FOR UPDATE")
+    now = System.os_time(:second)
+
+    two_step =
+      case user do
+        %User{
+          two_step: %{"secret" => secret, "used_at" => used_at, "backup" => backup} = two_step
+        } ->
+          cond do
+            app_code?(secret, code, now, used_at) ->
+              %{two_step | "used_at" => now}
+
+            (hash = :crypto.hash(:sha256, code)) in backup ->
+              %{two_step | "backup" => backup -- [hash]}
+
+            true ->
+              nil
+          end
+
+        # No user, no two-step sign-in, or a map the key cannot read.
+        _other ->
+          nil
+      end
+
+    if two_step,
+      do: {:ok, user |> Ecto.Changeset.change(two_step: two_step) |> Repo.update!()},
+      else: {:error, :invalid}
+  end
+
+  # The code of the last 30 seconds works too, for a slow typist or a clock that is a little off.
+  defp app_code?(secret, code, now, used_at),
+    do: Enum.any?([now, now - 30], &NimbleTOTP.valid?(secret, code, time: &1, since: used_at))
+
+  defp normalize_code(code), do: code |> String.downcase() |> String.replace(~r/[\s-]/u, "")
+
+  @doc """
+  Turns off another user's two-step sign-in, when they lost their app and their backup codes.
+  Returns their sessions, to disconnect: an admin then has to set it up again.
+  """
+  @spec reset_two_step(Scope.t(), id :: String.t()) ::
+          {:ok, [UserToken.t()]} | {:error, :not_allowed}
+  def reset_two_step(%Scope{} = scope, id) do
+    change_other_user(scope, id, "user.two_step_reset", %{}, fn user ->
+      user |> Ecto.Changeset.change(two_step: nil) |> Repo.update!()
+      sessions(user)
+    end)
+  end
+
+  @doc "Encrypts two-step secrets with the current key, as `Busybody.Sources.reencrypt_secrets/1`."
+  @spec reencrypt_two_step(old_key :: String.t()) ::
+          {:ok, changed :: non_neg_integer()} | {:error, {:unreadable, email :: String.t()}}
+  def reencrypt_two_step(old_key),
+    do: Repo.transact(fn -> EncryptedMap.reencrypt(User, :two_step, :email, old_key) end)
 
   @doc """
   Deletes the signed token with the given context.

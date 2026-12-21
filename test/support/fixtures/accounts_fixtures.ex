@@ -40,7 +40,23 @@ defmodule Busybody.AccountsFixtures do
     {:ok, {user, _expired_tokens}} =
       Accounts.login_user_by_magic_link(token)
 
-    user
+    if user.role == :admin, do: two_step_fixture(user), else: user
+  end
+
+  def valid_backup_code, do: "abcd-efgh"
+
+  @doc """
+  Turns on two-step sign-in, as admins must have it, without an audit event. A code from
+  `NimbleTOTP.verification_code(user.two_step["secret"])` works at once, and `valid_backup_code/0` once.
+  """
+  def two_step_fixture(user) do
+    two_step = %{
+      "secret" => NimbleTOTP.secret(),
+      "used_at" => 0,
+      "backup" => [:crypto.hash(:sha256, "abcdefgh")]
+    }
+
+    user |> Ecto.Changeset.change(two_step: two_step) |> Busybody.Repo.update!()
   end
 
   def user_scope_fixture do

@@ -66,6 +66,17 @@ defmodule BusybodyWeb.UserLive.Settings do
             Save Password
           </.button>
         </.form>
+
+        <hr class="my-8 border-gray-300" />
+
+        <section id="two-step">
+          <h2 class="font-semibold">Two-step sign-in</h2>
+          <p :if={@current_scope.user.two_step} class="mt-2">On.</p>
+          <p :if={!@current_scope.user.two_step} class="mt-2">
+            Off.
+            <.link navigate={~p"/users/two-step/setup"} class="text-blue-700 underline">Set it up</.link>
+          </p>
+        </section>
       </div>
     </Layouts.app>
     """
