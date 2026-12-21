@@ -73,6 +73,37 @@ defmodule Busybody.IntelTest do
     assert Repo.get_by!(Observable, type: :md5).stix_id == file.id
   end
 
+  describe "hash siblings" do
+    @sha256 String.duplicate("b", 64)
+
+    defp sample(attrs \\ %{}),
+      do:
+        [entry(:sha256, @sha256, attrs), entry(:md5, @md5, attrs)]
+        |> Enum.map(&Map.put(&1, :sample, @sha256))
+
+    defp links, do: Repo.aggregate("observable_links", :count)
+
+    test "are linked, and a report on one scores them all" do
+      Intel.ingest(source_fixture(%{provider: "abuse.ch"}), sample(), @now)
+      assert links() == 2
+      assert %{score: 80} = sha256 = Repo.get_by!(Observable, value: @sha256)
+
+      # Another provider reports only the MD5.
+      Intel.ingest(source_fixture(%{provider: "other"}), [entry(:md5, @md5)], @now)
+      assert %{score: 90, verdict: :malicious} = Repo.get_by!(Observable, value: @sha256)
+
+      [{assessed, _reasons}] = Intel.assess([sha256], @now)
+      assert assessed.score == 90
+      assert length(assessed.source_reports) == 2
+    end
+
+    test "are never split between batches" do
+      singles = for n <- 1..999, do: entry(:ipv4, "8.8.#{div(n, 256)}.#{rem(n, 256)}")
+      assert %{new: 1001} = Intel.ingest(source_fixture(), singles ++ sample(), @now)
+      assert links() == 2
+    end
+  end
+
   test "a source may accept tagged values, which are stored with their tags" do
     entries = [
       entry(:ipv4, "192.0.2.7"),

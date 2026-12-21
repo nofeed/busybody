@@ -13,7 +13,10 @@ defmodule Busybody.Intel do
   @max_description 500
   @day_seconds 86_400
 
-  @typedoc "One entry of a feed. What it leaves out comes from the source."
+  @typedoc """
+  One entry of a feed. What it leaves out comes from the source. Hashes of one file share a
+  `sample`, and must follow each other: they are linked, and scored together.
+  """
   @type entry :: %{
           :type => Normalise.type(),
           :value => String.t(),
@@ -25,6 +28,7 @@ defmodule Busybody.Intel do
           optional(:first_seen) => DateTime.t(),
           optional(:last_seen) => DateTime.t(),
           optional(:tags) => [Normalise.tag()],
+          optional(:sample) => String.t(),
           optional(:stix_id) => String.t() | nil
         }
   @type counts :: %{
@@ -44,11 +48,28 @@ defmodule Busybody.Intel do
   @spec ingest(Source.t(), Enumerable.t(entry()), DateTime.t()) :: counts()
   def ingest(%Source{} = source, entries, %DateTime{} = now) do
     entries
-    |> Stream.chunk_every(@batch_size)
+    |> chunk_samples()
     |> Enum.reduce(%{new: 0, updated: 0, unchanged: 0, rejected: 0, without_stix_id: 0}, fn batch,
                                                                                             counts ->
       Map.merge(counts, ingest_batch(source, batch, now), fn _key, a, b -> a + b end)
     end)
+  end
+
+  # Batches of about @batch_size entries, which never split the hashes of one sample.
+  defp chunk_samples(entries) do
+    Stream.chunk_while(
+      entries,
+      [],
+      fn entry, batch ->
+        if length(batch) >= @batch_size and Map.get(entry, :sample) != Map.get(hd(batch), :sample),
+          do: {:cont, Enum.reverse(batch), [entry]},
+          else: {:cont, [entry | batch]}
+      end,
+      fn
+        [] -> {:cont, []}
+        batch -> {:cont, Enum.reverse(batch), []}
+      end
+    )
   end
 
   @doc "Raises `Ecto.NoResultsError` when there is none."
@@ -70,7 +91,19 @@ defmodule Busybody.Intel do
         order_by: [desc: r.confidence, asc: r.source_id],
         preload: :source
 
-    for observable <- Repo.preload(observables, source_reports: reports) do
+    groups = groups(Enum.map(observables, & &1.id))
+    ids = Map.keys(groups)
+
+    reports =
+      Repo.all(from r in reports, where: r.observable_id in ^ids)
+      |> Enum.group_by(& &1.observable_id)
+
+    for observable <- observables do
+      observable = %{
+        observable
+        | source_reports: group_reports(groups[observable.id], reports, & &1.source_id)
+      }
+
       {score, verdict, reasons} =
         observable.source_reports
         |> Enum.map(
@@ -241,9 +274,47 @@ defmodule Busybody.Intel do
       end
 
     Repo.insert_all("report_days", days, on_conflict: :nothing)
+    link_samples(entries, ids)
 
     score(Map.values(ids), now)
     Enum.map(reports, &change/1)
+  end
+
+  defp link_samples(entries, ids) do
+    links =
+      for {sample, keys} <- Enum.group_by(entries, &elem(&1, 1)[:sample], &elem(&1, 0)),
+          sample != nil,
+          keys = Enum.uniq(keys),
+          length(keys) > 1,
+          a <- keys,
+          b <- keys,
+          a != b,
+          do: %{observable_id: Map.fetch!(ids, a), linked_id: Map.fetch!(ids, b)}
+
+    Repo.insert_all("observable_links", links, on_conflict: :nothing)
+  end
+
+  # Each observable with its siblings, itself first.
+  defp groups(ids) do
+    linked =
+      Repo.all(
+        from l in "observable_links",
+          where: l.observable_id in ^ids,
+          select: {l.observable_id, l.linked_id}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    for id <- ids, group = [id | Map.get(linked, id, [])], member <- group, into: %{} do
+      {member, [member | List.delete(group, member)]}
+    end
+  end
+
+  # One report for each source, the most confident: siblings often come from the same one.
+  defp group_reports(group, reports, source) do
+    group
+    |> Enum.flat_map(&Map.get(reports, &1, []))
+    |> Enum.sort_by(& &1.confidence, :desc)
+    |> Enum.uniq_by(source)
   end
 
   # Touching existing rows locks them, and returns their ids along with the new ones.
@@ -314,21 +385,35 @@ defmodule Busybody.Intel do
     if Map.take(previous, said) == Map.take(report, said), do: :unchanged, else: :updated
   end
 
+  # Siblings are scored together, so scoring one scores its siblings too.
   defp score(observable_ids, now) do
-    rows =
-      from(o in Observable,
-        where: o.id in ^observable_ids,
-        join: r in assoc(o, :source_reports),
+    groups = groups(observable_ids)
+    ids = groups |> Map.keys() |> Enum.sort()
+
+    reports =
+      from(r in SourceReport,
+        where: r.observable_id in ^ids,
         join: s in assoc(r, :source),
         select:
-          {o, map(r, [:confidence, :tlp, :first_seen, :last_seen, :expires_at]),
-           map(s, [:name, :provider])}
+          {r.observable_id,
+           %{
+             confidence: r.confidence,
+             tlp: r.tlp,
+             first_seen: r.first_seen,
+             last_seen: r.last_seen,
+             expires_at: r.expires_at,
+             source: s.name,
+             provider: s.provider
+           }}
       )
       |> Repo.all()
-      |> Enum.group_by(&elem(&1, 0), fn {_observable, report, source} ->
-        Map.merge(report, %{source: source.name, provider: source.provider})
-      end)
-      |> Enum.map(fn {observable, reports} -> scored(observable, reports, now) end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    rows =
+      for observable <- Repo.all(from o in Observable, where: o.id in ^ids, order_by: o.id),
+          group_reports = group_reports(groups[observable.id], reports, & &1.source),
+          group_reports != [],
+          do: scored(observable, group_reports, now)
 
     Repo.insert_all(Observable, rows,
       on_conflict:
