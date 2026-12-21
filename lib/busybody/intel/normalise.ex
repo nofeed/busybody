@@ -261,7 +261,7 @@ defmodule Busybody.Intel.Normalise do
   end
 
   defp address(value, size) do
-    case :inet.parse_strict_address(String.to_charlist(value)) do
+    case value |> :binary.bin_to_list() |> :inet.parse_strict_address() do
       {:ok, {a, b, c, d}} when size == 32 ->
         {:ok, <<a, b, c, d>>}
 
