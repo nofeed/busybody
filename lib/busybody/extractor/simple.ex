@@ -31,5 +31,6 @@ defmodule Busybody.Extractor.Simple do
     |> String.replace("[:]", ":")
     |> String.replace("[://]", "://")
     |> String.replace(~r/^h(xx|\*\*|XX)p(s?):/i, "http\\2:")
+    |> String.replace(~r/^fxp:/i, "ftp:")
   end
 end
