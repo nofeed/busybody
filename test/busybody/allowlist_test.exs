@@ -28,8 +28,9 @@ defmodule Busybody.AllowlistTest do
   defp allow(scope, text), do: Allowlist.add(scope, Extractor.extract(text), "Our office")
 
   defp values(blocklist) do
-    Blocklists.reduce_while(blocklist, @now, [], fn rows, acc ->
-      {:cont, acc ++ Enum.map(rows, & &1.value)}
+    Blocklists.reduce_while(blocklist, :txt, @now, [], fn
+      {:version, _version}, acc -> {:cont, acc}
+      {:rows, rows}, acc -> {:cont, acc ++ Enum.map(rows, & &1.value)}
     end)
   end
 

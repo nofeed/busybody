@@ -17,8 +17,8 @@ defmodule BusybodyWeb.FeedController do
 
     with {:ok, slug, format} <- parse(file),
          {:ok, token} <- token(conn, params),
-         {:ok, blocklist, version} <- prepare(conn, slug, token, format, now) do
-      send_list(conn, blocklist, version, format, now)
+         {:ok, blocklist} <- prepare(conn, slug, token, now) do
+      send_list(conn, blocklist, format, now)
     else
       {:error, :not_found} -> conn |> put_status(404) |> text("Not found")
       {:error, :unauthorized} -> unauthorized(conn)
@@ -29,14 +29,14 @@ defmodule BusybodyWeb.FeedController do
 
   # Firewalls keep their last list when a fetch fails, but not when they get an empty one. One IP
   # address may pull a list 60 times a minute, with a right token or a wrong one.
-  defp prepare(conn, slug, token, format, now) do
+  defp prepare(conn, slug, token, now) do
     ip = BusybodyWeb.ip_text(conn.remote_ip)
 
     with :ok <- Attempts.limit("feed-ip:#{slug}:#{ip}", 60, 60),
          {:ok, blocklist} <- Blocklists.authenticate(slug, token) do
       user_agent = conn |> get_req_header("user-agent") |> List.first("unknown")
       Blocklists.record_pull(blocklist, user_agent, ip, now)
-      {:ok, blocklist, Blocklists.version(blocklist, format, now)}
+      {:ok, blocklist}
     end
   rescue
     error in DBConnection.ConnectionError ->
@@ -78,7 +78,16 @@ defmodule BusybodyWeb.FeedController do
     |> text("Wrong address or token")
   end
 
-  defp send_list(conn, blocklist, %{digest: digest, changed_at: changed_at}, format, now) do
+  # An error once the list has started must crash: the connection then closes before the end of the
+  # list, and the client sees a failed transfer instead of a short list.
+  defp send_list(conn, blocklist, format, now) do
+    Blocklists.reduce_while(blocklist, format, now, conn, fn
+      {:version, version}, conn -> start(conn, version, format)
+      {:rows, rows}, conn -> send_chunk(conn, Enum.map(rows, &line(format, &1)))
+    end)
+  end
+
+  defp start(conn, %{digest: digest, changed_at: changed_at}, format) do
     etag = ~s("#{digest}")
 
     conn =
@@ -91,19 +100,8 @@ defmodule BusybodyWeb.FeedController do
       |> put_resp_header("cache-control", "private, no-cache")
 
     if etag in if_none_match(conn),
-      do: send_resp(conn, 304, ""),
-      else:
-        conn |> put_content_type(format) |> send_chunked(200) |> send_rows(blocklist, format, now)
-  end
-
-  # An error here must crash: the connection then closes before the end of the list, and the client
-  # sees a failed transfer instead of a short list.
-  defp send_rows(conn, blocklist, format, now) do
-    {_, conn} = send_chunk(conn, header(format))
-
-    Blocklists.reduce_while(blocklist, now, conn, fn rows, conn ->
-      send_chunk(conn, Enum.map(rows, &line(format, &1)))
-    end)
+      do: {:halt, send_resp(conn, 304, "")},
+      else: conn |> put_content_type(format) |> send_chunked(200) |> send_chunk(header(format))
   end
 
   # A client that hangs up ends the read.
