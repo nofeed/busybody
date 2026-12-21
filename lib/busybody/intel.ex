@@ -6,7 +6,7 @@ defmodule Busybody.Intel do
   alias Busybody.Accounts.Scope
   alias Busybody.Audit
   alias Busybody.Intel.{FalsePositive, Inet, Normalise, Observable, Score, SourceReport, TLP}
-  alias Busybody.Repo
+  alias Busybody.{Repo, Stix}
   alias Busybody.Sources.Source
 
   @batch_size 1_000
@@ -24,13 +24,15 @@ defmodule Busybody.Intel do
           optional(:description) => String.t(),
           optional(:first_seen) => DateTime.t(),
           optional(:last_seen) => DateTime.t(),
-          optional(:tags) => [Normalise.tag()]
+          optional(:tags) => [Normalise.tag()],
+          optional(:stix_id) => String.t() | nil
         }
   @type counts :: %{
           new: non_neg_integer(),
           updated: non_neg_integer(),
           unchanged: non_neg_integer(),
-          rejected: non_neg_integer()
+          rejected: non_neg_integer(),
+          without_stix_id: non_neg_integer()
         }
 
   @doc """
@@ -43,7 +45,8 @@ defmodule Busybody.Intel do
   def ingest(%Source{} = source, entries, %DateTime{} = now) do
     entries
     |> Stream.chunk_every(@batch_size)
-    |> Enum.reduce(%{new: 0, updated: 0, unchanged: 0, rejected: 0}, fn batch, counts ->
+    |> Enum.reduce(%{new: 0, updated: 0, unchanged: 0, rejected: 0, without_stix_id: 0}, fn batch,
+                                                                                            counts ->
       Map.merge(counts, ingest_batch(source, batch, now), fn _key, a, b -> a + b end)
     end)
   end
@@ -182,7 +185,13 @@ defmodule Busybody.Intel do
     {:ok, changes} = Repo.transact(fn -> {:ok, store(source, entries, now)} end)
 
     Map.merge(
-      %{new: 0, updated: 0, unchanged: 0, rejected: length(batch) - length(valid)},
+      %{
+        new: 0,
+        updated: 0,
+        unchanged: 0,
+        rejected: length(batch) - length(valid),
+        without_stix_id: Enum.count(valid, &is_nil(&1.stix_id))
+      },
       Enum.frequencies(changes)
     )
   end
@@ -194,7 +203,7 @@ defmodule Busybody.Intel do
          [] <- tags -- source.accepted_tags,
          :ok <- Normalise.check_size(type, value, source.min_ipv4_prefix),
          false <- entry |> JSON.encode!() |> String.contains?("\\u0000") do
-      [entry |> Map.merge(%{type: type, value: value, tags: tags})]
+      [Map.merge(entry, %{type: type, value: value, tags: tags, stix_id: Stix.id(type, value)})]
     else
       _refused -> []
     end
@@ -241,7 +250,7 @@ defmodule Busybody.Intel do
   defp lock_observables(entries, now) do
     rows =
       for {{type, value}, entry} <- entries do
-        %{type: type, value: value, ip: ip(type, value), tags: entry.tags}
+        %{type: type, value: value, ip: ip(type, value), tags: entry.tags, stix_id: entry.stix_id}
         |> Map.merge(%{inserted_at: now, updated_at: now})
       end
 

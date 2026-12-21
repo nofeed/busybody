@@ -15,6 +15,7 @@ defmodule Busybody.Sources.FetchRun do
     field :updated, :integer, default: 0
     field :unchanged, :integer, default: 0
     field :rejected, :integer, default: 0
+    field :without_stix_id, :integer, default: 0
     field :error, :map
     field :retry_at, :utc_datetime_usec
 

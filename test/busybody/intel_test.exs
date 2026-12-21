@@ -7,6 +7,7 @@ defmodule Busybody.IntelTest do
   alias Busybody.Intel.{Observable, SourceReport}
 
   @now ~U[2026-12-20 12:00:00.000000Z]
+  @md5 String.duplicate("af", 16)
 
   defp entry(type, value, attrs \\ %{}),
     do: Map.merge(%{type: type, value: value, raw: %{"v" => value}}, attrs)
@@ -17,7 +18,7 @@ defmodule Busybody.IntelTest do
     source = source_fixture(%{confidence: 75, tlp: :green})
 
     assert Intel.ingest(source, [entry(:domain, "EVIL.com")], @now) ==
-             %{new: 1, updated: 0, unchanged: 0, rejected: 0}
+             %{new: 1, updated: 0, unchanged: 0, rejected: 0, without_stix_id: 0}
 
     assert [observable] = Repo.all(Observable)
     expires_at = days(@now, 90)
@@ -53,6 +54,25 @@ defmodule Busybody.IntelTest do
     assert %{new: 1, rejected: 2} = Intel.ingest(source_fixture(), entries, @now)
   end
 
+  test "stores the STIX identifier, and counts values that stix refuses" do
+    entries = [
+      entry(:ipv4, "198.51.100.3"),
+      entry(:url, "http://evil.com/x|y"),
+      entry(:md5, @md5)
+    ]
+
+    source = source_fixture(%{accepted_tags: [:documentation]})
+
+    assert %{new: 3, without_stix_id: 1} = Intel.ingest(source, entries, @now)
+
+    assert Repo.get_by!(Observable, type: :ipv4).stix_id ==
+             "ipv4-addr--28bb3599-77cd-5a82-a950-b5bc3caf07c4"
+
+    assert Repo.get_by!(Observable, type: :url).stix_id == nil
+    {:ok, file} = Stix.V21.File.new(hashes: %{"MD5" => @md5})
+    assert Repo.get_by!(Observable, type: :md5).stix_id == file.id
+  end
+
   test "a source may accept tagged values, which are stored with their tags" do
     entries = [
       entry(:ipv4, "192.0.2.7"),
@@ -75,7 +95,7 @@ defmodule Busybody.IntelTest do
     entries = [entry(:ipv4, "8.8.8.8"), entry(:ipv4, "9.9.9.9", %{labels: ["asyncrat"]})]
 
     assert Intel.ingest(source, entries, later) ==
-             %{new: 0, updated: 1, unchanged: 1, rejected: 0}
+             %{new: 0, updated: 1, unchanged: 1, rejected: 0, without_stix_id: 0}
 
     assert %{first_seen: @now, last_seen: ^later} = Repo.get_by!(Observable, value: "8.8.8.8")
     assert Repo.aggregate(SourceReport, :count) == 2
