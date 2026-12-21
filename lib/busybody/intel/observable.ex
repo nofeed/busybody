@@ -15,6 +15,8 @@ defmodule Busybody.Intel.Observable do
     field :type, Ecto.Enum, values: Normalise.types()
     field :value, :string
     field :ip, Inet
+    # The deterministic identifier of its STIX cyber-observable, nil when stix refuses the value.
+    field :stix_id, :string
 
     # Not empty only for a source that accepts such values, such as the demo. Blocklists skip them.
     field :tags, {:array, Ecto.Enum}, values: Normalise.tags(), default: []
