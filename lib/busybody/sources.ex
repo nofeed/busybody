@@ -81,30 +81,8 @@ defmodule Busybody.Sources do
   """
   @spec reencrypt_secrets(old_key :: String.t()) ::
           {:ok, changed :: non_neg_integer()} | {:error, {:unreadable, source_name :: String.t()}}
-  def reencrypt_secrets(old_key) do
-    encrypted =
-      from s in Source,
-        where: not is_nil(s.secrets),
-        lock: "FOR UPDATE",
-        select: {s.id, s.name, type(s.secrets, :binary)}
-
-    Repo.transact(fn ->
-      results = encrypted |> Repo.all() |> Enum.map(&reencrypt(&1, old_key))
-      changed = Enum.count(results, &(&1 == :changed))
-      Enum.find(results, {:ok, changed}, &match?({:error, _}, &1))
-    end)
-  end
-
-  defp reencrypt({id, name, encrypted}, old_key) do
-    with :error <- EncryptedMap.decrypt(encrypted, EncryptedMap.key()),
-         {:ok, secrets} <- EncryptedMap.decrypt(encrypted, old_key) do
-      Repo.update_all(from(s in Source, where: s.id == ^id), set: [secrets: secrets])
-      :changed
-    else
-      {:ok, _readable} -> :unchanged
-      :error -> {:error, {:unreadable, name}}
-    end
-  end
+  def reencrypt_secrets(old_key),
+    do: Repo.transact(fn -> EncryptedMap.reencrypt(Source, :secrets, :name, old_key) end)
 
   @spec get(integer()) :: Source.t() | nil
   def get(id), do: Repo.get(Source, id)

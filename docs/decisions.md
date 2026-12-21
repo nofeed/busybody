@@ -15,6 +15,15 @@ Choices the phase 1 spec left open. Newest first.
   will have to settle.
 - **The audit log records each sign-in and each failure**, with the IP address. A failure for an
   address nobody has records "unknown address", not what was typed.
+- **Two-step sign-in** (TOTP, with `nimble_totp` and `eqrcode`) is required for admins and open to
+  analysts. It follows a password and a sign-in link alike, every time: no browser is trusted. An
+  admin without it can only set it up, including someone just made admin.
+- **A lost phone**: 10 backup codes, each working once, shown only when it is turned on. Another
+  admin can reset it from the Users page, which signs the user out. A server command for the last
+  admin comes with the Docker step. Every reset goes in the audit log.
+- **Wrong codes** make the user wait as wrong passwords do, counted apart from them, and a code from
+  the app works once. A secret the key cannot read accepts no code, so a lost key locks accounts
+  out rather than letting them in.
 
 ## 2026-12-20 (Nicholas)
 

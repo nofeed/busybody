@@ -199,6 +199,9 @@ defmodule BusybodyWeb.UserAuth do
     * `:require_admin` - The same, and sends users who are not admins
       to the search page.
 
+    * `:require_two_step` - After one of the above, sends an admin
+      without two-step sign-in to set it up.
+
   ## Examples
 
   Use the `on_mount` lifecycle macro in LiveViews to mount or authenticate
@@ -251,6 +254,12 @@ defmodule BusybodyWeb.UserAuth do
     end
   end
 
+  def on_mount(:require_two_step, _params, _session, socket) do
+    if Accounts.needs_two_step_setup?(socket.assigns.current_scope.user),
+      do: {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/users/two-step/setup")},
+      else: {:cont, socket}
+  end
+
   def on_mount(:require_sudo_mode, _params, session, socket) do
     socket = mount_current_scope(socket, session)
 
@@ -275,6 +284,39 @@ defmodule BusybodyWeb.UserAuth do
 
       Scope.for_user(user)
     end)
+  end
+
+  @doc """
+  Remembers for 5 minutes who gave a right password or link, and asks for their code. `info` is
+  the message once they are in.
+  """
+  def ask_for_code(conn, user, method, params, info) do
+    pending = %{
+      "id" => user.id,
+      "method" => method,
+      "remember_me" => params["remember_me"],
+      "info" => info,
+      "until" => System.os_time(:second) + 300
+    }
+
+    conn |> put_session(:two_step, pending) |> redirect(to: ~p"/users/two-step")
+  end
+
+  @doc "The sign-in that waits for a code, from the session, unless it ran out."
+  @spec pending_code(map()) :: {:ok, map()} | :none
+  def pending_code(%{"two_step" => %{"until" => until} = pending}) do
+    if until > System.os_time(:second), do: {:ok, pending}, else: :none
+  end
+
+  def pending_code(_session), do: :none
+
+  @doc "Plug that sends an admin without two-step sign-in to set it up."
+  def require_two_step(conn, _opts) do
+    if Accounts.needs_two_step_setup?(conn.assigns.current_scope.user) do
+      conn |> redirect(to: ~p"/users/two-step/setup") |> halt()
+    else
+      conn
+    end
   end
 
   @doc "Tells someone who tried too often how long to wait, in whole minutes."

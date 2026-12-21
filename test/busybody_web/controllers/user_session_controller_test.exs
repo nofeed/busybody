@@ -5,7 +5,10 @@ defmodule BusybodyWeb.UserSessionControllerTest do
   alias Busybody.Accounts
 
   setup do
-    %{unconfirmed_user: unconfirmed_user_fixture(), user: user_fixture()}
+    %{
+      unconfirmed_user: unconfirmed_user_fixture(%{role: :analyst}),
+      user: user_fixture(%{role: :analyst})
+    }
   end
 
   describe "POST /users/log-in - email and password" do

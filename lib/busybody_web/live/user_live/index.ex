@@ -74,6 +74,7 @@ defmodule BusybodyWeb.UserLive.Index do
         <:col :let={user} label="Status">
           {if user.confirmed_at, do: "Active", else: "Has not signed in yet"}
         </:col>
+        <:col :let={user} label="Two-step">{if Accounts.two_step?(user), do: "On", else: "Off"}</:col>
         <:col :let={user} label="">
           <span :if={user.id == @current_scope.user.id} class="text-gray-600">You</span>
           <div :if={user.id != @current_scope.user.id} class="flex flex-wrap gap-x-5 gap-y-2">
@@ -81,6 +82,14 @@ defmodule BusybodyWeb.UserLive.Index do
               Make {String.downcase(role_label(other_role(user.role)))}
             </.action>
             <.action event="new_link" user={user}>New sign-in link</.action>
+            <.action
+              :if={Accounts.two_step?(user)}
+              event="reset_two_step"
+              user={user}
+              data-confirm={"Turn off two-step sign-in for #{user.email}? Do this only when they lost their app and their backup codes. They are signed out."}
+            >
+              Reset two-step
+            </.action>
             <.action
               event="remove"
               user={user}
@@ -154,6 +163,10 @@ defmodule BusybodyWeb.UserLive.Index do
     socket.assigns.current_scope
     |> Accounts.update_role(id, String.to_existing_atom(role))
     |> changed(socket)
+  end
+
+  def handle_event("reset_two_step", %{"id" => id}, socket) do
+    socket.assigns.current_scope |> Accounts.reset_two_step(id) |> changed(socket)
   end
 
   def handle_event("remove", %{"id" => id}, socket) do

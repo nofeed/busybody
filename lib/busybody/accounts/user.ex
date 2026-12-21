@@ -12,6 +12,10 @@ defmodule Busybody.Accounts.User do
     field :confirmed_at, :utc_datetime
     field :authenticated_at, :utc_datetime, virtual: true
 
+    # %{"secret" => binary, "used_at" => unix time, "backup" => [SHA-256 of a backup code]}, or nil.
+    # A map that the key cannot read is empty, and then no code is right.
+    field :two_step, Busybody.EncryptedMap, redact: true
+
     timestamps(type: :utc_datetime)
   end
 
