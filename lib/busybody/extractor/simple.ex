@@ -9,7 +9,9 @@ defmodule Busybody.Extractor.Simple do
 
   @impl true
   def extract(text) do
+    # Text that is not UTF-8 could not be split; its broken bytes become U+FFFD.
     text
+    |> String.replace_invalid()
     |> String.split(~r/[\s,]+/u, trim: true)
     |> Enum.flat_map(&match/1)
     |> Enum.uniq_by(&{&1.type, &1.value})
