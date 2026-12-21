@@ -87,6 +87,112 @@ defmodule BusybodyWeb.FeedPropertiesTest do
     end
   end
 
+  property "the tag changes when the list does, and a pull with the current tag gets 304",
+           context do
+    check all start <-
+                list_of(tuple({ipv4_tuple(:public), integer(0..29)}),
+                  min_length: 1,
+                  max_length: 5
+                ),
+              operations <- list_of(operation(), min_length: 1, max_length: 5),
+              other_tag <- string(:alphanumeric, length: 32),
+              max_runs: runs(:feed) do
+      rolled_back(fn ->
+        {blocklist, token} = blocklist_fixture(context.scope, %{types: [:ipv4], min_score: 0})
+        {other, _token} = blocklist_fixture(context.scope, %{types: [:ipv4], min_score: 0})
+        source = source_fixture(%{confidence: 90})
+
+        entries =
+          for {ip, days} <- start, do: entry(:ipv4, text(ip), DateTime.add(@now, -days, :day))
+
+        Intel.ingest(source, entries, @now)
+
+        state =
+          %{context | blocklist: blocklist}
+          |> Map.merge(%{source: source, other: other, now: @now})
+
+        Enum.reduce(operations, version(state), fn operation, {digest, values} ->
+          state = apply_operation(state, operation, values)
+          {new_digest, new_values} = version(state)
+          if new_values != values, do: assert(new_digest != digest)
+          {new_digest, new_values}
+        end)
+
+        context = %{context | blocklist: blocklist, token: token}
+        first = pull(context, "txt")
+        again = pull(context, "txt")
+        [tag] = get_resp_header(first, "etag")
+
+        assert get_resp_header(again, "etag") == [tag]
+        assert response(again, 200) == response(first, 200)
+        assert context |> pull("txt", tag) |> response(304) == ""
+        assert context |> pull("txt", ~s("#{other_tag}")) |> response(200) == response(first, 200)
+      end)
+    end
+  end
+
+  defp operation do
+    one_of([
+      map(ipv4_tuple(:public), &{:report, text(&1)}),
+      map(hex_hash(:sha256), &{:report_hash, &1}),
+      map(integer(0..20), &{:false_positive, &1}),
+      map(integer(0..20), &{:never_block, &1}),
+      map(integer(0..20), &{:exclude, &1}),
+      map(integer(1..40), &{:advance, &1}),
+      map(ipv4_tuple(:public), &{:other_blocklist, text(&1)})
+    ])
+  end
+
+  # The operations that pick a value pick one on the list, if there is one.
+  defp apply_operation(state, {:report, ip}, _values), do: ingest(state, :ipv4, ip)
+  defp apply_operation(state, {:report_hash, hash}, _values), do: ingest(state, :sha256, hash)
+
+  defp apply_operation(state, {:advance, days}, _values),
+    do: %{state | now: DateTime.add(state.now, days, :day)}
+
+  defp apply_operation(state, {:other_blocklist, ip}, _values) do
+    :ok = Blocklists.put_entries(state.scope, state.other, :include, [%{type: :ipv4, value: ip}])
+    state
+  end
+
+  defp apply_operation(state, _operation, []), do: state
+
+  defp apply_operation(state, {kind, n}, values) do
+    value = Enum.at(values, rem(n, length(values)))
+
+    case kind do
+      :false_positive ->
+        Intel.mark_false_positive(
+          state.scope,
+          Repo.get_by!(Observable, type: :ipv4, value: value)
+        )
+
+      :never_block ->
+        Allowlist.add(state.scope, [%{type: :ipv4, value: value}], "Ours")
+
+      :exclude ->
+        Blocklists.put_entries(state.scope, state.blocklist, :exclude, [
+          %{type: :ipv4, value: value}
+        ])
+    end
+
+    state
+  end
+
+  defp ingest(state, type, value) do
+    Intel.ingest(state.source, [entry(type, value, state.now)], state.now)
+    state
+  end
+
+  defp version(state) do
+    Blocklists.reduce_while(state.blocklist, :txt, state.now, {nil, []}, fn
+      {:version, version}, {nil, values} -> {:cont, {version.digest, values}}
+      {:rows, rows}, {digest, values} -> {:cont, {digest, values ++ Enum.map(rows, & &1.value)}}
+    end)
+  end
+
+  defp text(ip), do: ip |> :inet.ntoa() |> List.to_string()
+
   defp rarely, do: frequency([{4, constant(false)}, {1, constant(true)}])
 
   defp formula_email do
@@ -154,12 +260,10 @@ defmodule BusybodyWeb.FeedPropertiesTest do
     Enum.map(rows, &cells(&1, "", [], false))
   end
 
-  defp pull(context, format),
-    do:
-      get(
-        build_conn(),
-        ~p"/feeds/#{"#{context.blocklist.slug}.#{format}"}?#{%{token: context.token}}"
-      )
+  defp pull(context, format, tag \\ nil) do
+    conn = if tag, do: put_req_header(build_conn(), "if-none-match", tag), else: build_conn()
+    get(conn, ~p"/feeds/#{"#{context.blocklist.slug}.#{format}"}?#{%{token: context.token}}")
+  end
 
   defp cells(<<?", ?", rest::binary>>, cell, cells, true),
     do: cells(rest, cell <> ~s("), cells, true)
