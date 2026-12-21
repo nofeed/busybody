@@ -10,7 +10,7 @@ defmodule Busybody.Generators do
 
   import Bitwise
 
-  alias Busybody.Intel.TLP
+  alias Busybody.Intel.{Normalise, TLP}
 
   @runs %{pure: 100, db: 25, feed: 10}
 
@@ -316,7 +316,7 @@ defmodule Busybody.Generators do
   def observable(algo), do: algo |> hex_hash() |> map(&{algo, &1})
 
   @doc "`{type, raw_text}` of any type."
-  def observable, do: Busybody.Intel.Normalise.types() |> Enum.map(&observable/1) |> one_of()
+  def observable, do: Normalise.types() |> Enum.map(&observable/1) |> one_of()
 
   # The host bits are random: normalising sets them to zero.
   defp raw_cidr(addresses, prefixes) do
