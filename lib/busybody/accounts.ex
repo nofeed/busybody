@@ -7,7 +7,7 @@ defmodule Busybody.Accounts do
   alias Busybody.Repo
 
   alias Busybody.Accounts.{Scope, User, UserNotifier, UserToken}
-  alias Busybody.{Attempts, Audit, EncryptedMap}
+  alias Busybody.{Attempts, Audit}
 
   ## Database getters
 
@@ -564,12 +564,6 @@ defmodule Busybody.Accounts do
       sessions(user)
     end)
   end
-
-  @doc "Encrypts two-step secrets with the current key, as `Busybody.Sources.reencrypt_secrets/1`."
-  @spec reencrypt_two_step(old_key :: String.t()) ::
-          {:ok, changed :: non_neg_integer()} | {:error, {:unreadable, email :: String.t()}}
-  def reencrypt_two_step(old_key),
-    do: Repo.transact(fn -> EncryptedMap.reencrypt(User, :two_step, :email, old_key) end)
 
   @doc """
   Deletes the signed token with the given context.
