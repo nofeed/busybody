@@ -76,6 +76,14 @@ Feeds that need no key start to download within a minute. To give the abuse.ch s
 
 The choices behind the design are in [docs/decisions.md](docs/decisions.md).
 
+## Keys
+
+The keys of sources and the two-step secrets of users are encrypted in the database. The keys that
+read them are in `/data/keys/secret.keys`, which the first start creates, or in
+`BUSYBODY_SECRET_KEYS`. **Back them up apart from the database: a database backup without them
+cannot give those secrets back.** To change the key, run `Busybody.Release.rotate_key()`, restart,
+then run `Busybody.Release.retire_keys()`.
+
 ## Roadmap
 
 Version 0.1:

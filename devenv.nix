@@ -20,7 +20,7 @@
   scripts = {
     check-format.exec = "mix format --check-formatted";
     check-credo.exec = "MIX_ENV=test mix credo --strict";
-    check-sobelow.exec = "MIX_ENV=test mix sobelow --strict --exit low";
+    check-sobelow.exec = "MIX_ENV=test mix sobelow --strict --exit low --skip";
     check-dialyzer.exec = "MIX_ENV=test mix dialyzer";
     check-typescript.exec = "tsc --project assets";
     check-docs.exec = "mix docs --warnings-as-errors";

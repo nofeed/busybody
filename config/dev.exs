@@ -1,7 +1,7 @@
 import Config
 
 config :busybody, :admin_email, "admin@example.com"
-config :busybody, :encryption_key, "only for dev, not a secret, at least 32 bytes"
+config :busybody, :secret_keys, "dev #{Base.encode64(String.duplicate("d", 32))}"
 
 # Configure your database
 config :busybody, Busybody.Repo,

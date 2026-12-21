@@ -2,10 +2,11 @@ defmodule Busybody.SourcesTest do
   use Busybody.DataCase, async: false
   use Oban.Testing, repo: Busybody.Repo
 
+  import Busybody.SecretsFixtures
   import Busybody.SourcesFixtures
 
   alias Busybody.Intel.Observable
-  alias Busybody.Sources
+  alias Busybody.{Release, Secrets, Sources}
   alias Busybody.Sources.{FetchRun, FetchWorker, HTTP, Scheduler, Source}
 
   @now ~U[2026-12-20 04:00:00.000000Z]
@@ -309,27 +310,40 @@ defmodule Busybody.SourcesTest do
     end
   end
 
-  describe "a new encryption key" do
-    setup do
-      key = Application.fetch_env!(:busybody, :encryption_key)
-      on_exit(fn -> Application.put_env(:busybody, :encryption_key, key) end)
-      source = abuse_ch("threatfox", %{secrets: %{"auth_key" => "k"}})
-      source_fixture()
-      Application.put_env(:busybody, :encryption_key, String.duplicate("n", 64))
-      %{source: source, old_key: key}
+  describe "a new key" do
+    @describetag :tmp_dir
+    @describetag :capture_log
+    setup %{tmp_dir: dir} do
+      key_file_fixture(dir)
+      %{source: abuse_ch("threatfox", %{secrets: %{"auth_key" => "k"}})}
     end
 
-    test "cannot read old secrets until they are encrypted again", context do
-      %{source: source, old_key: old_key} = context
-      assert Sources.get(source.id).secrets == %{}
-      assert Sources.reencrypt_secrets(old_key) == {:ok, 1}
+    test "encrypts every secret with it, and the old key can then go", %{source: source} do
       assert Sources.get(source.id).secrets == %{"auth_key" => "k"}
-      assert Sources.reencrypt_secrets(old_key) == {:ok, 0}
+      old = Secrets.current_id()
+
+      assert {:ok, %{key: new, unreadable: []}} = quietly(&Release.rotate_key/0)
+      assert new != old
+      [encrypted] = Repo.all(from s in "sources", where: s.id == ^source.id, select: s.secrets)
+      assert {:ok, ^new} = Secrets.key_id(encrypted)
+      assert Sources.get(source.id).secrets == %{"auth_key" => "k"}
+
+      assert quietly(&Release.retire_keys/0) == {:ok, new}
+      assert Sources.get(source.id).secrets == %{"auth_key" => "k"}
     end
 
-    test "changes nothing with the wrong old key", %{source: source, old_key: old_key} do
-      assert Sources.reencrypt_secrets("wrong") == {:error, {:unreadable, source.name}}
-      assert Sources.reencrypt_secrets(old_key) == {:ok, 1}
+    test "keeps the old key while a secret no key reads is left", %{source: source} do
+      Repo.query!("UPDATE sources SET secrets = $1 WHERE id = $2", [<<1, 2, 3>>, source.id])
+
+      assert {:ok, %{unreadable: [{:unreadable, "sources.secrets", id}]}} =
+               quietly(&Release.rotate_key/0)
+
+      assert id == source.id
+
+      assert quietly(&Release.retire_keys/0) ==
+               {:error, {:unreadable, "sources.secrets", source.id}}
+
+      assert Sources.get(source.id).secrets == %{}
     end
   end
 end

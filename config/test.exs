@@ -1,6 +1,6 @@
 import Config
 
-config :busybody, :encryption_key, "only for test, not a secret, at least 32 bytes"
+config :busybody, :secret_keys, "test #{Base.encode64(String.duplicate("t", 32))}"
 
 # Only in tests, remove the complexity from the password hashing algorithm
 config :bcrypt_elixir, :log_rounds, 1

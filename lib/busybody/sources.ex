@@ -3,7 +3,6 @@ defmodule Busybody.Sources do
 
   import Ecto.Query
 
-  alias Busybody.EncryptedMap
   alias Busybody.Intel
   alias Busybody.Repo
   alias Busybody.Sources.{Connector, FetchRun, FetchWorker, Source, TooLargeError}
@@ -73,16 +72,6 @@ defmodule Busybody.Sources do
 
     :ok
   end
-
-  @doc """
-  Encrypts the secrets of every source with the current key, after that replaced `old_key`.
-
-  Changes nothing when neither key can read one of them.
-  """
-  @spec reencrypt_secrets(old_key :: String.t()) ::
-          {:ok, changed :: non_neg_integer()} | {:error, {:unreadable, source_name :: String.t()}}
-  def reencrypt_secrets(old_key),
-    do: Repo.transact(fn -> EncryptedMap.reencrypt(Source, :secrets, :name, old_key) end)
 
   @spec get(integer()) :: Source.t() | nil
   def get(id), do: Repo.get(Source, id)
