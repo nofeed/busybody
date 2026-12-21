@@ -15,7 +15,8 @@ defmodule BusybodyWeb.IndicatorComponents do
     email: "Email",
     md5: "MD5",
     sha1: "SHA-1",
-    sha256: "SHA-256"
+    sha256: "SHA-256",
+    sha512: "SHA-512"
   }
 
   def type_label(type), do: Map.fetch!(@type_labels, type)

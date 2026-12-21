@@ -14,7 +14,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   alias Busybody.Accounts.Scope
   alias Busybody.{Blocklists, Extractor}
   alias Busybody.Blocklists.Blocklist
-  alias Busybody.Intel.{Indicator, TLP}
+  alias Busybody.Intel.{Normalise, TLP}
 
   @impl true
   def render(%{live_action: :show} = assigns) do
@@ -186,7 +186,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
           <.checkbox_group
             title="Types"
             name={@form[:types].name <> "[]"}
-            options={for type <- Indicator.types(), do: {to_string(type), long_type_label(type), nil}}
+            options={for type <- Normalise.types(), do: {to_string(type), long_type_label(type), nil}}
             checked={strings(@form[:types].value)}
             errors={@form[:types].errors}
           />

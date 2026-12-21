@@ -11,7 +11,7 @@ defmodule Busybody.BlocklistsTest do
   alias Busybody.Intel.Observable
 
   @now ~U[2026-12-20 12:00:00.000000Z]
-  @all_types Busybody.Intel.Indicator.types()
+  @all_types Busybody.Intel.Normalise.types()
 
   setup do
     %{scope: user_scope_fixture()}
@@ -21,6 +21,14 @@ defmodule Busybody.BlocklistsTest do
     [%{type: type, value: value}] = Extractor.extract(value)
     Intel.ingest(source, [Map.merge(%{type: type, value: value, raw: %{}}, attrs)], @now)
     Repo.get_by!(Observable, type: type, value: value)
+  end
+
+  test "never lists a tagged value, even from a source that accepts it", %{scope: scope} do
+    {blocklist, _token} = blocklist_fixture(scope, %{types: [:ipv4], min_score: 0})
+    ingest("192.0.2.7", %{}, source_fixture(%{confidence: 90, accepted_tags: [:documentation]}))
+    ingest("8.8.4.4")
+
+    assert values(blocklist) == ["8.8.4.4"]
   end
 
   defp values(blocklist, now \\ @now) do
