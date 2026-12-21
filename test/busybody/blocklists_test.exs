@@ -32,9 +32,10 @@ defmodule Busybody.BlocklistsTest do
   end
 
   defp values(blocklist, now \\ @now) do
-    blocklist
-    |> Blocklists.reduce_while(now, [], fn rows, acc -> {:cont, acc ++ rows} end)
-    |> Enum.map(& &1.value)
+    Blocklists.reduce_while(blocklist, :txt, now, [], fn
+      {:version, _version}, acc -> {:cont, acc}
+      {:rows, rows}, acc -> {:cont, acc ++ Enum.map(rows, & &1.value)}
+    end)
   end
 
   defp put(scope, blocklist, kind, text),
