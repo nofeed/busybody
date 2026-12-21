@@ -57,5 +57,29 @@ defmodule Busybody.IntelPropertiesTest do
     assert_raise Ecto.ConstraintError, fn -> source_fixture(%{min_ipv4_prefix: 11}) end
   end
 
+  property "a value that stix refuses is stored as it is, without an identifier, and counted" do
+    check all raws <- list_of(url(url_host(), ~c"|^`{}\\\"<>"), max_length: 20),
+              max_runs: runs(:db) do
+      rolled_back(fn ->
+        source = source_fixture(%{accepted_tags: Normalise.tags()})
+        counts = Intel.ingest(source, Enum.map(raws, &entry(:url, &1)), @now)
+
+        refused =
+          Enum.count(raws, fn raw ->
+            {:ok, :url, value, _tags} = Normalise.normalise(:url, raw)
+            Busybody.Stix.id(:url, value) == nil
+          end)
+
+        assert counts.without_stix_id == refused
+
+        for raw <- raws do
+          {:ok, :url, value, _tags} = Normalise.normalise(:url, raw)
+          assert %{stix_id: stix_id} = Repo.get_by!(Observable, type: :url, value: value)
+          assert stix_id == Busybody.Stix.id(:url, value)
+        end
+      end)
+    end
+  end
+
   defp prefix(value), do: value |> String.split("/") |> List.last() |> String.to_integer()
 end
