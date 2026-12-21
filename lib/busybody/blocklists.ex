@@ -96,7 +96,8 @@ defmodule Busybody.Blocklists do
   defp with_token({:error, changeset}, _token), do: {:error, changeset}
 
   defp new_token do
-    token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    # The prefix lets secret scanners recognise a leaked token.
+    token = "bb_feed_" <> (32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false))
     {token, hash(token)}
   end
 

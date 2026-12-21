@@ -191,6 +191,7 @@ defmodule Busybody.BlocklistsTest do
   describe "access" do
     test "needs the current token", %{scope: scope} do
       {%{id: id, slug: slug} = blocklist, token} = blocklist_fixture(scope)
+      assert "bb_feed_" <> _ = token
       assert {:ok, %{id: ^id}} = Blocklists.authenticate(slug, token)
       assert Blocklists.authenticate(slug, "wrong") == {:error, :unauthorized}
       assert Blocklists.authenticate("nope", token) == {:error, :unauthorized}
