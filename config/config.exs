@@ -33,7 +33,7 @@ config :busybody, Oban,
     {Oban.Plugins.Cron,
      crontab: [
        {"* * * * *", Busybody.Sources.Scheduler},
-       {"20 */6 * * *", Busybody.Intel.RescoreWorker},
+       {"20 3 * * *", Busybody.Intel.RescoreWorker},
        {"40 * * * *", Busybody.Attempts.PruneWorker}
      ]}
   ]

@@ -66,7 +66,9 @@ Choices the phase 1 spec left open. Newest first.
   address without the token.
 - **Blocklists prefer missing a threat to breaking a network.** An excluded address also keeps out
   networks that overlap it, and a false positive keeps out networks that contain it.
-- **Scores are stored again every six hours**, because blocklists filter on the stored score.
+- **Scores are stored again every night, all of them**, because blocklists filter on the stored
+  score. Rescoring every live observable takes about 30 s per million, so there are no decay
+  buckets to keep. Expiry is always checked at query time (`expires_at > now`).
 - **`ETag` is a digest of the list.** `If-Modified-Since` is ignored: a value that expires changes the
   list without changing any date.
 - **Pulls** keep the last time for each user agent and address, not a row for every request.
