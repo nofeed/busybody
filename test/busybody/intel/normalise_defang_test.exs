@@ -8,7 +8,7 @@ defmodule Busybody.Intel.NormaliseDefangTest do
     test "defang's values in #{name} are in normal form" do
       text = File.read!(Path.join("test/fixtures/defang", unquote(name)))
 
-      for match <- Defang.extract(text) do
+      for match <- Defang.extract(text, types: Normalise.types()) do
         assert Normalise.normalise(match.type, match.value) ==
                  {:ok, match.type, match.value, match.tags -- [:ambiguous]}
       end
