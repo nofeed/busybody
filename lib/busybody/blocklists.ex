@@ -12,6 +12,8 @@ defmodule Busybody.Blocklists do
   alias Busybody.Repo
 
   @max_user_agent 200
+  # The digest of an empty list, as PostgreSQL's md5('') gives it.
+  @empty "d41d8cd98f00b204e9800998ecf8427e"
 
   @type row :: %{
           type: Normalise.type(),
@@ -20,6 +22,7 @@ defmodule Busybody.Blocklists do
           last_seen: DateTime.t() | nil,
           expires_at: DateTime.t() | nil
         }
+  @type version :: %{digest: String.t(), changed_at: DateTime.t()}
 
   @doc "Lists the blocklists by name, each with its latest pull in `pulls`."
   @spec list(Scope.t()) :: [Blocklist.t()]
@@ -93,7 +96,8 @@ defmodule Busybody.Blocklists do
   defp with_token({:error, changeset}, _token), do: {:error, changeset}
 
   defp new_token do
-    token = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    # The prefix lets secret scanners recognise a leaked token.
+    token = "bb_feed_" <> (32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false))
     {token, hash(token)}
   end
 
@@ -203,69 +207,90 @@ defmodule Busybody.Blocklists do
   end
 
   @doc """
-  A digest of what a format shows, and when one of its rows last changed.
+  Reads what a format of the blocklist shows, from one snapshot of the database, without holding
+  the whole list in memory. `fun` gets `{:version, version}` first, then `{:rows, rows}` in
+  batches, so the version always describes the rows that follow.
 
-  Only the digest tells whether the list is still the same: a value that expires leaves no trace
-  in the time.
+  The version is a digest of the rows, and when one of them last changed. Only the digest tells
+  whether the list is still the same: a value that expires leaves no trace in the time.
   """
-  @spec version(Blocklist.t(), :txt | :csv, DateTime.t()) ::
-          %{digest: String.t(), changed_at: DateTime.t()}
-  def version(%Blocklist{} = blocklist, format, now) do
-    %{digest: digest, changed_at: changed_at} =
-      blocklist |> Contents.query(now) |> select_version(format) |> Repo.one!()
-
-    %{
-      digest: digest,
-      changed_at: Enum.max([blocklist.updated_at | List.wrap(changed_at)], DateTime)
-    }
-  end
-
-  defp select_version(query, :txt) do
-    from e in query,
-      select: %{
-        digest:
-          fragment(
-            "md5(coalesce(string_agg(?, E'\\n' ORDER BY ?, ?), ''))",
-            e.value,
-            e.type,
-            e.value
-          ),
-        changed_at: max(e.updated_at)
-      }
-  end
-
-  defp select_version(query, :csv) do
-    from e in query,
-      select: %{
-        digest:
-          fragment(
-            "md5(coalesce(string_agg(concat_ws(',', ?, ?, ?, ?, ?), E'\\n' ORDER BY ?, ?), ''))",
-            e.value,
-            e.type,
-            e.score,
-            e.last_seen,
-            e.expires_at,
-            e.type,
-            e.value
-          ),
-        changed_at: max(e.updated_at)
-      }
-  end
-
-  @doc "Reads the rows from the database in batches, without holding the whole list in memory."
-  @spec reduce_while(Blocklist.t(), DateTime.t(), acc, ([row()], acc -> {:cont | :halt, acc})) ::
-          acc
+  @spec reduce_while(
+          Blocklist.t(),
+          :txt | :csv,
+          DateTime.t(),
+          acc,
+          ({:version, version()} | {:rows, [row()]}, acc -> {:cont | :halt, acc})
+        ) :: acc
         when acc: term()
-  def reduce_while(%Blocklist{} = blocklist, now, acc, fun) do
-    rows = from e in Contents.query(blocklist, now), order_by: [e.type, e.value]
+  def reduce_while(%Blocklist{} = blocklist, format, now, acc, fun) do
+    query = blocklist |> Contents.query(now) |> with_version(format)
 
     {:ok, acc} =
       Repo.transact(fn ->
-        {:ok, rows |> Repo.stream() |> Stream.chunk_every(500) |> Enum.reduce_while(acc, fun)}
+        events =
+          query
+          |> Repo.stream()
+          |> Stream.chunk_every(500)
+          |> Stream.transform(
+            fn -> :first end,
+            &events(blocklist, &1, &2),
+            &last_events(blocklist, &1),
+            fn _state -> :ok end
+          )
+
+        {:ok, Enum.reduce_while(events, acc, fun)}
       end)
 
     acc
   end
+
+  # Window functions read every row before the first one comes back, in the same snapshot.
+  defp with_version(query, format) do
+    digest =
+      dynamic(
+        [e],
+        fragment(
+          "md5(string_agg(?, E'\\n') OVER (ORDER BY ?, ? ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING))",
+          ^line(format),
+          e.type,
+          e.value
+        )
+      )
+
+    from e in query,
+      order_by: [e.type, e.value],
+      select_merge: ^%{digest: digest, changed_at: dynamic([e], over(max(e.updated_at)))}
+  end
+
+  defp line(:txt), do: dynamic([e], e.value)
+
+  defp line(:csv) do
+    dynamic(
+      [e],
+      fragment(
+        "concat_ws(',', ?, ?, ?, ?, ?)",
+        e.value,
+        e.type,
+        e.score,
+        e.last_seen,
+        e.expires_at
+      )
+    )
+  end
+
+  defp events(blocklist, [first | _] = rows, :first),
+    do: {[{:version, version(blocklist, first.digest, first.changed_at)}, {:rows, rows}], :rest}
+
+  defp events(_blocklist, rows, :rest), do: {[{:rows, rows}], :rest}
+
+  defp last_events(blocklist, :first), do: {[{:version, version(blocklist, @empty, nil)}], :rest}
+  defp last_events(_blocklist, :rest), do: {[], :rest}
+
+  defp version(blocklist, digest, changed_at),
+    do: %{
+      digest: digest,
+      changed_at: Enum.max([blocklist.updated_at | List.wrap(changed_at)], DateTime)
+    }
 
   @doc "Remembers who fetched a blocklist, and when."
   @spec record_pull(Blocklist.t(), user_agent :: String.t(), ip :: String.t(), DateTime.t()) ::
