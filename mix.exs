@@ -52,7 +52,7 @@ defmodule Busybody.MixProject do
       {:eqrcode, "~> 0.3.0"},
       {:stix, "~> 0.5.1"},
       {:defang, "~> 0.4.1"},
-      {:deniro, "~> 0.4.0"},
+      {:deniro, "~> 0.4.1"},
       {:phoenix, "~> 1.8.19"},
       {:phoenix_ecto, "~> 4.5"},
       {:ecto_sql, "~> 3.13"},
