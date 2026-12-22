@@ -57,6 +57,7 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
       add :labels, {:array, :text}, null: false, default: []
       add :description, :text
       add :raw, :map, null: false
+      add :partial, :boolean, null: false, default: false
       add :first_seen, :utc_datetime_usec, null: false
       add :last_seen, :utc_datetime_usec, null: false
       add :expires_at, :utc_datetime_usec, null: false

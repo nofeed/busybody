@@ -50,6 +50,14 @@ defmodule BusybodyWeb.IndicatorLiveTest do
              )
     end
 
+    test "notes a partial report", %{conn: conn} do
+      observable = ingest(source_fixture(), %{partial: true})
+      [report] = Repo.preload(observable, :source_reports).source_reports
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      assert has_element?(view, "#report-#{report.id}-partial", "never blocked")
+    end
+
     test "says when every report has expired", %{conn: conn} do
       observable = ingest(source_fixture(), %{}, 40)
       {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")

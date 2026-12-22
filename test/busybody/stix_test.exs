@@ -27,6 +27,31 @@ defmodule Busybody.StixTest do
              [:md5, :sha1, :sha256, :sha512]
   end
 
+  test "a value ANDed with another condition is partial, unless it is a hash of the same file" do
+    values = fn text ->
+      {:ok, pattern} = Stix.Pattern.parse(text)
+      Busybody.Stix.pattern_values(pattern)
+    end
+
+    md5 = String.duplicate("a", 32)
+
+    assert values.("[ipv4-addr:value = '8.8.8.8' OR domain-name:value = 'evil.example']") ==
+             [{:ipv4, "8.8.8.8", false}, {:domain, "evil.example", false}]
+
+    assert values.("[url:value = 'http://a.example/' AND url:value = 'http://b.example/']") ==
+             [{:url, "http://a.example/", true}, {:url, "http://b.example/", true}]
+
+    assert values.("[file:hashes.MD5 = '#{md5}' AND file:size = '10']") == [{:md5, md5, false}]
+
+    assert values.("[file:hashes.MD5 = '#{md5}'] AND [ipv4-addr:value = '8.8.8.8']") ==
+             [{:md5, md5, true}, {:ipv4, "8.8.8.8", true}]
+
+    # Whole anywhere is whole.
+    assert values.(
+             "[ipv4-addr:value = '8.8.8.8'] OR [ipv4-addr:value = '8.8.8.8' AND ipv4-addr:value = '9.9.9.9']"
+           ) == [{:ipv4, "8.8.8.8", false}, {:ipv4, "9.9.9.9", true}]
+  end
+
   test "a value stix refuses has no identifier" do
     assert {:error, %Stix.Error{}} = Busybody.Stix.observable(:url, "http://evil.example/x|y")
     assert Busybody.Stix.id(:url, "http://evil.example/x|y") == nil

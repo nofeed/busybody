@@ -239,8 +239,20 @@ defmodule BusybodyWeb.SearchLive do
   end
 
   defp note(%{observable: observable, relation: relation, known_ips: known_ips}) do
-    type_label(observable.type) <> relation(relation) <> known_ips(known_ips)
+    type_label(observable.type) <>
+      relation(relation) <>
+      known_ips(known_ips) <>
+      partial(observable.source_reports)
   end
+
+  # Blocklists never serve a value on partial reports alone.
+  defp partial([_ | _] = reports) do
+    if Enum.all?(reports, & &1.partial),
+      do: " · only with another condition, so not blocked",
+      else: ""
+  end
+
+  defp partial([]), do: ""
 
   defp relation(:exact), do: ""
   defp relation({:contains, value}), do: " · contains #{value}"

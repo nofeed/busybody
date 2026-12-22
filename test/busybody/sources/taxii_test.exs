@@ -171,17 +171,52 @@ defmodule Busybody.Sources.TaxiiTest do
 
     assert Repo.aggregate("observable_links", :count) == 2
 
-    assert %{"date_added_last" => @last, "no_next" => false} = Repo.get!(Source, source.id).cursor
+    assert %{"added_after" => "2026-12-22T11:00:00.123455Z", "no_next" => false} =
+             Repo.get!(Source, source.id).cursor
   end
 
-  test "asks for what was added from just before the cursor" do
-    serve([page([]), page([])])
+  test "partial values, the later date, no future, and revocation" do
+    serve([
+      page([
+        indicator(
+          "6bd7a6c4-e9a6-4bd7-8a3b-1b3c2f2d0a11",
+          "[domain-name:value = 'partial.example'] AND [file:name = 'a.exe']",
+          %{"valid_from" => "2026-12-15T00:00:00Z"}
+        ),
+        indicator(
+          "6bd7a6c4-e9a6-4bd7-8a3b-1b3c2f2d0a12",
+          "[url:value = 'http://later.example/']",
+          %{"valid_from" => "2030-01-01T00:00:00Z", "modified" => "2030-01-02T00:00:00.000Z"}
+        ),
+        indicator(
+          "6bd7a6c4-e9a6-4bd7-8a3b-1b3c2f2d0a13",
+          "[ipv4-addr:value = '93.184.216.36']",
+          %{"revoked" => true}
+        )
+      ])
+    ])
+
+    assert %{status: :ok, new: 3} = Sources.fetch(taxii(), @now)
+    report = &Repo.get_by!(SourceReport, observable_id: Repo.get_by!(Observable, value: &1).id)
+
+    # valid_from is later than modified.
+    assert %{partial: true, last_seen: ~U[2026-12-15 00:00:00.000000Z]} =
+             report.("partial.example")
+
+    assert %{partial: false, first_seen: @now, last_seen: @now} =
+             report.("http://later.example/")
+
+    assert %{expires_at: @now} = report.("93.184.216.36")
+  end
+
+  test "resumes from the saved cursor as it is" do
+    serve([page([])])
     source = taxii()
-    Repo.update_all(Source, set: [cursor: %{"date_added_last" => @last}])
+    Repo.update_all(Source, set: [cursor: %{"added_after" => "2026-12-22T11:00:00.123455Z"}])
 
     assert %{status: :ok} = Sources.fetch(Repo.get!(Source, source.id), @now)
     assert_received {:request, @objects, %{"added_after" => "2026-12-22T11:00:00.123455Z"}}
-    assert %{"date_added_last" => @last} = Repo.get!(Source, source.id).cursor
+    assert %{"added_after" => "2026-12-22T11:00:00.123455Z"} = Repo.get!(Source, source.id).cursor
   end
 
   test "notes a server that has more pages but no next" do
@@ -195,12 +230,25 @@ defmodule Busybody.Sources.TaxiiTest do
     assert Taxii.no_next?(Repo.get!(Source, source.id).cursor)
   end
 
-  test "keeps the cursor when the stream fails" do
-    serve([page([], %{"x-taxii-date-added-last" => @first}, true, "p2")])
+  test "saves each page with its cursor, so a failed stream resumes after the last one" do
+    sco = sco("ipv4-addr", "0b0c3e2a-3c5e-5b8d-9a7c-5d7c3c1a2b03", %{"value" => "93.184.216.37"})
+    serve([page([sco], %{"x-taxii-date-added-last" => @first}, true, "p2")])
     source = taxii()
 
     assert %{status: :failed, error: %{"reason" => "taxii"}} = Sources.fetch(source, @now)
-    assert Repo.get!(Source, source.id).cursor == nil
+    assert Repo.get_by!(Observable, value: "93.184.216.37")
+
+    assert %{"added_after" => "2026-12-22T10:00:00.000000Z"} =
+             Repo.get!(Source, source.id).cursor
+  end
+
+  test "waits as long as the server asks" do
+    Req.Test.stub(HTTP, fn conn ->
+      conn |> Plug.Conn.put_resp_header("retry-after", "120") |> Plug.Conn.send_resp(429, "")
+    end)
+
+    assert %{status: :rate_limited, retry_at: retry_at} = Sources.fetch(taxii(), @now)
+    assert_in_delta DateTime.diff(retry_at, DateTime.utc_now()), 120, 2
   end
 
   test "sends its credentials, and needs them" do

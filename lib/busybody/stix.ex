@@ -72,25 +72,50 @@ defmodule Busybody.Stix do
   def values(_object), do: []
 
   @doc """
-  The values that a pattern compares with `=`, with their types. Comparisons of other properties
-  are left out.
+  The values that a pattern compares with `=`, with their types, and whether each is partial:
+  ANDed with another condition, so it may be harmless alone. Values joined by OR are whole, and
+  so are the hashes of a file ANDed with other properties of that same file. A value that is
+  whole anywhere in the pattern is whole. Comparisons of other properties are left out.
 
-      iex> {:ok, pattern} = Stix.Pattern.parse("[ipv4-addr:value = '198.51.100.0/24' AND file:name = 'a']")
+      iex> {:ok, pattern} = Stix.Pattern.parse("[domain-name:value = 'evil.example'] AND [file:name = 'a']")
       iex> Busybody.Stix.pattern_values(pattern)
-      [ipv4_cidr: "198.51.100.0/24"]
-  """
-  @spec pattern_values(Stix.Pattern.t() | Stix.Pattern.comparison()) ::
-          [{Normalise.type(), String.t()}]
-  def pattern_values({:observation, comparison}), do: pattern_values(comparison)
-  def pattern_values({:and, a, b}), do: pattern_values(a) ++ pattern_values(b)
-  def pattern_values({:or, a, b}), do: pattern_values(a) ++ pattern_values(b)
+      [{:domain, "evil.example", true}]
 
-  def pattern_values({:compare, path, :eq, value}) do
+      iex> {:ok, pattern} = Stix.Pattern.parse("[file:hashes.MD5 = 'd41d8cd98f00b204e9800998ecf8427e' AND file:name = 'a']")
+      iex> Busybody.Stix.pattern_values(pattern)
+      [{:md5, "d41d8cd98f00b204e9800998ecf8427e", false}]
+  """
+  @spec pattern_values(Stix.Pattern.t()) :: [{Normalise.type(), String.t(), boolean()}]
+  def pattern_values(pattern) do
+    pattern
+    |> observations()
+    |> Enum.sort_by(&elem(&1, 2))
+    |> Enum.uniq_by(&{elem(&1, 0), elem(&1, 1)})
+  end
+
+  defp observations({:observation, comparison}), do: comparisons(comparison)
+  defp observations({:or, a, b}), do: observations(a) ++ observations(b)
+  defp observations({:and, a, b}), do: partial(observations(a) ++ observations(b))
+
+  defp comparisons({:or, a, b}), do: comparisons(a) ++ comparisons(b)
+
+  defp comparisons({:and, a, b} = both) do
+    values = comparisons(a) ++ comparisons(b)
+    if one_file?(both), do: values, else: partial(values)
+  end
+
+  defp comparisons({:compare, path, :eq, value}) do
     case @paths do
-      %{^path => type} -> [{network(type, value), value}]
+      %{^path => type} -> [{network(type, value), value, false}]
       %{} -> []
     end
   end
+
+  # Within one observation, comparisons of file properties are about the same file.
+  defp one_file?({:compare, {object_type, _path}, :eq, _value}), do: object_type == "file"
+  defp one_file?({_operator, a, b}), do: one_file?(a) and one_file?(b)
+
+  defp partial(values), do: for({type, value, _partial} <- values, do: {type, value, true})
 
   defp network(type, value) do
     case {type, String.contains?(value, "/")} do

@@ -6,13 +6,15 @@ defmodule Busybody.Sources.Connectors.Taxii do
   none), whose default API root is then used. Every request goes through
   `Busybody.Sources.HTTP.attach/1`.
 
-  Indicators whose pattern stix can parse become reports on the values they compare, and
-  cyber-observables become reports with the source's confidence. Other objects, and patterns that
-  stix cannot parse yet, are kept as they came and counted as skipped.
+  Indicators whose pattern stix can parse become reports on the values they compare, partial
+  where the pattern ANDs a value with another condition (see `Busybody.Stix.pattern_values/1`).
+  A revoked indicator expires its reports at once. Cyber-observables become reports with the
+  source's confidence. Other objects, and patterns that stix cannot parse yet, are kept as they
+  came and counted as skipped.
 
-  The cursor is the last `date_added_last`, saved once the stream ends, as deniro requires. The
-  next fetch asks for objects added from one microsecond before it, so objects added at that
-  instant come again; storing them twice changes nothing.
+  The cursor is `Deniro.cursor/1` of each page, saved with that page's objects, so a failed fetch
+  resumes from the last page saved. Objects added at the instant of the cursor come again;
+  storing them twice changes nothing.
   """
 
   @behaviour Busybody.Sources.Connector
@@ -74,6 +76,10 @@ defmodule Busybody.Sources.Connectors.Taxii do
   @spec reason(Deniro.Error.t()) :: Connector.reason()
   def reason(%Deniro.Error{cause: %RefusedError{reason: reason}}), do: reason
   def reason(%Deniro.Error{status: 401}), do: {:taxii, "the server refused the credentials (401)"}
+
+  def reason(%Deniro.Error{status: status, retry_after: wait}) when status in [429, 503],
+    do: {:rate_limited, if(is_integer(wait) and wait > 0, do: div(wait + 999, 1000))}
+
   def reason(%Deniro.Error{} = error), do: {:taxii, Exception.message(error)}
 
   @doc "Whether the server's pages lacked `next` in the last fetch, so some may be skipped."
@@ -145,18 +151,15 @@ defmodule Busybody.Sources.Connectors.Taxii do
     with {:ok, object} <- Stix.V21.decode(map, []), do: {:ok, %{object: object, raw: map}}
   end
 
-  defp added_after(%{"date_added_last" => last}) do
-    {:ok, last, 0} = DateTime.from_iso8601(last)
-    DateTime.add(last, -1, :microsecond)
+  defp added_after(%{"added_after" => added_after}) do
+    {:ok, added_after, 0} = DateTime.from_iso8601(added_after)
+    added_after
   end
 
   defp added_after(_cursor), do: nil
 
-  defp items(pages, cursor) do
-    start = Map.put(cursor || %{}, @no_next, false)
-
-    Stream.transform(pages, fn -> start end, &page/2, &{[{:cursor, &1}], &1}, fn _ -> :ok end)
-  end
+  defp items(pages, cursor),
+    do: Stream.transform(pages, Map.put(cursor || %{}, @no_next, false), &page/2)
 
   defp page(page, cursor) do
     records = for object <- page.objects, do: {:record, object}
@@ -167,14 +170,14 @@ defmodule Busybody.Sources.Connectors.Taxii do
 
     cursor =
       cursor
-      |> put_last(page.date_added_last)
+      |> put_added_after(Deniro.cursor(page))
       |> Map.update!(@no_next, &(&1 or (page.more and is_nil(page.next))))
 
-    {records ++ rejected, cursor}
+    {records ++ rejected ++ [{:cursor, cursor}], cursor}
   end
 
-  defp put_last(cursor, nil), do: cursor
-  defp put_last(cursor, last), do: Map.put(cursor, "date_added_last", DateTime.to_iso8601(last))
+  defp put_added_after(cursor, nil), do: cursor
+  defp put_added_after(cursor, at), do: Map.put(cursor, "added_after", DateTime.to_iso8601(at))
 
   # Reasons read after "N records", in the log and on the Sources page.
   defp error_text(%Stix.Error{} = error), do: "that stix rejects: " <> Exception.message(error)
@@ -203,7 +206,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
   def to_reports(%{object: object, raw: raw}) do
     case Busybody.Stix.values(object) do
       [] -> {:skip, "busybody does not map #{raw["type"]} objects", raw}
-      values -> reports(values, object, raw)
+      values -> reports(for({type, value} <- values, do: {type, value, false}), object, raw)
     end
   end
 
@@ -219,14 +222,25 @@ defmodule Busybody.Sources.Connectors.Taxii do
         labels: Map.get(object, :labels),
         description: Map.get(object, :description) || Map.get(object, :name),
         first_seen: time(Map.get(object, :valid_from)),
-        last_seen: time(Map.get(object, :modified)),
+        last_seen: latest([Map.get(object, :modified), Map.get(object, :valid_from)]),
         expires_at: time(Map.get(object, :valid_until)),
+        revoked: Map.get(object, :revoked),
         # The hashes of one file object are one sample.
         sample: if(match?(%Stix.V21.File{}, object), do: object.id)
       }
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
 
-    {:ok, for({type, value} <- values, do: Map.merge(common, %{type: type, value: value}))}
+    {:ok,
+     for {type, value, partial} <- values do
+       Map.merge(common, %{type: type, value: value, partial: partial})
+     end}
+  end
+
+  defp latest(timestamps) do
+    case for(timestamp <- timestamps, timestamp != nil, do: time(timestamp)) do
+      [] -> nil
+      times -> Enum.max(times, DateTime)
+    end
   end
 
   defp time(nil), do: nil
