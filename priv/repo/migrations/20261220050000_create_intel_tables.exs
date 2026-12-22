@@ -1,40 +1,41 @@
 defmodule Busybody.Repo.Migrations.CreateIntelTables do
   use Ecto.Migration
 
-  # Written before busybody's first release: the tables it changes are new or still empty.
-  # excellent_migrations:safety-assured-for-this-file raw_sql_executed
-  # excellent_migrations:safety-assured-for-this-file index_not_concurrently
-  # excellent_migrations:safety-assured-for-this-file column_reference_added
-  # excellent_migrations:safety-assured-for-this-file check_constraint_added
-
   def change do
-    execute "CREATE EXTENSION IF NOT EXISTS pg_trgm", ""
-
-    create table(:organizations) do
-      add :name, :text, null: false
-      timestamps(type: :utc_datetime_usec)
-    end
-
     create table(:sources) do
-      add :organization_id, references(:organizations, on_delete: :delete_all), null: false
       add :name, :text, null: false
       add :connector, :text, null: false
       add :config, :map, null: false, default: %{}
+      add :secrets, :binary
       add :interval_minutes, :integer, null: false
       add :enabled, :boolean, null: false, default: false
       add :confidence, :integer, null: false
+      add :provider, :text
       add :tlp, :text, null: false
       add :ttl_days, :integer
+      add :min_ipv4_prefix, :integer, null: false, default: 16
+      add :accepted_tags, {:array, :text}, null: false, default: []
+      add :cursor, :map
+      add :terms_accepted_at, :utc_datetime_usec
+      add :next_fetch_at, :utc_datetime_usec
+      add :failures, :integer, null: false, default: 0
       timestamps(type: :utc_datetime_usec)
     end
 
-    create unique_index(:sources, [:organization_id, :name])
+    create unique_index(:sources, [:name])
     create constraint(:sources, :confidence_range, check: "confidence BETWEEN 0 AND 100")
+
+    # No source may send IPv4 networks larger than /12, not even Spamhaus DROP.
+    create constraint(:sources, :min_ipv4_prefix_range,
+             check: "min_ipv4_prefix BETWEEN 12 AND 32"
+           )
 
     create table(:observables) do
       add :type, :text, null: false
       add :value, :text, null: false
       add :ip, :inet
+      add :tags, {:array, :text}, null: false, default: []
+      add :stix_id, :text
       add :score, :integer, null: false, default: 0
       add :verdict, :text, null: false, default: "unknown"
       add :tlp, :text
@@ -46,7 +47,6 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
 
     create unique_index(:observables, [:type, :value])
     create index(:observables, ["ip inet_ops"], using: :gist)
-    create index(:observables, ["value gin_trgm_ops"], using: :gin)
     create index(:observables, [:expires_at])
 
     create table(:source_reports) do
@@ -71,5 +71,15 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
       add :source_id, references(:sources, on_delete: :delete_all), primary_key: true
       add :day, :date, primary_key: true
     end
+
+    # Hash siblings of one sample: MD5, SHA-1, SHA-256 and SHA-512 of the same file. Each pair is
+    # stored both ways, so the siblings of an observable are one lookup.
+    create table(:observable_links, primary_key: false) do
+      add :observable_id, references(:observables, on_delete: :delete_all), null: false
+      add :linked_id, references(:observables, on_delete: :delete_all), null: false
+    end
+
+    create unique_index(:observable_links, [:observable_id, :linked_id])
+    create index(:observable_links, [:linked_id])
   end
 end
