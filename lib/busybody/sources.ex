@@ -94,7 +94,7 @@ defmodule Busybody.Sources do
     connector = Connector.module(source.connector)
 
     run = finish_run(source, run, fetch_and_store(source, connector, now))
-    counts = Map.take(run, [:new, :updated, :unchanged, :rejected, :without_stix_id])
+    counts = Map.take(run, [:new, :updated, :unchanged, :rejected, :without_stix_id, :skipped])
     :telemetry.execute([:busybody, :fetch, :stop], counts, %{source: source, status: run.status})
     run
   end
@@ -116,38 +116,44 @@ defmodule Busybody.Sources do
     run
   end
 
-  # A list is stored while it downloads, so the connection can also fail here. What is already
-  # stored stays: the next fetch reads the whole list again.
+  # A feed is stored while it downloads, so the connection can also fail here. What is already
+  # stored stays, with the cursor that came with it.
   defp fetch_and_store(source, connector, now) do
-    with {:ok, records, cursor} <- connector.fetch(source, source.cursor, now),
-         do: {:ok, store(source, connector, records, now), cursor}
+    with {:ok, items} <- connector.fetch(source, source.cursor, now),
+         do: {:ok, store(source, connector, items, now)}
   rescue
     error in [Finch.TransportError, Finch.HTTPError] ->
       {:error, {:unreachable, Exception.message(error)}}
 
     TooLargeError ->
       {:error, :too_large}
+
+    error in Deniro.Error ->
+      {:error, {:taxii, Exception.message(error)}}
   end
 
-  defp store(source, connector, records, now) do
-    unknown = :counters.new(1, [])
-
-    entries =
-      Stream.flat_map(records, fn record ->
-        with [] <- connector.to_reports(record) do
-          :counters.add(unknown, 1, 1)
-          []
-        end
+  defp store(source, connector, items, now) do
+    counts =
+      items
+      |> Stream.flat_map(fn
+        {:record, record} -> reports(connector.to_reports(record))
+        {:cursor, _cursor} = cursor -> [cursor]
+        {:rejected, _reason, _type} = rejected -> [rejected]
       end)
+      |> then(&Intel.ingest(source, &1, now))
 
-    counts = Intel.ingest(source, entries, now)
-    unknown = :counters.get(unknown, 1)
-    if unknown > 0, do: Logger.warning("#{source.name}: #{unknown} records of an unknown shape")
-    Map.update!(counts, :rejected, &(&1 + unknown))
+    for {reason, count} <- counts.rejections,
+        do: Logger.warning("#{source.name}: #{count} records #{reason}")
+
+    counts
   end
 
-  defp finish_run(source, run, {:ok, counts, cursor}) do
-    plan(source, cursor: cursor, failures: 0)
+  defp reports({:ok, entries}), do: entries
+  defp reports({:skip, reason, object}), do: [{:skipped, reason, object}]
+  defp reports({:error, reason}), do: [{:rejected, reason, nil}]
+
+  defp finish_run(source, run, {:ok, counts}) do
+    plan(source, failures: 0)
     update_run(run, Map.put(counts, :status, :ok))
   end
 

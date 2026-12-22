@@ -8,7 +8,7 @@ defmodule Busybody.Sources.Connectors.GenericList do
   @behaviour Busybody.Sources.Connector
 
   alias Busybody.Intel.Normalise
-  alias Busybody.Sources.HTTP
+  alias Busybody.Sources.{Connector, HTTP}
 
   @max_line 4_096
 
@@ -34,11 +34,11 @@ defmodule Busybody.Sources.Connectors.GenericList do
     type = Enum.find(Normalise.types(), &(Atom.to_string(&1) == type))
 
     with {:ok, chunks} <- HTTP.request(url: url),
-         do: {:ok, chunks |> lines() |> Stream.map(&{type, &1}), nil}
+         do: {:ok, chunks |> lines() |> Stream.map(&{type, &1}) |> Connector.items(nil)}
   end
 
   @impl true
-  def to_reports({type, line}), do: [%{type: type, value: line, raw: %{"line" => line}}]
+  def to_reports({type, line}), do: {:ok, [%{type: type, value: line, raw: %{"line" => line}}]}
 
   # A line may be split between chunks. One that never ends is cut, and then rejected as invalid.
   defp lines(chunks) do
