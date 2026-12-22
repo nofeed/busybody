@@ -4,6 +4,38 @@ Choices the phase 1 spec left open. Newest first.
 
 ## 2026-12-21 (Nicholas)
 
+- **The client's address behind a proxy** comes from `X-Forwarded-For`, and only when the request
+  comes from an address or network in `BUSYBODY_TRUSTED_PROXIES`, which is empty unless set. The
+  client is the last entry that is not a trusted proxy; a malformed entry leaves the proxy's
+  address. `Forwarded`, `X-Real-IP` and similar headers are never read, because a proxy such as
+  Caddy passes them on from the client. `remote_ip` was tried and dropped: it reads the header
+  from any peer, and it depends on `combine` 0.10.0, last released in 2017, only to parse
+  `Forwarded`.
+
+- **Secrets are encrypted by busybody itself, not with Cloak.** `cloak` 1.1.4 and `cloak_ecto`
+  1.3.0, both last released 2024-04-06, have open advisories with no fixed release:
+  EEF-CVE-2026-95105 (HIGH, AES-CTR has no authentication) and EEF-CVE-2026-94206 (MEDIUM, the
+  PBKDF2 field ignores its iteration count). busybody would not have used either, but
+  `mix hex.audit` fails while they are in the lock. `Busybody.Secrets` uses AES-256-GCM from
+  Erlang's `:crypto`: a random 12-byte IV for each value, a 16-byte tag, a version byte and the key
+  id in each ciphertext.
+- **The additional data is the table and column**, such as `sources.secrets`, so a value copied
+  to another column does not decrypt. Copying one to another row of the same column is out of
+  scope: anyone who can write the database can already change a source's URL or clear an admin's
+  two-step. Ecto types never see the row, so binding to it would mean decrypting by hand at every
+  read.
+- **Keys** are exactly 32 random bytes, in a ring with the current key first. It comes from
+  `BUSYBODY_SECRET_KEYS`, or else from `/data/keys/secret.keys` (`BUSYBODY_SECRET_KEY_FILE`),
+  which first boot creates at mode 0600 and which is written whole and synced before it replaces
+  the old one. busybody refuses to start with a key of any other length.
+- **Rotation is two commands**: `Busybody.Release.rotate_key()` adds a key, with an id such as
+  `2026-12-21.2`, and encrypts every secret with it. After a restart, `retire_keys()` encrypts what
+  was written meanwhile and removes the old keys, but refuses, naming the row, while one cannot be
+  read. With the keys in the environment, both print the value to set instead.
+- **A secret no key reads loads as empty**, with a warning that names the column and the key id,
+  never the value. Ecto types do not see the row id, so the warning cannot name the row;
+  `rotate_key()` lists those rows. The Sources page will show such a source as "needs key".
+
 - **Attempts are counted in the database**, so the rule of no process state outside Oban and PubSub
   stands, and counts hold across restarts. Counts older than a day are deleted every hour.
 - **An account waits after 5 wrong passwords in a row**: 1 minute, then 2, 4 and so on, up to an
@@ -11,8 +43,7 @@ Choices the phase 1 spec left open. Newest first.
   hour at most at a time. Unknown addresses wait the same way, so the wait tells nothing.
 - **Limits per IP address**: 10 sign-ins a minute, 5 emailed links an hour, 5 uses of a link
   (email, invitation or setup) an hour, and 60 pulls of each feed a minute. Feeds answer 429 with
-  `Retry-After`. Behind a reverse proxy every client has the proxy's address, which the Docker step
-  will have to settle.
+  `Retry-After`. Behind a reverse proxy, see the client's address above.
 - **The audit log records each sign-in and each failure**, with the IP address. A failure for an
   address nobody has records "unknown address", not what was typed.
 - **Two-step sign-in** (TOTP, with `nimble_totp` and `eqrcode`) is required for admins and open to
@@ -31,6 +62,7 @@ Choices the phase 1 spec left open. Newest first.
   never of the web pages. It waits until somebody needs it.
 - **One company per instance.** A security provider runs one for each customer.
 - **`BUSYBODY_ENCRYPTION_KEY`** encrypts the keys of sources, apart from `SECRET_KEY_BASE`.
+  Replaced on 2026-12-21 by the key ring of `Busybody.Secrets`.
 - **Networks larger than /16** are rejected, except /12 in Spamhaus DROP, which lists a few.
 - **Pasted searches stay out of the address**, because they can hold personal data. Reload clears them.
 - **abuse.ch sources ship disabled.** Its terms say commercial use of ThreatFox, URLhaus and

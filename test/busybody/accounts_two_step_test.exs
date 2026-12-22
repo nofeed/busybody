@@ -3,6 +3,7 @@ defmodule Busybody.AccountsTwoStepTest do
   use Busybody.DataCase, async: false
 
   import Busybody.AccountsFixtures
+  import Busybody.SecretsFixtures
 
   alias Busybody.Accounts
   alias Busybody.Accounts.User
@@ -118,15 +119,22 @@ defmodule Busybody.AccountsTwoStepTest do
     end
   end
 
-  test "secrets are encrypted again with a new key", %{admin: admin} do
-    key = Application.fetch_env!(:busybody, :encryption_key)
-    on_exit(fn -> Application.put_env(:busybody, :encryption_key, key) end)
-    secret = admin.two_step["secret"]
-    Application.put_env(:busybody, :encryption_key, String.duplicate("n", 64))
+  @tag :tmp_dir
+  @tag :capture_log
+  test "secrets are encrypted again with a new key", %{admin: admin, tmp_dir: dir} do
+    key_file_fixture(dir)
+    # The fixture encrypted it with the test key, which this ring does not have.
+    admin =
+      admin
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.force_change(:two_step, admin.two_step)
+      |> Repo.update!()
 
-    assert reload(admin).two_step == %{}
-    assert Accounts.reencrypt_two_step("wrong") == {:error, {:unreadable, admin.email}}
-    assert Accounts.reencrypt_two_step(key) == {:ok, 1}
+    secret = admin.two_step["secret"]
+
+    assert {:ok, %{key: new, unreadable: []}} = quietly(&Busybody.Release.rotate_key/0)
+    [encrypted] = Repo.all(from u in "users", where: u.id == ^admin.id, select: u.two_step)
+    assert Busybody.Secrets.key_id(encrypted) == {:ok, new}
     assert reload(admin).two_step["secret"] == secret
   end
 end

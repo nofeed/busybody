@@ -47,6 +47,14 @@ end
 # Used by the abuse.ch sources that have no key of their own.
 config :busybody, :abusech_auth_key, System.get_env("ABUSECH_AUTH_KEY")
 
+# Addresses or networks, separated by commas, such as the reverse proxy in front of busybody.
+config :busybody,
+       :trusted_proxies,
+       "BUSYBODY_TRUSTED_PROXIES"
+       |> System.get_env("")
+       |> String.split(",", trim: true)
+       |> Enum.map(&String.trim/1)
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||
@@ -81,18 +89,13 @@ if config_env() == :prod do
 
   config :busybody, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
-  # It encrypts the API keys of sources in the database. It is separate from SECRET_KEY_BASE, so
-  # that replacing that one after a break-in does not make them unreadable.
-  encryption_key = System.get_env("BUSYBODY_ENCRYPTION_KEY", "")
+  # The keys of the secrets in the database, separate from SECRET_KEY_BASE so that replacing that
+  # one after a break-in does not make them unreadable. See Busybody.Secrets.
+  if keys = System.get_env("BUSYBODY_SECRET_KEYS"), do: config(:busybody, :secret_keys, keys)
 
-  if byte_size(encryption_key) < 32 do
-    raise """
-    environment variable BUSYBODY_ENCRYPTION_KEY is missing or shorter than 32 bytes.
-    You can generate one by calling: mix phx.gen.secret
-    """
-  end
-
-  config :busybody, :encryption_key, encryption_key
+  config :busybody,
+         :secret_key_file,
+         System.get_env("BUSYBODY_SECRET_KEY_FILE", "/data/keys/secret.keys")
 
   config :busybody, BusybodyWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
