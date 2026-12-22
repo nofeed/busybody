@@ -8,13 +8,13 @@ defmodule Busybody.Blocklists do
   alias Busybody.Audit
   alias Busybody.Blocklists.{Blocklist, Contents, Entry, Pull}
   alias Busybody.Intel
-  alias Busybody.Intel.{Indicator, Observable}
+  alias Busybody.Intel.{Normalise, Observable}
   alias Busybody.Repo
 
   @max_user_agent 200
 
   @type row :: %{
-          type: Indicator.type(),
+          type: Normalise.type(),
           value: String.t(),
           score: 0..100 | nil,
           last_seen: DateTime.t() | nil,
@@ -106,7 +106,7 @@ defmodule Busybody.Blocklists do
   and values on the allowlist.
   """
   @spec put_entries(Scope.t(), Blocklist.t(), :include | :exclude, [
-          %{:type => Indicator.type(), :value => String.t(), optional(atom()) => term()}
+          %{:type => Normalise.type(), :value => String.t(), optional(atom()) => term()}
         ]) ::
           :ok
           | {:error, {:not_public, value :: String.t()}}
@@ -119,10 +119,10 @@ defmodule Busybody.Blocklists do
 
   defp check_entries(:include, values) do
     Enum.find_value(values, :ok, fn %{type: type, value: value} ->
-      case {Indicator.check_public(type, value), Allowlist.covering(type, value)} do
-        {:ok, nil} -> nil
-        {:ok, entry} -> {:error, {:allowlisted, value, entry.name}}
-        {{:error, :not_public}, _} -> {:error, {:not_public, value}}
+      case {Normalise.normalise(type, value), Allowlist.covering(type, value)} do
+        {{:ok, _type, _value, []}, nil} -> nil
+        {{:ok, _type, _value, []}, entry} -> {:error, {:allowlisted, value, entry.name}}
+        {{:ok, _type, _value, _tags}, _entry} -> {:error, {:not_public, value}}
       end
     end)
   end

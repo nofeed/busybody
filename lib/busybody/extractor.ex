@@ -6,9 +6,9 @@ defmodule Busybody.Extractor do
   one built on the `defang` library will replace it to handle whole reports.
   """
 
-  alias Busybody.Intel.Indicator
+  alias Busybody.Intel.Normalise
 
-  @type match :: %{type: Indicator.type(), value: String.t(), raw: String.t()}
+  @type match :: %{type: Normalise.type(), value: String.t(), raw: String.t()}
 
   @callback extract(text :: String.t()) :: [match()]
 

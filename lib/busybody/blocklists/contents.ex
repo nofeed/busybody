@@ -32,7 +32,7 @@ defmodule Busybody.Blocklists.Contents do
   defp filtered(blocklist, now) do
     from(o in Observable,
       as: :item,
-      where: o.expires_at > ^now and o.score >= ^blocklist.min_score,
+      where: o.expires_at > ^now and o.score >= ^blocklist.min_score and o.tags == ^[],
       where: o.type in ^blocklist.types and o.verdict in ^blocklist.verdicts,
       where: o.tlp in ^TLP.up_to(blocklist.max_tlp),
       select: map(o, [:type, :value, :score, :last_seen, :expires_at, :updated_at])

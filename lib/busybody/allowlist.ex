@@ -15,7 +15,7 @@ defmodule Busybody.Allowlist do
   alias Busybody.Audit
   alias Busybody.Extractor
   alias Busybody.Intel
-  alias Busybody.Intel.Indicator
+  alias Busybody.Intel.Normalise
   alias Busybody.Repo
 
   @presets_file "priv/allowlist.csv"
@@ -29,7 +29,7 @@ defmodule Busybody.Allowlist do
   def install_presets do
     rows =
       for {value, name} <- @presets do
-        {:ok, type, value} = Indicator.classify(value)
+        {:ok, type, value, _tags} = Normalise.classify(value)
         row(%{type: type, value: value}, name, true)
       end
 
@@ -109,7 +109,7 @@ defmodule Busybody.Allowlist do
   end
 
   @doc "The entry that keeps a value off the blocklists, or nil."
-  @spec covering(Indicator.type(), String.t()) :: Entry.t() | nil
+  @spec covering(Normalise.type(), String.t()) :: Entry.t() | nil
   def covering(type, value) do
     covers = Enum.reduce(covers(), fn one, any -> dynamic(^any or ^one) end)
     entries = from e in Entry, where: ^covers, order_by: [e.preset, e.id], limit: 1

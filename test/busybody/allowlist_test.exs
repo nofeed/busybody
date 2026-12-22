@@ -15,7 +15,7 @@ defmodule Busybody.AllowlistTest do
     scope = user_scope_fixture()
 
     {blocklist, _token} =
-      blocklist_fixture(scope, %{types: Intel.Indicator.types(), min_score: 0})
+      blocklist_fixture(scope, %{types: Intel.Normalise.types(), min_score: 0})
 
     %{scope: scope, blocklist: blocklist}
   end

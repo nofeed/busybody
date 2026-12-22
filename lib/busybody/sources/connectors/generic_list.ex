@@ -7,7 +7,7 @@ defmodule Busybody.Sources.Connectors.GenericList do
 
   @behaviour Busybody.Sources.Connector
 
-  alias Busybody.Intel.Indicator
+  alias Busybody.Intel.Normalise
   alias Busybody.Sources.HTTP
 
   @max_line 4_096
@@ -31,7 +31,7 @@ defmodule Busybody.Sources.Connectors.GenericList do
 
   @impl true
   def fetch(%{config: %{"url" => url, "type" => type}}, _cursor, _now) do
-    type = Enum.find(Indicator.types(), &(Atom.to_string(&1) == type))
+    type = Enum.find(Normalise.types(), &(Atom.to_string(&1) == type))
 
     with {:ok, chunks} <- HTTP.request(url: url),
          do: {:ok, chunks |> lines() |> Stream.map(&{type, &1}), nil}

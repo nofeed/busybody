@@ -4,13 +4,13 @@ defmodule Busybody.Blocklists.Entry do
   use Ecto.Schema
 
   alias Busybody.Blocklists.Blocklist
-  alias Busybody.Intel.{Indicator, Inet}
+  alias Busybody.Intel.{Inet, Normalise}
 
   @type t :: %__MODULE__{}
 
   schema "blocklist_entries" do
     field :kind, Ecto.Enum, values: [:include, :exclude]
-    field :type, Ecto.Enum, values: Indicator.types()
+    field :type, Ecto.Enum, values: Normalise.types()
     field :value, :string
     field :ip, Inet
 

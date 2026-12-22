@@ -105,7 +105,7 @@ defmodule Busybody.Sources do
     connector = Connector.module(source.connector)
 
     run = finish_run(source, run, fetch_and_store(source, connector, now))
-    counts = Map.take(run, [:new, :updated, :unchanged, :rejected])
+    counts = Map.take(run, [:new, :updated, :unchanged, :rejected, :without_stix_id])
     :telemetry.execute([:busybody, :fetch, :stop], counts, %{source: source, status: run.status})
     run
   end

@@ -3,12 +3,12 @@ defmodule Busybody.Allowlist.Entry do
 
   use Ecto.Schema
 
-  alias Busybody.Intel.{Indicator, Inet}
+  alias Busybody.Intel.{Inet, Normalise}
 
   @type t :: %__MODULE__{}
 
   schema "allowlist_entries" do
-    field :type, Ecto.Enum, values: Indicator.types()
+    field :type, Ecto.Enum, values: Normalise.types()
     field :value, :string
     field :ip, Inet
     field :name, :string
