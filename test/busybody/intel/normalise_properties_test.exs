@@ -124,7 +124,7 @@ defmodule Busybody.Intel.NormalisePropertiesTest do
   @tag :skip
   property "agrees with defang on the normal form of what defang finds" do
     check all {_type, raw} <- observable(), max_runs: runs(:pure) do
-      for match <- Defang.extract(raw),
+      for match <- Defang.extract(raw, types: Normalise.types()),
           # busybody stores an IPv4-mapped address as IPv4; defang keeps it IPv6.
           not match?(
             {:ok, ipv4, _, _} when ipv4 in [:ipv4, :ipv4_cidr],
