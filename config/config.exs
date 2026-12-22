@@ -104,8 +104,11 @@ config :phoenix, :filter_parameters, ["password", "token", "paste"]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
-# busybody needs PostgreSQL 11 or later, which adds a column with a constant default without
-# rewriting the table. Volatile defaults are still checked.
-config :excellent_migrations, skip_checks: [:column_added_with_default]
+# Migrations up to the first release create the schema; later ones change tables that hold data,
+# and are checked. PostgreSQL 11 and later add a column with a constant default without
+# rewriting the table, so only volatile defaults are checked.
+config :excellent_migrations,
+  start_after: "20261220070000",
+  skip_checks: [:column_added_with_default]
 
 import_config "#{config_env()}.exs"
