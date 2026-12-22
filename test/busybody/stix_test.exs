@@ -48,6 +48,10 @@ defmodule Busybody.StixTest do
 
     # Whole anywhere is whole.
     assert values.(
+             "[ipv4-addr:value = '8.8.8.8'] OR ([ipv4-addr:value = '8.8.8.8'] AND [file:name = 'a'])"
+           ) == [{:ipv4, "8.8.8.8", false}]
+
+    assert values.(
              "[ipv4-addr:value = '8.8.8.8'] OR [ipv4-addr:value = '8.8.8.8' AND ipv4-addr:value = '9.9.9.9']"
            ) == [{:ipv4, "8.8.8.8", false}, {:ipv4, "9.9.9.9", true}]
   end

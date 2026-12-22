@@ -21,19 +21,15 @@ defmodule Busybody.Stix do
            Map.new(@hashes, fn {type, name} -> {{"file", ["hashes", name]}, type} end)
          )
 
-  @tlp for {version, level, tlp} <- [
-             {"1.0", "white", :clear},
-             {"1.0", "green", :green},
-             {"1.0", "amber", :amber},
-             {"1.0", "red", :red},
-             {"2.0", "clear", :clear},
-             {"2.0", "green", :green},
-             {"2.0", "amber", :amber},
-             {"2.0", "amber+strict", :amber_strict},
-             {"2.0", "red", :red}
-           ],
-           into: %{},
-           do: {MarkingDefinition.tlp(version, level).id, tlp}
+  # TLP 1.0 WHITE is TLP 2.0 CLEAR.
+  @tlp %{
+    "white" => :clear,
+    "clear" => :clear,
+    "green" => :green,
+    "amber" => :amber,
+    "amber+strict" => :amber_strict,
+    "red" => :red
+  }
 
   @doc """
   The cyber-observable of a normalised value. A hash becomes a file with that one hash.
@@ -134,7 +130,11 @@ defmodule Busybody.Stix do
   """
   @spec tlp([String.t()] | nil) :: TLP.t() | nil
   def tlp(refs) do
-    case for(ref <- refs || [], level = @tlp[ref], do: level) do
+    case for(
+           ref <- refs || [],
+           {_version, level} <- [MarkingDefinition.tlp_level(ref)],
+           do: @tlp[level]
+         ) do
       [] -> nil
       levels -> TLP.strictest(levels)
     end

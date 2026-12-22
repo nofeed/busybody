@@ -244,9 +244,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
   end
 
   defp time(nil), do: nil
-  # Stored with microseconds, however many digits the object had.
-  defp time(%Stix.Timestamp{} = timestamp) do
-    %{microsecond: {microsecond, _digits}} = time = Stix.Timestamp.to_datetime(timestamp)
-    %{time | microsecond: {microsecond, 6}}
-  end
+
+  defp time(%Stix.Timestamp{} = timestamp),
+    do: Stix.Timestamp.to_datetime(timestamp, precision: :microsecond)
 end
