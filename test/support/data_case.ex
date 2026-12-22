@@ -42,6 +42,14 @@ defmodule Busybody.DataCase do
     on_exit(fn -> Sandbox.stop_owner(pid) end)
   end
 
+  @doc "Runs `fun` in a transaction that is rolled back, so that each run of a property starts clean."
+  def rolled_back(fun) do
+    {:error, {:rolled_back, result}} =
+      Busybody.Repo.transact(fn -> {:error, {:rolled_back, fun.()}} end)
+
+    result
+  end
+
   @doc """
   A helper that transforms changeset errors into a map of messages.
 
