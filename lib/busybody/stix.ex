@@ -4,10 +4,36 @@ defmodule Busybody.Stix do
   truth: this is the mapping, not the storage.
   """
 
-  alias Busybody.Intel.Normalise
-  alias Stix.V21.{DomainName, EmailAddr, File, IPv4Addr, IPv6Addr, URL}
+  alias Busybody.Intel.{Normalise, TLP}
+  alias Stix.V21.{DomainName, EmailAddr, File, IPv4Addr, IPv6Addr, MarkingDefinition, URL}
 
   @hashes %{md5: "MD5", sha1: "SHA-1", sha256: "SHA-256", sha512: "SHA-512"}
+
+  # The properties of observables that hold a value busybody stores, as patterns name them.
+  @paths Map.merge(
+           %{
+             {"ipv4-addr", ["value"]} => :ipv4,
+             {"ipv6-addr", ["value"]} => :ipv6,
+             {"domain-name", ["value"]} => :domain,
+             {"url", ["value"]} => :url,
+             {"email-addr", ["value"]} => :email
+           },
+           Map.new(@hashes, fn {type, name} -> {{"file", ["hashes", name]}, type} end)
+         )
+
+  @tlp for {version, level, tlp} <- [
+             {"1.0", "white", :clear},
+             {"1.0", "green", :green},
+             {"1.0", "amber", :amber},
+             {"1.0", "red", :red},
+             {"2.0", "clear", :clear},
+             {"2.0", "green", :green},
+             {"2.0", "amber", :amber},
+             {"2.0", "amber+strict", :amber_strict},
+             {"2.0", "red", :red}
+           ],
+           into: %{},
+           do: {MarkingDefinition.tlp(version, level).id, tlp}
 
   @doc """
   The cyber-observable of a normalised value. A hash becomes a file with that one hash.
@@ -25,6 +51,69 @@ defmodule Busybody.Stix do
 
   def observable(type, value) when is_map_key(@hashes, type),
     do: File.new(hashes: %{Map.fetch!(@hashes, type) => value})
+
+  @doc """
+  The values of a cyber-observable that busybody stores, with their types.
+
+      iex> {:ok, file} = Stix.V21.File.new(hashes: %{"MD5" => "d41d8cd98f00b204e9800998ecf8427e"})
+      iex> Busybody.Stix.values(file)
+      [md5: "d41d8cd98f00b204e9800998ecf8427e"]
+  """
+  @spec values(struct()) :: [{Normalise.type(), String.t()}]
+  def values(%IPv4Addr{value: value}), do: [{network(:ipv4, value), value}]
+  def values(%IPv6Addr{value: value}), do: [{network(:ipv6, value), value}]
+  def values(%DomainName{value: value}), do: [domain: value]
+  def values(%URL{value: value}), do: [url: value]
+  def values(%EmailAddr{value: value}), do: [email: value]
+
+  def values(%File{hashes: %{} = hashes}),
+    do: for({type, name} <- @hashes, value = hashes[name], do: {type, value})
+
+  def values(_object), do: []
+
+  @doc """
+  The values that a pattern compares with `=`, with their types. Comparisons of other properties
+  are left out.
+
+      iex> {:ok, pattern} = Stix.Pattern.parse("[ipv4-addr:value = '198.51.100.0/24' AND file:name = 'a']")
+      iex> Busybody.Stix.pattern_values(pattern)
+      [ipv4_cidr: "198.51.100.0/24"]
+  """
+  @spec pattern_values(Stix.Pattern.t() | Stix.Pattern.comparison()) ::
+          [{Normalise.type(), String.t()}]
+  def pattern_values({:observation, comparison}), do: pattern_values(comparison)
+  def pattern_values({:and, a, b}), do: pattern_values(a) ++ pattern_values(b)
+  def pattern_values({:or, a, b}), do: pattern_values(a) ++ pattern_values(b)
+
+  def pattern_values({:compare, path, :eq, value}) do
+    case @paths do
+      %{^path => type} -> [{network(type, value), value}]
+      %{} -> []
+    end
+  end
+
+  defp network(type, value) do
+    case {type, String.contains?(value, "/")} do
+      {:ipv4, true} -> :ipv4_cidr
+      {:ipv6, true} -> :ipv6_cidr
+      {type, _network?} -> type
+    end
+  end
+
+  @doc """
+  The strictest TLP of the published TLP 1.0 and 2.0 markings among `refs`, or nil if there is
+  none.
+
+      iex> Busybody.Stix.tlp([Stix.V21.MarkingDefinition.tlp("1.0", "amber").id])
+      :amber
+  """
+  @spec tlp([String.t()] | nil) :: TLP.t() | nil
+  def tlp(refs) do
+    case for(ref <- refs || [], level = @tlp[ref], do: level) do
+      [] -> nil
+      levels -> TLP.strictest(levels)
+    end
+  end
 
   @doc """
   The deterministic identifier of the observable, or nil when stix refuses the value. Busybody keeps

@@ -27,6 +27,7 @@ defmodule Busybody.Intel do
           optional(:description) => String.t(),
           optional(:first_seen) => DateTime.t(),
           optional(:last_seen) => DateTime.t(),
+          optional(:expires_at) => DateTime.t(),
           optional(:tags) => [Normalise.tag()],
           optional(:sample) => String.t(),
           optional(:stix_id) => String.t() | nil
@@ -452,7 +453,10 @@ defmodule Busybody.Intel do
       first_seen:
         Enum.min([Map.get(entry, :first_seen, seen_at) | seen(previous, :first_seen)], DateTime),
       last_seen: last_seen,
-      expires_at: DateTime.add(last_seen, ttl_days(source, entry.type) * @day_seconds),
+      expires_at:
+        Map.get_lazy(entry, :expires_at, fn ->
+          DateTime.add(last_seen, ttl_days(source, entry.type) * @day_seconds)
+        end),
       inserted_at: now,
       updated_at: now
     }
