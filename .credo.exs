@@ -2,7 +2,13 @@
   configs: [
     %{
       name: "default",
-      checks: %{extra: [{Credo.Check.Design.DuplicatedCode, []}]}
+      files: %{included: ["lib/", "test/", "priv/repo/migrations/"]},
+      checks: %{
+        extra: [
+          {Credo.Check.Design.DuplicatedCode, []},
+          {ExcellentMigrations.CredoCheck.MigrationsSafety, []}
+        ]
+      }
     }
   ]
 }

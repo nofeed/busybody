@@ -1,6 +1,12 @@
 defmodule Busybody.Repo.Migrations.CreateBlocklists do
   use Ecto.Migration
 
+  # Written before busybody's first release: the tables it changes are new or still empty.
+  # excellent_migrations:safety-assured-for-this-file raw_sql_executed
+  # excellent_migrations:safety-assured-for-this-file index_not_concurrently
+  # excellent_migrations:safety-assured-for-this-file column_reference_added
+  # excellent_migrations:safety-assured-for-this-file check_constraint_added
+
   def change do
     alter table(:users) do
       add :organization_id, references(:organizations, on_delete: :restrict)
