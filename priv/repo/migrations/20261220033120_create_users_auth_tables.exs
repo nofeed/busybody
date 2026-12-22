@@ -1,11 +1,6 @@
 defmodule Busybody.Repo.Migrations.CreateUsersAuthTables do
   use Ecto.Migration
 
-  # Written before busybody's first release: the tables it changes are new or still empty.
-  # excellent_migrations:safety-assured-for-this-file raw_sql_executed
-  # excellent_migrations:safety-assured-for-this-file index_not_concurrently
-  # excellent_migrations:safety-assured-for-this-file column_reference_added
-
   def change do
     execute "CREATE EXTENSION IF NOT EXISTS citext", ""
 
@@ -13,6 +8,8 @@ defmodule Busybody.Repo.Migrations.CreateUsersAuthTables do
       add :email, :citext, null: false
       add :hashed_password, :string
       add :confirmed_at, :utc_datetime
+      add :role, :text, null: false, default: "analyst"
+      add :two_step, :binary
 
       timestamps(type: :utc_datetime)
     end
@@ -31,5 +28,14 @@ defmodule Busybody.Repo.Migrations.CreateUsersAuthTables do
 
     create index(:users_tokens, [:user_id])
     create unique_index(:users_tokens, [:context, :token])
+
+    # Sign-in attempts, for the rate limits.
+    create table(:attempts) do
+      add :key, :text, null: false
+      add :inserted_at, :naive_datetime_usec, null: false
+    end
+
+    create index(:attempts, [:key, :inserted_at])
+    create index(:attempts, [:inserted_at])
   end
 end
