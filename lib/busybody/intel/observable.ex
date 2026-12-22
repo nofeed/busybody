@@ -7,14 +7,19 @@ defmodule Busybody.Intel.Observable do
 
   use Ecto.Schema
 
-  alias Busybody.Intel.{Indicator, Inet, SourceReport, TLP}
+  alias Busybody.Intel.{Inet, Normalise, SourceReport, TLP}
 
   @type t :: %__MODULE__{}
 
   schema "observables" do
-    field :type, Ecto.Enum, values: Indicator.types()
+    field :type, Ecto.Enum, values: Normalise.types()
     field :value, :string
     field :ip, Inet
+    # The deterministic identifier of its STIX cyber-observable, nil when stix refuses the value.
+    field :stix_id, :string
+
+    # Not empty only for a source that accepts such values, such as the demo. Blocklists skip them.
+    field :tags, {:array, Ecto.Enum}, values: Normalise.tags(), default: []
     field :score, :integer, default: 0
     field :verdict, Ecto.Enum, values: [:malicious, :suspicious, :unknown], default: :unknown
     field :tlp, Ecto.Enum, values: TLP.levels()

@@ -7,6 +7,7 @@ defmodule Busybody.IntelTest do
   alias Busybody.Intel.{Observable, SourceReport}
 
   @now ~U[2026-12-20 12:00:00.000000Z]
+  @md5 String.duplicate("af", 16)
 
   defp entry(type, value, attrs \\ %{}),
     do: Map.merge(%{type: type, value: value, raw: %{"v" => value}}, attrs)
@@ -17,7 +18,7 @@ defmodule Busybody.IntelTest do
     source = source_fixture(%{confidence: 75, tlp: :green})
 
     assert Intel.ingest(source, [entry(:domain, "EVIL.com")], @now) ==
-             %{new: 1, updated: 0, unchanged: 0, rejected: 0}
+             %{new: 1, updated: 0, unchanged: 0, rejected: 0, without_stix_id: 0}
 
     assert [observable] = Repo.all(Observable)
     expires_at = days(@now, 90)
@@ -53,6 +54,70 @@ defmodule Busybody.IntelTest do
     assert %{new: 1, rejected: 2} = Intel.ingest(source_fixture(), entries, @now)
   end
 
+  test "stores the STIX identifier, and counts values that stix refuses" do
+    entries = [
+      entry(:ipv4, "198.51.100.3"),
+      entry(:url, "http://evil.com/x|y"),
+      entry(:md5, @md5)
+    ]
+
+    source = source_fixture(%{accepted_tags: [:documentation]})
+
+    assert %{new: 3, without_stix_id: 1} = Intel.ingest(source, entries, @now)
+
+    assert Repo.get_by!(Observable, type: :ipv4).stix_id ==
+             "ipv4-addr--28bb3599-77cd-5a82-a950-b5bc3caf07c4"
+
+    assert Repo.get_by!(Observable, type: :url).stix_id == nil
+    {:ok, file} = Stix.V21.File.new(hashes: %{"MD5" => @md5})
+    assert Repo.get_by!(Observable, type: :md5).stix_id == file.id
+  end
+
+  describe "hash siblings" do
+    @sha256 String.duplicate("b", 64)
+
+    defp sample(attrs \\ %{}),
+      do:
+        [entry(:sha256, @sha256, attrs), entry(:md5, @md5, attrs)]
+        |> Enum.map(&Map.put(&1, :sample, @sha256))
+
+    defp links, do: Repo.aggregate("observable_links", :count)
+
+    test "are linked, and a report on one scores them all" do
+      Intel.ingest(source_fixture(%{provider: "abuse.ch"}), sample(), @now)
+      assert links() == 2
+      assert %{score: 80} = sha256 = Repo.get_by!(Observable, value: @sha256)
+
+      # Another provider reports only the MD5.
+      Intel.ingest(source_fixture(%{provider: "other"}), [entry(:md5, @md5)], @now)
+      assert %{score: 90, verdict: :malicious} = Repo.get_by!(Observable, value: @sha256)
+
+      [{assessed, _reasons}] = Intel.assess([sha256], @now)
+      assert assessed.score == 90
+      assert length(assessed.source_reports) == 2
+    end
+
+    test "are never split between batches" do
+      singles = for n <- 1..999, do: entry(:ipv4, "8.8.#{div(n, 256)}.#{rem(n, 256)}")
+      assert %{new: 1001} = Intel.ingest(source_fixture(), singles ++ sample(), @now)
+      assert links() == 2
+    end
+  end
+
+  test "a source may accept tagged values, which are stored with their tags" do
+    entries = [
+      entry(:ipv4, "192.0.2.7"),
+      entry(:ipv4, "10.0.0.1"),
+      entry(:ipv6, "::ffff:8.8.8.8")
+    ]
+
+    source = source_fixture(%{accepted_tags: [:documentation]})
+
+    assert %{new: 2, rejected: 1} = Intel.ingest(source, entries, @now)
+    assert Repo.get_by!(Observable, value: "192.0.2.7").tags == [:documentation]
+    assert Repo.get_by!(Observable, value: "8.8.8.8").type == :ipv4
+  end
+
   test "tells confirmed reports from changed ones, and keeps the whole period" do
     source = source_fixture()
     Intel.ingest(source, [entry(:ipv4, "8.8.8.8"), entry(:ipv4, "9.9.9.9")], @now)
@@ -61,7 +126,7 @@ defmodule Busybody.IntelTest do
     entries = [entry(:ipv4, "8.8.8.8"), entry(:ipv4, "9.9.9.9", %{labels: ["asyncrat"]})]
 
     assert Intel.ingest(source, entries, later) ==
-             %{new: 0, updated: 1, unchanged: 1, rejected: 0}
+             %{new: 0, updated: 1, unchanged: 1, rejected: 0, without_stix_id: 0}
 
     assert %{first_seen: @now, last_seen: ^later} = Repo.get_by!(Observable, value: "8.8.8.8")
     assert Repo.aggregate(SourceReport, :count) == 2

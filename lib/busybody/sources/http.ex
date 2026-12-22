@@ -8,7 +8,7 @@ defmodule Busybody.Sources.HTTP do
   Redirects are not followed, for the same reason and because they could take an API key along.
   """
 
-  alias Busybody.Intel.Indicator
+  alias Busybody.Intel.Normalise
   alias Busybody.Sources.{Connector, TooLargeError}
 
   @max_bytes 50_000_000
@@ -35,10 +35,10 @@ defmodule Busybody.Sources.HTTP do
 
   defp resolve(%URI{scheme: "https", host: host} = url) when host not in [nil, ""] do
     with {:ok, type, address} <- lookup(String.to_charlist(host)),
-         :ok <- Indicator.check_public(type, address) do
+         {:ok, _type, _address, []} <- Normalise.normalise(type, address) do
       {:ok, %{url | host: address}, host}
     else
-      {:error, :not_public} -> {:error, :internal_address}
+      {:ok, _type, _address, _tags} -> {:error, :internal_address}
       {:error, reason} -> {:error, {:unreachable, List.to_string(:inet.format_error(reason))}}
     end
   end

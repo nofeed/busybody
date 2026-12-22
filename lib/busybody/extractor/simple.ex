@@ -5,7 +5,7 @@ defmodule Busybody.Extractor.Simple do
 
   @behaviour Busybody.Extractor
 
-  alias Busybody.Intel.Indicator
+  alias Busybody.Intel.Normalise
 
   @impl true
   def extract(text) do
@@ -16,8 +16,8 @@ defmodule Busybody.Extractor.Simple do
   end
 
   defp match(raw) do
-    case raw |> refang() |> Indicator.classify() do
-      {:ok, type, value} -> [%{type: type, value: value, raw: raw}]
+    case raw |> refang() |> Normalise.classify() do
+      {:ok, type, value, _tags} -> [%{type: type, value: value, raw: raw}]
       {:error, :invalid} -> []
     end
   end
