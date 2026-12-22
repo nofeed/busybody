@@ -1,0 +1,104 @@
+defmodule Busybody.Release do
+  @moduledoc """
+  Commands for a release, run as `bin/busybody eval "Busybody.Release.rotate_key()"`.
+
+  To change the key of the secrets in the database:
+
+  1. `rotate_key/0` puts a new key first and encrypts every secret with it. Servers that are
+     running still write with the old key, which stays in the ring.
+  2. Restart the servers.
+  3. `retire_keys/0` encrypts again what they wrote meanwhile, and removes the old keys.
+  """
+
+  import Ecto.Query
+
+  alias Busybody.Accounts.User
+  alias Busybody.{EncryptedMap, Repo, Secrets}
+  alias Busybody.Sources.Source
+
+  @encrypted [{Source, :secrets}, {User, :two_step}]
+
+  @type unreadable :: {:unreadable, place :: String.t(), id :: integer()}
+
+  @spec rotate_key() ::
+          {:ok, %{key: String.t(), unreadable: [unreadable()]}} | {:set_env, String.t()}
+  def rotate_key do
+    with_repo(fn ->
+      case Secrets.add_key(Date.utc_today()) do
+        :ok ->
+          result = %{key: Secrets.current_id(), unreadable: reencrypt_all()}
+          IO.puts("Secrets are now under key #{result.key}. Restart, then run retire_keys().")
+          Enum.each(result.unreadable, &print_unreadable/1)
+          {:ok, result}
+
+        {:set, text} ->
+          IO.puts("Set BUSYBODY_SECRET_KEYS to this, restart, then run retire_keys():\n#{text}")
+          {:set_env, text}
+      end
+    end)
+  end
+
+  @doc "Refuses, naming the row, while a secret cannot be read with the current key."
+  @spec retire_keys() :: {:ok, String.t()} | {:set_env, String.t()} | {:error, unreadable()}
+  def retire_keys do
+    with_repo(fn ->
+      with [] <- reencrypt_all(),
+           :ok <- Secrets.retire_old() do
+        IO.puts("Only key #{Secrets.current_id()} is left.")
+        {:ok, Secrets.current_id()}
+      else
+        [unreadable | _] ->
+          print_unreadable(unreadable)
+          IO.puts("Enter it again, or clear it, and retry.")
+          {:error, unreadable}
+
+        {:set, text} ->
+          IO.puts("Set BUSYBODY_SECRET_KEYS to this and restart:\n#{text}")
+          {:set_env, text}
+      end
+    end)
+  end
+
+  defp print_unreadable({:unreadable, place, id}), do: IO.puts("No key reads #{place} #{id}.")
+
+  defp with_repo(fun) do
+    Application.load(:busybody)
+    Secrets.load!()
+    {:ok, result, _apps} = Ecto.Migrator.with_repo(Repo, fn _repo -> fun.() end)
+    result
+  end
+
+  # Every secret under an older key is encrypted with the current one. Returns the ones no key reads.
+  defp reencrypt_all do
+    {:ok, unreadable} =
+      Repo.transact(fn -> {:ok, Enum.flat_map(@encrypted, fn {s, f} -> reencrypt(s, f) end)} end)
+
+    unreadable
+  end
+
+  defp reencrypt(schema, field) do
+    aad = EncryptedMap.aad(schema, field)
+    current = {:ok, Secrets.current_id()}
+
+    rows =
+      Repo.all(
+        from r in schema,
+          where: not is_nil(field(r, ^field)),
+          order_by: r.id,
+          lock: "FOR UPDATE",
+          select: {r.id, type(field(r, ^field), :binary)}
+      )
+
+    for {id, encrypted} <- rows, Secrets.key_id(encrypted) != current, reduce: [] do
+      unreadable ->
+        case EncryptedMap.decrypt(encrypted, aad) do
+          {:ok, map} ->
+            Repo.update_all(from(r in schema, where: r.id == ^id), set: [{field, map}])
+            unreadable
+
+          :error ->
+            unreadable ++ [{:unreadable, aad, id}]
+        end
+    end
+  end
+end

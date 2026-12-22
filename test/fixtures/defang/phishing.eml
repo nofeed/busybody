@@ -1,0 +1,13 @@
+Received: from mail.contoso-billing.example.net (unknown [198.51.100.23])
+	by mx1.corp.example.org (Postfix) with ESMTPS id 4F1C22A0B7
+	for <anna.keller@example.org>; Fri, 18 Dec 2026 08:14:02 +0000 (UTC)
+From: "Accounts Payable" <billing@contoso-billing.example.net>
+Reply-To: pay.desk+urgent@secure-mailbox.top
+To: anna.keller@example.org
+Subject: Overdue invoice INV-20261218.pdf
+Content-Type: text/html; charset=utf-8
+
+<p>Dear Anna,</p>
+<p>Invoice INV-20261218.pdf is overdue. Please <a href="https://login.contoso-billing.top/pay?id=8841&amp;u=anna">review it</a>
+today (or copy this link: http://203.0.113.77:8080/pay_(final)/index.php).</p>
+<p>Open it with Reader version 11.0.0.23.</p>

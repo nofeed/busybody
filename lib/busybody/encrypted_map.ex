@@ -1,79 +1,80 @@
 defmodule Busybody.EncryptedMap do
   @moduledoc """
-  A map encrypted in the database with the key in `BUSYBODY_ENCRYPTION_KEY`.
+  A map encrypted in the database with `Busybody.Secrets`, bound to its table and column.
 
-  Maps that this key cannot read load as empty, so a source asks for its key again instead of
-  breaking every page that lists it. See `Busybody.Sources.reencrypt_secrets/1` to change the key.
+  A map that no key reads loads as empty, with a warning, so a source asks for its key again
+  instead of breaking every page that lists it. `Busybody.Release.rotate_key/0` changes the key.
   """
 
-  use Ecto.Type
+  use Ecto.ParameterizedType
 
-  import Ecto.Query
+  require Logger
 
-  alias Busybody.Repo
-
-  @salt "encrypted map"
+  alias Busybody.Secrets
 
   @impl true
-  def type, do: :binary
+  # The schema is still compiling here, so the table is looked up when a value is used.
+  def init(opts),
+    do: %{schema: Keyword.fetch!(opts, :schema), field: Keyword.fetch!(opts, :field)}
 
   @impl true
-  def cast(%{} = map), do: {:ok, map}
-  def cast(_value), do: :error
+  def type(_params), do: :binary
 
   @impl true
-  def dump(%{} = map), do: {:ok, Plug.Crypto.encrypt(key(), @salt, map)}
-  def dump(_value), do: :error
+  def cast(nil, _params), do: {:ok, nil}
+  def cast(%{} = map, _params), do: {:ok, map}
+  def cast(_value, _params), do: :error
 
   @impl true
-  def load(encrypted) when is_binary(encrypted) do
-    case decrypt(encrypted, key()) do
-      {:ok, map} -> {:ok, map}
-      :error -> {:ok, %{}}
+  def dump(nil, _dumper, _params), do: {:ok, nil}
+
+  def dump(%{} = map, _dumper, %{schema: schema, field: field}),
+    do: {:ok, Secrets.encrypt(:erlang.term_to_binary(map), aad(schema, field))}
+
+  def dump(_value, _dumper, _params), do: :error
+
+  @impl true
+  def load(nil, _loader, _params), do: {:ok, nil}
+
+  def load(encrypted, _loader, %{schema: schema, field: field}) when is_binary(encrypted) do
+    aad = aad(schema, field)
+
+    case decrypt(encrypted, aad) do
+      {:ok, map} ->
+        {:ok, map}
+
+      :error ->
+        Logger.warning("#{aad}: a value that no key reads#{under(encrypted)}")
+
+        {:ok, %{}}
     end
   end
 
   @impl true
-  def embed_as(_format), do: :dump
+  def embed_as(_format, _params), do: :dump
 
-  @spec decrypt(binary(), key :: String.t()) :: {:ok, map()} | :error
-  def decrypt(encrypted, key) do
-    case Plug.Crypto.decrypt(key, @salt, encrypted, max_age: :infinity) do
-      {:ok, %{} = map} -> {:ok, map}
-      {:error, _reason} -> :error
+  @impl true
+  def equal?(a, b, _params), do: a == b
+
+  defp under(encrypted) do
+    case Secrets.key_id(encrypted) do
+      {:ok, id} -> ", under key #{id}"
+      :error -> ", in no format busybody knows"
     end
   end
 
-  @doc """
-  Encrypts `field` of every row of `schema` with the current key, where only `old_key` can read it.
-  Run it in a transaction, which it leaves to roll back when neither key reads a row: the error
-  names that row by its `label` field.
-  """
-  @spec reencrypt(module(), field :: atom(), label :: atom(), old_key :: String.t()) ::
-          {:ok, changed :: non_neg_integer()} | {:error, {:unreadable, String.t()}}
-  def reencrypt(schema, field, label, old_key) do
-    encrypted =
-      from r in schema,
-        where: not is_nil(field(r, ^field)),
-        lock: "FOR UPDATE",
-        select: {r.id, field(r, ^label), type(field(r, ^field), :binary)}
+  @doc "Where a value of `field` lives, as the additional data of its encryption."
+  @spec aad(module(), atom()) :: String.t()
+  def aad(schema, field), do: "#{schema.__schema__(:source)}.#{field}"
 
-    results = encrypted |> Repo.all() |> Enum.map(&reencrypt_row(schema, field, &1, old_key))
-    changed = Enum.count(results, &(&1 == :changed))
-    Enum.find(results, {:ok, changed}, &match?({:error, _}, &1))
-  end
-
-  defp reencrypt_row(schema, field, {id, label, encrypted}, old_key) do
-    with :error <- decrypt(encrypted, key()),
-         {:ok, map} <- decrypt(encrypted, old_key) do
-      Repo.update_all(from(r in schema, where: r.id == ^id), set: [{field, map}])
-      :changed
+  @doc "Only data that the key authenticated is turned back into a term."
+  @spec decrypt(binary(), String.t()) :: {:ok, map()} | :error
+  def decrypt(encrypted, aad) do
+    with {:ok, plaintext} <- Secrets.decrypt(encrypted, aad),
+         %{} = map <- Plug.Crypto.non_executable_binary_to_term(plaintext, [:safe]) do
+      {:ok, map}
     else
-      {:ok, _readable} -> :unchanged
-      :error -> {:error, {:unreadable, label}}
+      _other -> :error
     end
   end
-
-  @spec key() :: String.t()
-  def key, do: Application.fetch_env!(:busybody, :encryption_key)
 end
