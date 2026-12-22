@@ -12,6 +12,7 @@ defmodule Busybody.Repo.Migrations.TaxiiSeam do
 
     # Objects a source sent that busybody cannot map yet, kept so that a later version can.
     create table(:source_objects) do
+      # excellent_migrations:safety-assured-for-next-line column_reference_added
       add :source_id, references(:sources, on_delete: :delete_all), null: false
       add :stix_id, :text, null: false
       add :type, :text, null: false
@@ -21,6 +22,8 @@ defmodule Busybody.Repo.Migrations.TaxiiSeam do
       timestamps(type: :utc_datetime_usec)
     end
 
+    # The table is new and empty.
+    # excellent_migrations:safety-assured-for-next-line index_not_concurrently
     create unique_index(:source_objects, [:source_id, :stix_id])
   end
 end

@@ -1,6 +1,12 @@
 defmodule Busybody.Repo.Migrations.AddFetching do
   use Ecto.Migration
 
+  # Written before busybody's first release: the tables it changes are new or still empty.
+  # excellent_migrations:safety-assured-for-this-file index_not_concurrently
+  # excellent_migrations:safety-assured-for-this-file column_reference_added
+  # excellent_migrations:safety-assured-for-this-file table_dropped
+  # excellent_migrations:safety-assured-for-this-file column_removed
+
   def up do
     Oban.Migration.up()
 

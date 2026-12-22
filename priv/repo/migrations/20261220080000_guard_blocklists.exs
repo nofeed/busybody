@@ -1,6 +1,10 @@
 defmodule Busybody.Repo.Migrations.GuardBlocklists do
   use Ecto.Migration
 
+  # Written before busybody's first release: the tables it changes are new or still empty.
+  # excellent_migrations:safety-assured-for-this-file raw_sql_executed
+  # excellent_migrations:safety-assured-for-this-file index_not_concurrently
+
   def change do
     alter table(:sources) do
       add :provider, :text
