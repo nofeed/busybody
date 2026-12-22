@@ -91,7 +91,7 @@ defmodule BusybodyWeb.UserLive.SettingsTest do
 
   describe "update password form" do
     setup %{conn: conn} do
-      user = user_fixture()
+      user = user_fixture(%{role: :analyst})
       %{conn: log_in_user(conn, user), user: user}
     end
 

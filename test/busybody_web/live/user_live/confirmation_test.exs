@@ -7,7 +7,10 @@ defmodule BusybodyWeb.UserLive.ConfirmationTest do
   alias Busybody.Accounts
 
   setup do
-    %{unconfirmed_user: unconfirmed_user_fixture(), confirmed_user: user_fixture()}
+    %{
+      unconfirmed_user: unconfirmed_user_fixture(),
+      confirmed_user: user_fixture(%{role: :analyst})
+    }
   end
 
   describe "Confirm user" do

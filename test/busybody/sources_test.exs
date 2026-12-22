@@ -236,6 +236,79 @@ defmodule Busybody.SourcesTest do
     refute inspect(source) =~ "very secret"
   end
 
+  describe "a source can only reach the internet" do
+    defp fetch(url) do
+      source = source_fixture(%{config: %{"url" => url, "type" => "ipv4"}})
+      Sources.fetch(source, @now)
+    end
+
+    for url <- [
+          "https://169.254.169.254/latest/meta-data/",
+          "https://127.0.0.1/",
+          "https://2130706433/",
+          "https://0x7f.1/",
+          "https://10.0.0.5:8443/list.txt",
+          "https://user@192.168.1.1/",
+          "https://[::1]/",
+          "https://[::ffff:169.254.169.254]/",
+          "https://[fd00::1]/",
+          "https://localhost/",
+          "https://metadata.example/",
+          "https://METADATA.example/",
+          "https://internal6.example/"
+        ] do
+      test "not #{url}" do
+        Req.Test.stub(HTTP, fn _conn -> flunk("sent a request") end)
+        run = fetch(unquote(url))
+        assert %{status: :failed, error: %{"reason" => "internal_address"}} = run
+      end
+    end
+
+    test "through HTTPS" do
+      for url <- ["http://lists.example/a.txt", "file:///etc/passwd", "lists.example", "https://"],
+          do: assert(%{error: %{"reason" => "not_https"}} = fetch(url))
+    end
+
+    test "at the address that was checked, whatever DNS says next" do
+      Req.Test.stub(HTTP, fn conn ->
+        assert conn.host == "8.8.8.8"
+        Plug.Conn.send_resp(conn, 200, "9.9.9.9")
+      end)
+
+      assert %{status: :ok, new: 1} = fetch("https://lists.example/a.txt")
+    end
+
+    test "without following redirects" do
+      test = self()
+
+      Req.Test.stub(HTTP, fn conn ->
+        send(test, :request)
+
+        conn
+        |> Plug.Conn.put_resp_header("location", "https://169.254.169.254/")
+        |> Plug.Conn.send_resp(302, "")
+      end)
+
+      assert %{error: %{"reason" => "http_status", "detail" => 302}} =
+               fetch("https://lists.example/a.txt")
+
+      assert_received :request
+      refute_received :request
+    end
+
+    test "and a name that does not exist is a failure" do
+      assert %{error: %{"reason" => "unreachable"}} = fetch("https://unknown.example/")
+    end
+  end
+
+  test "a feed that does not end is cut off" do
+    respond(String.duplicate("x", 50_000_001))
+
+    for source <- [list("ipv4"), abuse_ch("urlhaus")] do
+      assert %{status: :failed, error: %{"reason" => "too_large"}} = Sources.fetch(source, @now)
+    end
+  end
+
   describe "a new encryption key" do
     setup do
       key = Application.fetch_env!(:busybody, :encryption_key)

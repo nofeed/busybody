@@ -19,6 +19,10 @@ defmodule BusybodyWeb do
 
   def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)
 
+  @doc "An IP address as text, such as the `remote_ip` of a connection."
+  @spec ip_text(:inet.ip_address()) :: String.t()
+  def ip_text(address), do: address |> :inet.ntoa() |> List.to_string()
+
   def router do
     quote do
       use Phoenix.Router, helpers: false

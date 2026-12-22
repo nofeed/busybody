@@ -3,7 +3,7 @@ defmodule Busybody.Blocklists do
 
   import Ecto.Query
 
-  alias Busybody.Accounts.Scope
+  alias Busybody.Accounts.{Scope, User}
   alias Busybody.Allowlist
   alias Busybody.Audit
   alias Busybody.Blocklists.{Blocklist, Contents, Entry, Pull}
@@ -62,7 +62,7 @@ defmodule Busybody.Blocklists do
   @doc "Replaces the token. The old one stops working at once."
   @spec rotate_token(Scope.t(), Blocklist.t()) ::
           {:ok, Blocklist.t(), token :: String.t()} | {:error, Ecto.Changeset.t()}
-  def rotate_token(%Scope{} = scope, %Blocklist{} = blocklist) do
+  def rotate_token(%Scope{user: %User{role: :admin}} = scope, %Blocklist{} = blocklist) do
     {token, hash} = new_token()
 
     blocklist
@@ -72,7 +72,7 @@ defmodule Busybody.Blocklists do
   end
 
   @spec delete(Scope.t(), Blocklist.t()) :: {:ok, Blocklist.t()} | {:error, Ecto.Changeset.t()}
-  def delete(%Scope{} = scope, %Blocklist{} = blocklist) do
+  def delete(%Scope{user: %User{role: :admin}} = scope, %Blocklist{} = blocklist) do
     blocklist
     |> Ecto.Changeset.change()
     |> save(scope, "blocklist.delete", &Repo.delete(&1, stale_error_field: :id))

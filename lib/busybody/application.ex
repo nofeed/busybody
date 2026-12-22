@@ -13,8 +13,8 @@ defmodule Busybody.Application do
       {DNSCluster, query: Application.get_env(:busybody, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Busybody.PubSub},
       {Oban, Application.fetch_env!(:busybody, Oban)},
-      # Start to serve requests, typically the last entry
-      BusybodyWeb.Endpoint
+      BusybodyWeb.Endpoint,
+      BusybodyWeb.FirstAdmin
     ]
 
     # See https://elixir.hexdocs.pm/Supervisor.html
