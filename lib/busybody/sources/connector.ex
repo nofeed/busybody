@@ -14,6 +14,9 @@ defmodule Busybody.Sources.Connector do
   @type reason ::
           :missing_key
           | :unexpected_response
+          | :not_https
+          | :internal_address
+          | :too_large
           | {:http_status, pos_integer()}
           | {:rate_limited, retry_after_seconds :: pos_integer() | nil}
           | {:unreachable, String.t()}

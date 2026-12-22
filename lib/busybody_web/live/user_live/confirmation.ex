@@ -65,10 +65,6 @@ defmodule BusybodyWeb.UserLive.Confirmation do
             </.button>
           <% end %>
         </.form>
-
-        <p :if={!@user.confirmed_at} class="mt-8 rounded-lg border border-gray-300 bg-white p-4">
-          Tip: If you prefer passwords, you can enable them in the user settings.
-        </p>
       </div>
     </Layouts.app>
     """

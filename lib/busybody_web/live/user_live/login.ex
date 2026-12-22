@@ -15,11 +15,7 @@ defmodule BusybodyWeb.UserLive.Login do
               <%= if @current_scope do %>
                 You need to reauthenticate to perform sensitive actions on your account.
               <% else %>
-                Don't have an account? <.link
-                  navigate={~p"/users/register"}
-                  class="font-semibold text-blue-700 hover:underline"
-                  phx-no-format
-                >Sign up</.link> for an account now.
+                No account? Ask an admin to invite you.
               <% end %>
             </:subtitle>
           </.header>
@@ -103,7 +99,8 @@ defmodule BusybodyWeb.UserLive.Login do
 
     form = to_form(%{"email" => email}, as: "user")
 
-    {:ok, assign(socket, form: form, trigger_submit: false)}
+    ip = BusybodyWeb.ip_text(get_connect_info(socket, :peer_data).address)
+    {:ok, assign(socket, form: form, trigger_submit: false, ip: ip)}
   end
 
   @impl true
@@ -112,19 +109,19 @@ defmodule BusybodyWeb.UserLive.Login do
   end
 
   def handle_event("submit_magic", %{"user" => %{"email" => email}}, socket) do
-    if user = Accounts.get_user_by_email(email) do
-      Accounts.deliver_login_instructions(
-        user,
-        &url(~p"/users/log-in/#{&1}")
-      )
-    end
+    {kind, message} =
+      case Accounts.request_sign_in_link(email, socket.assigns.ip, &url(~p"/users/log-in/#{&1}")) do
+        :ok ->
+          {:info,
+           "If your email is in our system, you will receive instructions for logging in shortly."}
 
-    info =
-      "If your email is in our system, you will receive instructions for logging in shortly."
+        {:error, {:retry_after, seconds}} ->
+          {:error, BusybodyWeb.UserAuth.wait_message(seconds)}
+      end
 
     {:noreply,
      socket
-     |> put_flash(:info, info)
+     |> put_flash(kind, message)
      |> push_navigate(to: ~p"/users/log-in")}
   end
 

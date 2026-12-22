@@ -2,8 +2,7 @@ defmodule Busybody.Sources.Connectors.GenericList do
   @moduledoc """
   A text file with one indicator per line. `#` and `;` start a comment.
 
-  The file is read as it downloads. An admin chooses the address, which may be on the internal
-  network on purpose, so it is not restricted beyond `http` and `https`.
+  The file is read as it downloads.
   """
 
   @behaviour Busybody.Sources.Connector
@@ -34,8 +33,8 @@ defmodule Busybody.Sources.Connectors.GenericList do
   def fetch(%{config: %{"url" => url, "type" => type}}, _cursor, _now) do
     type = Enum.find(Indicator.types(), &(Atom.to_string(&1) == type))
 
-    with {:ok, response} <- HTTP.request(url: url, into: :self),
-         do: {:ok, response.body |> lines() |> Stream.map(&{type, &1}), nil}
+    with {:ok, chunks} <- HTTP.request(url: url),
+         do: {:ok, chunks |> lines() |> Stream.map(&{type, &1}), nil}
   end
 
   @impl true
