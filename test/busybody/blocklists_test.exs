@@ -32,9 +32,10 @@ defmodule Busybody.BlocklistsTest do
   end
 
   defp values(blocklist, now \\ @now) do
-    blocklist
-    |> Blocklists.reduce_while(now, [], fn rows, acc -> {:cont, acc ++ rows} end)
-    |> Enum.map(& &1.value)
+    Blocklists.reduce_while(blocklist, :txt, now, [], fn
+      {:version, _version}, acc -> {:cont, acc}
+      {:rows, rows}, acc -> {:cont, acc ++ Enum.map(rows, & &1.value)}
+    end)
   end
 
   defp put(scope, blocklist, kind, text),
@@ -190,6 +191,7 @@ defmodule Busybody.BlocklistsTest do
   describe "access" do
     test "needs the current token", %{scope: scope} do
       {%{id: id, slug: slug} = blocklist, token} = blocklist_fixture(scope)
+      assert "bb_feed_" <> _ = token
       assert {:ok, %{id: ^id}} = Blocklists.authenticate(slug, token)
       assert Blocklists.authenticate(slug, "wrong") == {:error, :unauthorized}
       assert Blocklists.authenticate("nope", token) == {:error, :unauthorized}

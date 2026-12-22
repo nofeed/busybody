@@ -94,6 +94,21 @@ defmodule BusybodyWeb.FeedControllerTest do
     assert get_resp_header(changed, "etag") != [etag]
   end
 
+  test "the tag is the digest of the rows it came with", context do
+    %{conn: conn, scope: scope, blocklist: blocklist, token: token} = context
+    md5 = &(:crypto.hash(:md5, &1) |> Base.encode16(case: :lower))
+
+    ingest("9.9.9.9")
+    response = fetch(conn, blocklist, "txt", token)
+    assert response(response, 200) == "8.8.8.8\n9.9.9.9\n"
+    assert get_resp_header(response, "etag") == [~s("#{md5.("8.8.8.8\n9.9.9.9")}")]
+
+    {:ok, empty} = Blocklists.update(scope, blocklist, %{types: [:domain]})
+    response = fetch(conn, empty, "txt", token)
+    assert response(response, 200) == ""
+    assert get_resp_header(response, "etag") == [~s("#{md5.("")}")]
+  end
+
   test "remembers who fetched it", %{conn: conn, scope: scope, blocklist: blocklist, token: token} do
     for agent <- ["FortiGate/7.4", "FortiGate/7.4", "curl/8.4"],
         do: conn |> put_req_header("user-agent", agent) |> fetch(blocklist, "txt", token)
