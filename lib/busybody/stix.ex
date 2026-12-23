@@ -5,21 +5,28 @@ defmodule Busybody.Stix do
   """
 
   alias Busybody.Intel.{Normalise, TLP}
-  alias Stix.V21.{DomainName, EmailAddr, File, IPv4Addr, IPv6Addr, MarkingDefinition, URL}
+  alias Stix.V21.{MarkingDefinition, Observable}
 
-  @hashes %{md5: "MD5", sha1: "SHA-1", sha256: "SHA-256", sha512: "SHA-512"}
+  # The property of an observable that holds a value of each type, as patterns name it.
+  @objects %{
+    ipv4: {"ipv4-addr", ["value"]},
+    ipv4_cidr: {"ipv4-addr", ["value"]},
+    ipv6: {"ipv6-addr", ["value"]},
+    ipv6_cidr: {"ipv6-addr", ["value"]},
+    domain: {"domain-name", ["value"]},
+    url: {"url", ["value"]},
+    email: {"email-addr", ["value"]},
+    md5: {"file", ["hashes", "MD5"]},
+    sha1: {"file", ["hashes", "SHA-1"]},
+    sha256: {"file", ["hashes", "SHA-256"]},
+    sha512: {"file", ["hashes", "SHA-512"]}
+  }
 
-  # The properties of observables that hold a value busybody stores, as patterns name them.
-  @paths Map.merge(
-           %{
-             {"ipv4-addr", ["value"]} => :ipv4,
-             {"ipv6-addr", ["value"]} => :ipv6,
-             {"domain-name", ["value"]} => :domain,
-             {"url", ["value"]} => :url,
-             {"email-addr", ["value"]} => :email
-           },
-           Map.new(@hashes, fn {type, name} -> {{"file", ["hashes", name]}, type} end)
-         )
+  # A network is told from an address by its value.
+  @paths for {type, path} <- @objects,
+             type not in [:ipv4_cidr, :ipv6_cidr],
+             into: %{},
+             do: {path, type}
 
   @tlp %{
     "clear" => :clear,
@@ -37,33 +44,25 @@ defmodule Busybody.Stix do
       "ipv4-addr--28bb3599-77cd-5a82-a950-b5bc3caf07c4"
   """
   @spec observable(Normalise.type(), String.t()) :: {:ok, struct()} | {:error, Stix.Error.t()}
-  def observable(type, value) when type in [:ipv4, :ipv4_cidr], do: IPv4Addr.new(value: value)
-  def observable(type, value) when type in [:ipv6, :ipv6_cidr], do: IPv6Addr.new(value: value)
-  def observable(:domain, value), do: DomainName.new(value: value)
-  def observable(:url, value), do: URL.new(value: value)
-  def observable(:email, value), do: EmailAddr.new(value: value)
-
-  def observable(type, value) when is_map_key(@hashes, type),
-    do: File.new(hashes: %{Map.fetch!(@hashes, type) => value})
+  def observable(type, value) do
+    {object_type, path} = Map.fetch!(@objects, type)
+    Observable.new(object_type, path, value)
+  end
 
   @doc """
-  The values of a cyber-observable that busybody stores, with their types.
+  The values of `Stix.V21.Observable.values/1` that busybody stores, with their types. A defanged
+  observable has none.
 
       iex> {:ok, file} = Stix.V21.File.new(hashes: %{"MD5" => "d41d8cd98f00b204e9800998ecf8427e"})
       iex> Busybody.Stix.values(file)
       [md5: "d41d8cd98f00b204e9800998ecf8427e"]
   """
   @spec values(struct()) :: [{Normalise.type(), String.t()}]
-  def values(%IPv4Addr{value: value}), do: [{network(:ipv4, value), value}]
-  def values(%IPv6Addr{value: value}), do: [{network(:ipv6, value), value}]
-  def values(%DomainName{value: value}), do: [domain: value]
-  def values(%URL{value: value}), do: [url: value]
-  def values(%EmailAddr{value: value}), do: [email: value]
-
-  def values(%File{hashes: %{} = hashes}),
-    do: for({type, name} <- @hashes, value = hashes[name], do: {type, value})
-
-  def values(_object), do: []
+  def values(object) do
+    for {object_type, path, value} <- Observable.values(object),
+        type = @paths[{object_type, path}],
+        do: {network(type, value), value}
+  end
 
   @doc """
   The values of `Stix.Pattern.values/1` that busybody stores, with their types, and whether each
