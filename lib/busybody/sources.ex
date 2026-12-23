@@ -3,8 +3,8 @@ defmodule Busybody.Sources do
 
   import Ecto.Query
 
-  alias Busybody.Intel
-  alias Busybody.Repo
+  alias Busybody.Accounts.{Scope, User}
+  alias Busybody.{Audit, Intel, Repo}
   alias Busybody.Sources.{Connector, FetchRun, FetchWorker, Source, TooLargeError}
   alias Busybody.Sources.Connectors.Taxii
 
@@ -83,6 +83,132 @@ defmodule Busybody.Sources do
       from s in Source,
         where: s.enabled and (is_nil(s.next_fetch_at) or s.next_fetch_at <= ^now)
     )
+  end
+
+  @typedoc """
+  What the Sources page says about a source. A secret that no key reads loads as an empty map
+  (see `Busybody.EncryptedMap`), so the source needs its key again.
+  """
+  @type status ::
+          :needs_key
+          | :disabled
+          | :not_run
+          | :running
+          | :working
+          | :needs_auth_key
+          | {:rate_limited, until :: DateTime.t()}
+          | {:failed, error :: map()}
+
+  @doc "Every source by name, with its last run and the new indicators its runs found since midnight UTC."
+  @spec overview(Scope.t(), DateTime.t()) :: [
+          %{
+            source: Source.t(),
+            last_run: FetchRun.t() | nil,
+            status: status(),
+            new_today: non_neg_integer()
+          }
+        ]
+  def overview(%Scope{user: %User{role: :admin}}, now) do
+    midnight = DateTime.new!(DateTime.to_date(now), ~T[00:00:00])
+
+    last_runs =
+      from(r in FetchRun, distinct: r.source_id, order_by: [desc: r.started_at, desc: r.id])
+      |> Repo.all()
+      |> Map.new(&{&1.source_id, &1})
+
+    new_today =
+      from(r in FetchRun,
+        where: r.started_at >= ^midnight,
+        group_by: r.source_id,
+        select: {r.source_id, sum(r.new)}
+      )
+      |> Repo.all()
+      |> Map.new()
+
+    for source <- Repo.all(from s in Source, order_by: s.name) do
+      run = last_runs[source.id]
+
+      %{
+        source: source,
+        last_run: run,
+        status: status(source, run),
+        new_today: Map.get(new_today, source.id, 0)
+      }
+    end
+  end
+
+  defp status(%Source{secrets: secrets}, _run) when secrets == %{}, do: :needs_key
+  defp status(%Source{enabled: false}, _run), do: :disabled
+  defp status(_source, nil), do: :not_run
+  defp status(_source, %FetchRun{status: :running}), do: :running
+  defp status(_source, %FetchRun{status: :ok}), do: :working
+  defp status(_source, %FetchRun{status: :rate_limited, retry_at: at}), do: {:rate_limited, at}
+
+  defp status(_source, %FetchRun{status: :failed, error: %{"reason" => "missing_key"}}),
+    do: :needs_auth_key
+
+  defp status(_source, %FetchRun{status: :failed, error: error}), do: {:failed, error}
+
+  @doc "Turns a source on. One with terms stays off until an admin accepts them."
+  @spec enable(Scope.t(), integer()) :: :ok | {:error, :not_found | :terms_not_accepted}
+  def enable(%Scope{user: %User{role: :admin}} = scope, id) do
+    change_source(scope, id, "source.enable", fn source ->
+      if source.terms_accepted_at || Connector.module(source.connector).terms_url() == nil do
+        Repo.update!(Ecto.Changeset.change(source, enabled: true))
+        {:ok, %{}}
+      else
+        {:error, :terms_not_accepted}
+      end
+    end)
+  end
+
+  @spec disable(Scope.t(), integer()) :: :ok | {:error, :not_found}
+  def disable(%Scope{user: %User{role: :admin}} = scope, id) do
+    change_source(scope, id, "source.disable", fn source ->
+      Repo.update!(Ecto.Changeset.change(source, enabled: false))
+      {:ok, %{}}
+    end)
+  end
+
+  @doc "Records that an admin accepted the terms of a source, so it can be turned on."
+  @spec accept_terms(Scope.t(), integer(), DateTime.t()) :: :ok | {:error, :not_found}
+  def accept_terms(%Scope{user: %User{role: :admin}} = scope, id, now) do
+    change_source(scope, id, "source.accept_terms", fn source ->
+      Repo.update!(Ecto.Changeset.change(source, terms_accepted_at: now))
+      {:ok, %{terms: Connector.module(source.connector).terms_url()}}
+    end)
+  end
+
+  @doc "Queues a fetch of a source that is on, unless one is already queued or running."
+  @spec run_now(Scope.t(), integer()) :: :ok | {:error, :not_found | :disabled | :already_queued}
+  def run_now(%Scope{user: %User{role: :admin}} = scope, id) do
+    change_source(scope, id, "source.run_now", fn
+      %Source{enabled: false} ->
+        {:error, :disabled}
+
+      source ->
+        case enqueue_fetch(source) do
+          {:ok, %Oban.Job{conflict?: false}} -> {:ok, %{}}
+          {:ok, %Oban.Job{conflict?: true}} -> {:error, :already_queued}
+        end
+    end)
+  end
+
+  # The source is read again under a lock, so a page that shows an old state changes the current one.
+  defp change_source(scope, id, action, change) do
+    result =
+      Repo.transact(fn ->
+        with %Source{} = source <-
+               Repo.one(from s in Source, where: s.id == ^id, lock: "FOR UPDATE"),
+             {:ok, details} <- change.(source) do
+          {:ok, Audit.log!(scope, action, source.name, details)}
+        else
+          nil -> {:error, :not_found}
+          error -> error
+        end
+      end)
+
+    with {:ok, _event} <- result, do: :ok
   end
 
   @spec enqueue_fetch(Source.t()) :: {:ok, Oban.Job.t()} | {:error, term()}

@@ -76,6 +76,7 @@ defmodule BusybodyWeb.Router do
         {BusybodyWeb.UserAuth, :require_two_step}
       ] do
       live "/users", UserLive.Index
+      live "/sources", SourceLive.Index
     end
 
     post "/users/update-password", UserSessionController, :update_password
