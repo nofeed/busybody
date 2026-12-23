@@ -64,16 +64,16 @@ defmodule BusybodyWeb.ClientIpPropertiesTest do
   # The model: the last entry that is an address outside every proxy; a malformed entry, or
   # none left, gives the peer.
   defp expected(peer, chain, proxies) do
-    if trusted?(peer, proxies) do
-      chain
-      |> Enum.reverse()
-      |> Enum.reduce_while(peer, fn
-        {:garbage, _text}, peer -> {:halt, peer}
-        {ip, _text}, peer -> if trusted?(ip, proxies), do: {:cont, peer}, else: {:halt, ip}
-      end)
-    else
-      peer
-    end
+    if trusted?(peer, proxies), do: last_client(peer, chain, proxies), else: peer
+  end
+
+  defp last_client(peer, chain, proxies) do
+    chain
+    |> Enum.reverse()
+    |> Enum.reduce_while(peer, fn
+      {:garbage, _text}, peer -> {:halt, peer}
+      {ip, _text}, peer -> if trusted?(ip, proxies), do: {:cont, peer}, else: {:halt, ip}
+    end)
   end
 
   defp trusted?(ip, proxies) do
