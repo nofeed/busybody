@@ -7,6 +7,7 @@ defmodule Busybody.Sources.Connectors.URLhaus do
 
   @behaviour Busybody.Sources.Connector
 
+  alias Busybody.Sources.Connector
   alias Busybody.Sources.Connectors.AbuseCh
 
   @impl true
@@ -24,7 +25,9 @@ defmodule Busybody.Sources.Connectors.URLhaus do
   @impl true
   def fetch(source, _cursor, _now) do
     url = "https://urlhaus-api.abuse.ch/v1/urls/recent/"
-    with {:ok, records} <- AbuseCh.request(source, "urls", url: url), do: {:ok, records, nil}
+
+    with {:ok, records} <- AbuseCh.request(source, "urls", url: url),
+         do: {:ok, Connector.items(records, nil)}
   end
 
   @impl true
@@ -43,10 +46,10 @@ defmodule Busybody.Sources.Connectors.URLhaus do
 
     # A URL that still serves malware counts as seen now.
     case record do
-      %{"url_status" => "online"} -> [report]
-      _ -> [Map.put(report, :last_seen, added)]
+      %{"url_status" => "online"} -> {:ok, [report]}
+      _ -> {:ok, [Map.put(report, :last_seen, added)]}
     end
   end
 
-  def to_reports(_record), do: []
+  def to_reports(_record), do: AbuseCh.unknown()
 end

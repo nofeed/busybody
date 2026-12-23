@@ -24,6 +24,10 @@ defmodule Busybody.Sources.Connectors.AbuseCh do
     end
   end
 
+  @doc "What `to_reports/1` returns for a record of a shape the connector does not know."
+  @spec unknown() :: {:error, String.t()}
+  def unknown, do: {:error, "of an unknown shape"}
+
   @doc "Reads `2026-12-20 03:54:11`, with or without ` UTC` after it."
   @spec time(String.t()) :: DateTime.t()
   def time(<<date_time::binary-size(19), _utc::binary>>) do

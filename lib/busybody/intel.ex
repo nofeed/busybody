@@ -7,7 +7,7 @@ defmodule Busybody.Intel do
   alias Busybody.Audit
   alias Busybody.Intel.{FalsePositive, Inet, Normalise, Observable, Score, SourceReport, TLP}
   alias Busybody.{Repo, Stix}
-  alias Busybody.Sources.Source
+  alias Busybody.Sources.{Source, SourceObject}
 
   @batch_size 1_000
   @max_description 500
@@ -36,34 +36,73 @@ defmodule Busybody.Intel do
           updated: non_neg_integer(),
           unchanged: non_neg_integer(),
           rejected: non_neg_integer(),
-          without_stix_id: non_neg_integer()
+          without_stix_id: non_neg_integer(),
+          skipped: non_neg_integer(),
+          rejections: %{String.t() => pos_integer()},
+          by_type: %{String.t() => %{String.t() => pos_integer()}}
         }
+
+  @typedoc """
+  What `ingest/3` reads besides entries: the source's cursor, saved with the entries before it; a
+  STIX object kept for later, with the reason it was skipped; and a record that could not be read,
+  with its STIX type if it has one.
+  """
+  @type item ::
+          entry()
+          | {:cursor, map()}
+          | {:skipped, reason :: String.t(), object :: map()}
+          | {:rejected, reason :: String.t(), stix_type :: String.t() | nil}
 
   @doc """
   Stores what a source reports and scores the observables again.
 
-  Entries are read lazily and stored in batches, each in its own transaction. An entry counts as
-  `unchanged` when the source only confirms what it said before.
+  Items are read lazily and stored in batches, each in its own transaction. A cursor ends its
+  batch, so it is saved only with everything before it. An entry counts as `unchanged` when the
+  source only confirms what it said before. `rejections` counts the rejected records by their
+  reason, and `by_type` the skipped and rejected STIX objects by their type; entries with values
+  that are not valid are only in `rejected`.
   """
-  @spec ingest(Source.t(), Enumerable.t(entry()), DateTime.t()) :: counts()
-  def ingest(%Source{} = source, entries, %DateTime{} = now) do
-    entries
+  @spec ingest(Source.t(), Enumerable.t(item()), DateTime.t()) :: counts()
+  def ingest(%Source{} = source, items, %DateTime{} = now) do
+    counts = %{
+      new: 0,
+      updated: 0,
+      unchanged: 0,
+      rejected: 0,
+      without_stix_id: 0,
+      skipped: 0,
+      rejections: %{},
+      by_type: %{}
+    }
+
+    items
     |> chunk_samples()
-    |> Enum.reduce(%{new: 0, updated: 0, unchanged: 0, rejected: 0, without_stix_id: 0}, fn batch,
-                                                                                            counts ->
-      Map.merge(counts, ingest_batch(source, batch, now), fn _key, a, b -> a + b end)
-    end)
+    |> Enum.reduce(
+      counts,
+      &Map.merge(&2, ingest_batch(source, &1, now), fn key, a, b -> add(key, a, b) end)
+    )
   end
 
-  # Batches of about @batch_size entries, which never split the hashes of one sample.
-  defp chunk_samples(entries) do
+  defp add(:rejections, a, b), do: sum(a, b)
+  defp add(:by_type, a, b), do: Map.merge(a, b, fn _type, a, b -> sum(a, b) end)
+  defp add(_count, a, b), do: a + b
+
+  defp sum(a, b), do: Map.merge(a, b, fn _key, a, b -> a + b end)
+
+  # Batches of about @batch_size items, which never split the hashes of one sample, and end at a
+  # cursor.
+  defp chunk_samples(items) do
     Stream.chunk_while(
-      entries,
+      items,
       [],
-      fn entry, batch ->
-        if length(batch) >= @batch_size and Map.get(entry, :sample) != Map.get(hd(batch), :sample),
-          do: {:cont, Enum.reverse(batch), [entry]},
-          else: {:cont, [entry | batch]}
+      fn
+        {:cursor, _cursor} = cursor, batch ->
+          {:cont, Enum.reverse([cursor | batch]), []}
+
+        item, batch ->
+          if length(batch) >= @batch_size and sample(item) != sample(hd(batch)),
+            do: {:cont, Enum.reverse(batch), [item]},
+            else: {:cont, [item | batch]}
       end,
       fn
         [] -> {:cont, []}
@@ -210,23 +249,79 @@ defmodule Busybody.Intel do
     if ids == [], do: :ok, else: ids |> List.last() |> rescore(now)
   end
 
-  defp ingest_batch(source, batch, now) do
-    valid = Enum.flat_map(batch, &validate(source, &1))
-    # The order keeps two sources that share values from deadlocking.
-    entries = valid |> Map.new(&{{&1.type, &1.value}, &1}) |> Enum.sort()
+  defp sample(%{} = entry), do: Map.get(entry, :sample)
+  defp sample(_item), do: nil
 
-    {:ok, changes} = Repo.transact(fn -> {:ok, store(source, entries, now)} end)
+  defp ingest_batch(source, batch, now) do
+    {entries, others} = Enum.split_with(batch, &is_map/1)
+    valid = Enum.flat_map(entries, &validate(source, &1))
+    # The order keeps two sources that share values from deadlocking.
+    sorted = valid |> Map.new(&{{&1.type, &1.value}, &1}) |> Enum.sort()
+    skipped = for {:skipped, reason, object} <- others, do: {reason, object}
+    rejected = for {:rejected, reason, type} <- others, do: {reason, type}
+
+    {:ok, changes} =
+      Repo.transact(fn ->
+        changes = store(source, sorted, now)
+        keep(source, skipped, now)
+
+        for {:cursor, cursor} <- others,
+            do:
+              Repo.update_all(from(s in Source, where: s.id == ^source.id), set: [cursor: cursor])
+
+        {:ok, changes}
+      end)
 
     Map.merge(
       %{
         new: 0,
         updated: 0,
         unchanged: 0,
-        rejected: length(batch) - length(valid),
-        without_stix_id: Enum.count(valid, &is_nil(&1.stix_id))
+        rejected: length(entries) - length(valid) + length(rejected),
+        without_stix_id: Enum.count(valid, &is_nil(&1.stix_id)),
+        skipped: length(skipped),
+        rejections: rejected |> Enum.map(&elem(&1, 0)) |> Enum.frequencies(),
+        by_type: by_type(skipped, rejected)
       },
       Enum.frequencies(changes)
     )
+  end
+
+  defp by_type(skipped, rejected) do
+    (for({_reason, %{"type" => type}} <- skipped, do: {type, "skipped"}) ++
+       for({_reason, type} <- rejected, type != nil, do: {type, "rejected"}))
+    |> Enum.frequencies()
+    |> Enum.reduce(%{}, fn {{type, kind}, count}, by_type ->
+      Map.update(by_type, type, %{kind => count}, &Map.put(&1, kind, count))
+    end)
+  end
+
+  # The latest version received replaces the others. Two copies of one object in a batch would
+  # make the insert fail, so the last one is kept.
+  defp keep(_source, [], _now), do: :ok
+
+  defp keep(source, skipped, now) do
+    rows =
+      for {reason, %{"id" => id, "type" => type} = object} <- skipped,
+          into: %{},
+          do:
+            {id,
+             %{
+               source_id: source.id,
+               stix_id: id,
+               type: type,
+               reason: reason,
+               raw: object,
+               inserted_at: now,
+               updated_at: now
+             }}
+
+    Repo.insert_all(SourceObject, Map.values(rows),
+      on_conflict: {:replace, [:type, :reason, :raw, :updated_at]},
+      conflict_target: [:source_id, :stix_id]
+    )
+
+    :ok
   end
 
   # PostgreSQL stores no broken UTF-8 and no NUL character, and one entry must not stop the feed.
