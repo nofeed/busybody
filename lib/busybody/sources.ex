@@ -6,6 +6,7 @@ defmodule Busybody.Sources do
   alias Busybody.Intel
   alias Busybody.Repo
   alias Busybody.Sources.{Connector, FetchRun, FetchWorker, Source, TooLargeError}
+  alias Busybody.Sources.Connectors.Taxii
 
   require Logger
 
@@ -129,7 +130,7 @@ defmodule Busybody.Sources do
       {:error, :too_large}
 
     error in Deniro.Error ->
-      {:error, {:taxii, Exception.message(error)}}
+      {:error, Taxii.reason(error)}
   end
 
   defp store(source, connector, items, now) do
