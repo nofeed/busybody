@@ -215,6 +215,34 @@ defmodule Busybody.SourcesTest do
       assert Enum.sort(ids) == Enum.sort([never.id, due.id])
     end
 
+    test "a fetch cut off by a restart is rescued, and the source is fetched again" do
+      source = source_fixture(%{enabled: true})
+      assert :ok = perform_job(Scheduler, %{})
+      [job] = all_enqueued(worker: FetchWorker)
+
+      # The server stopped while the job ran, two hours ago.
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id),
+        set: [
+          state: "executing",
+          attempt: 1,
+          attempted_at: DateTime.add(DateTime.utc_now(), -2, :hour)
+        ]
+      )
+
+      assert {:ok, %{conflict?: true}} = Sources.enqueue_fetch(source)
+
+      rescue_after =
+        Application.fetch_env!(:busybody, Oban)[:lifeline][:rescue_after]
+        |> Oban.Period.to_milliseconds()
+
+      # A fetch that is still running is never rescued.
+      assert FetchWorker.timeout(job) < rescue_after
+
+      Oban.Engine.rescue_jobs(Oban.config(), Oban.Job, rescue_after: rescue_after)
+      assert %{state: "discarded"} = Repo.get!(Oban.Job, job.id)
+      assert {:ok, %{conflict?: false}} = Sources.enqueue_fetch(source)
+    end
+
     test "the job fetches the source, and copes with one that is gone" do
       respond("8.8.8.8")
       source = list("ipv4")
