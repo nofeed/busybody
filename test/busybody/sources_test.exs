@@ -166,6 +166,15 @@ defmodule Busybody.SourcesTest do
       assert_in_delta DateTime.diff(retry_at, DateTime.utc_now()), 120, 2
     end
 
+    test "an unavailable server is retried when it says so" do
+      Req.Test.stub(HTTP, fn conn ->
+        conn |> Plug.Conn.put_resp_header("retry-after", "300") |> Plug.Conn.send_resp(503, "")
+      end)
+
+      assert %{status: :rate_limited, retry_at: retry_at} = Sources.fetch(list("ipv4"), @now)
+      assert_in_delta DateTime.diff(retry_at, DateTime.utc_now()), 300, 2
+    end
+
     test "waits longer after each failure, up to a day, and starts over after a success" do
       respond(500, "")
       source = list("ipv4")
