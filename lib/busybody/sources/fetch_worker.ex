@@ -12,6 +12,11 @@ defmodule Busybody.Sources.FetchWorker do
 
   alias Busybody.Sources
 
+  # Well below the lifeline's hour in the Oban config, so a running fetch is never rescued. A
+  # stopped fetch goes on from its saved cursor the next time.
+  @impl true
+  def timeout(_job), do: :timer.minutes(30)
+
   @impl true
   def perform(%Oban.Job{args: %{"source_id" => id}}) do
     case Sources.get(id) do
