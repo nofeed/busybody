@@ -5,6 +5,7 @@ defmodule Busybody.IntelTest do
 
   alias Busybody.Intel
   alias Busybody.Intel.{Observable, SourceReport}
+  alias Busybody.Sources.{Source, SourceObject}
 
   @now ~U[2026-12-20 12:00:00.000000Z]
   @md5 String.duplicate("af", 16)
@@ -18,7 +19,16 @@ defmodule Busybody.IntelTest do
     source = source_fixture(%{confidence: 75, tlp: :green})
 
     assert Intel.ingest(source, [entry(:domain, "EVIL.com")], @now) ==
-             %{new: 1, updated: 0, unchanged: 0, rejected: 0, without_stix_id: 0}
+             %{
+               new: 1,
+               updated: 0,
+               unchanged: 0,
+               rejected: 0,
+               without_stix_id: 0,
+               skipped: 0,
+               rejections: %{},
+               by_type: %{}
+             }
 
     assert [observable] = Repo.all(Observable)
     expires_at = days(@now, 90)
@@ -126,7 +136,16 @@ defmodule Busybody.IntelTest do
     entries = [entry(:ipv4, "8.8.8.8"), entry(:ipv4, "9.9.9.9", %{labels: ["asyncrat"]})]
 
     assert Intel.ingest(source, entries, later) ==
-             %{new: 0, updated: 1, unchanged: 1, rejected: 0, without_stix_id: 0}
+             %{
+               new: 0,
+               updated: 1,
+               unchanged: 1,
+               rejected: 0,
+               without_stix_id: 0,
+               skipped: 0,
+               rejections: %{},
+               by_type: %{}
+             }
 
     assert %{first_seen: @now, last_seen: ^later} = Repo.get_by!(Observable, value: "8.8.8.8")
     assert Repo.aggregate(SourceReport, :count) == 2
@@ -201,5 +220,49 @@ defmodule Busybody.IntelTest do
     assert %{new: 1, rejected: 4} = Intel.ingest(source_fixture(), entries, @now)
     assert [%{description: description}] = Repo.all(SourceReport)
     assert String.length(description) == 500
+  end
+
+  describe "items besides entries" do
+    test "a cursor is saved with what came before it, and not after a failure" do
+      source = source_fixture()
+
+      items =
+        Stream.concat([
+          [entry(:ipv4, "8.8.8.8"), {:cursor, %{"at" => "first"}}, entry(:ipv4, "9.9.9.9")],
+          Stream.map([:cut], fn _ -> raise "cut" end)
+        ])
+
+      assert_raise RuntimeError, "cut", fn -> Intel.ingest(source, items, @now) end
+
+      assert Repo.get!(Source, source.id).cursor == %{"at" => "first"}
+      assert Repo.get_by(Observable, value: "8.8.8.8")
+      refute Repo.get_by(Observable, value: "9.9.9.9")
+    end
+
+    test "skipped objects are kept, the latest replacing the others, and counted by type" do
+      source = source_fixture()
+      malware = %{"type" => "malware", "id" => "malware--0c7b5b88-8ff7-4a4d-aa9d-feb398cd0061"}
+
+      items = [
+        {:skipped, "not mapped", Map.put(malware, "name", "a")},
+        {:rejected, "pattern: not valid", "indicator"},
+        {:rejected, "of an unknown shape", nil},
+        {:skipped, "not mapped", Map.put(malware, "name", "b")}
+      ]
+
+      assert %{
+               skipped: 2,
+               rejected: 2,
+               rejections: %{"pattern: not valid" => 1, "of an unknown shape" => 1},
+               by_type: %{"malware" => %{"skipped" => 2}, "indicator" => %{"rejected" => 1}}
+             } = Intel.ingest(source, items, @now)
+
+      Intel.ingest(source, [{:skipped, "not mapped", Map.put(malware, "name", "c")}], @now)
+
+      assert [%SourceObject{stix_id: id, type: "malware", reason: "not mapped", raw: raw}] =
+               Repo.all(SourceObject)
+
+      assert {id, raw["name"]} == {malware["id"], "c"}
+    end
   end
 end

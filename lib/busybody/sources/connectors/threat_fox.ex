@@ -3,6 +3,7 @@ defmodule Busybody.Sources.Connectors.ThreatFox do
 
   @behaviour Busybody.Sources.Connector
 
+  alias Busybody.Sources.Connector
   alias Busybody.Sources.Connectors.AbuseCh
 
   @max_days 7
@@ -26,7 +27,7 @@ defmodule Busybody.Sources.Connectors.ThreatFox do
     options = [method: :post, url: "https://threatfox-api.abuse.ch/api/v1/", body: body]
 
     with {:ok, records} <- AbuseCh.request(source, "data", options),
-         do: {:ok, records, %{"fetched_at" => DateTime.to_iso8601(now)}}
+         do: {:ok, Connector.items(records, %{"fetched_at" => DateTime.to_iso8601(now)})}
   end
 
   defp days(nil, _now), do: @max_days
@@ -41,10 +42,10 @@ defmodule Busybody.Sources.Connectors.ThreatFox do
     case Regex.run(~r/^\[?(.+?)\]?:(\d+)$/, ioc) do
       [_, ip, port] ->
         type = if String.contains?(ip, ":"), do: :ipv6, else: :ipv4
-        [report(type, ip, description(record) <> ", port " <> port, record)]
+        {:ok, [report(type, ip, description(record) <> ", port " <> port, record)]}
 
       nil ->
-        []
+        AbuseCh.unknown()
     end
   end
 
@@ -53,9 +54,9 @@ defmodule Busybody.Sources.Connectors.ThreatFox do
   def to_reports(%{"ioc_type" => "md5_hash"} = record), do: report(:md5, record)
   def to_reports(%{"ioc_type" => "sha1_hash"} = record), do: report(:sha1, record)
   def to_reports(%{"ioc_type" => "sha256_hash"} = record), do: report(:sha256, record)
-  def to_reports(_record), do: []
+  def to_reports(_record), do: AbuseCh.unknown()
 
-  defp report(type, record), do: [report(type, record["ioc"], description(record), record)]
+  defp report(type, record), do: {:ok, [report(type, record["ioc"], description(record), record)]}
 
   defp report(type, value, description, record) do
     first_seen = AbuseCh.time(record["first_seen"])

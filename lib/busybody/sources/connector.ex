@@ -20,12 +20,28 @@ defmodule Busybody.Sources.Connector do
           | {:http_status, pos_integer()}
           | {:rate_limited, retry_after_seconds :: pos_integer() | nil}
           | {:unreachable, String.t()}
+          | {:taxii, String.t()}
   @type field :: %{key: String.t(), label: String.t(), secret: boolean()}
 
+  @typedoc """
+  What a fetch streams. `{:cursor, cursor}` is saved with the records before it, in the
+  transaction that stores the last of them. `{:rejected, reason, stix_type}` stands for a record
+  that could not be read, with its STIX type if it has one.
+  """
+  @type item ::
+          {:record, feed_record()}
+          | {:cursor, cursor()}
+          | {:rejected, String.t(), String.t() | nil}
+
+  @doc "Reading the stream may raise; the records stored before that stay, with their cursor."
   @callback fetch(Source.t(), cursor(), now :: DateTime.t()) ::
-              {:ok, Enumerable.t(feed_record()), cursor()} | {:error, reason()}
-  @doc "An empty list means the record has a shape the connector does not know."
-  @callback to_reports(feed_record()) :: [Intel.entry()]
+              {:ok, Enumerable.t(item())} | {:error, reason()}
+  @doc """
+  The reports in a record. `:skip` keeps a STIX object that busybody cannot map yet, with the
+  reason. `:error` rejects a record of a shape the connector does not know.
+  """
+  @callback to_reports(feed_record()) ::
+              {:ok, [Intel.entry()]} | {:skip, String.t(), map()} | {:error, String.t()}
   @callback kind() :: String.t()
   @callback config_schema() :: [field()]
   @callback default_interval() :: minutes :: pos_integer()
@@ -38,6 +54,11 @@ defmodule Busybody.Sources.Connector do
     "threatfox" => ThreatFox,
     "urlhaus" => URLhaus
   }
+
+  @doc "Streams `records` as items, with `cursor` after them if there is one."
+  @spec items(Enumerable.t(feed_record()), cursor()) :: Enumerable.t(item())
+  def items(records, nil), do: Stream.map(records, &{:record, &1})
+  def items(records, cursor), do: Stream.concat(items(records, nil), [{:cursor, cursor}])
 
   @spec names() :: [String.t()]
   def names, do: Map.keys(@connectors)
