@@ -44,7 +44,7 @@ defmodule BusybodyWeb.ClientIp do
   end
 
   defp proxy?(ip, proxies),
-    do: Enum.any?(proxies, &Normalise.within?(BusybodyWeb.ip_text(ip), &1))
+    do: Enum.any?(proxies, &Defang.within?(BusybodyWeb.ip_text(ip), &1))
 
   @doc "Refuses to start with a trusted proxy that is not an address or a network."
   @spec check!() :: :ok

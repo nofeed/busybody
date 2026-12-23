@@ -32,6 +32,16 @@ defmodule BusybodyWeb.ClientIpTest do
     assert ClientIp.from({0, 0, 0, 0, 0, 0xFFFF, 0xAC12, 0x0002}, xff("1.2.3.4")) == {1, 2, 3, 4}
   end
 
+  test "an IPv4-mapped peer is inside a trusted IPv4 network" do
+    Application.put_env(:busybody, :trusted_proxies, ["10.0.0.0/8"])
+    assert ClientIp.from({0, 0, 0, 0, 0, 0xFFFF, 0x0A00, 0x0001}, xff("1.2.3.4")) == {1, 2, 3, 4}
+  end
+
+  test "a trusted proxy that is not an address or network raises" do
+    Application.put_env(:busybody, :trusted_proxies, ["caddy"])
+    assert_raise ArgumentError, fn -> ClientIp.from(@proxy, xff("1.2.3.4")) end
+  end
+
   test "what the client wrote before the proxy's entry is ignored" do
     assert ClientIp.from(@proxy, xff("6.6.6.6, 1.2.3.4")) == {1, 2, 3, 4}
 
