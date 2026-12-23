@@ -21,7 +21,13 @@ defmodule Busybody.Sources.Connector do
           | {:rate_limited, retry_after_seconds :: pos_integer() | nil}
           | {:unreachable, String.t()}
           | {:taxii, String.t()}
-  @type field :: %{key: String.t(), label: String.t(), secret: boolean()}
+  @typedoc "A setting of a connector. One with `:integer` holds a whole number in that range."
+  @type field :: %{
+          required(:key) => String.t(),
+          required(:label) => String.t(),
+          required(:secret) => boolean(),
+          optional(:integer) => Range.t()
+        }
 
   @typedoc """
   What a fetch streams. `{:cursor, cursor}` is saved with the records before it, in the
