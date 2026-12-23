@@ -31,6 +31,25 @@ defmodule Busybody.BlocklistsTest do
     assert values(blocklist) == ["8.8.4.4"]
   end
 
+  test "lists values whose tags say only how they are written", %{scope: scope} do
+    {blocklist, _token} = blocklist_fixture(scope, %{types: [:domain, :url, :email]})
+    values = ["evil.zz", "setup.sh", "http://evil.zz/", "bob@dc01.internal"]
+    for value <- values, do: assert(%{tags: []} = ingest(value))
+
+    assert Enum.sort(values(blocklist)) == Enum.sort(values)
+  end
+
+  test "never lists a network that overlaps a special range", %{scope: scope} do
+    {blocklist, _token} = blocklist_fixture(scope, %{types: [:ipv4_cidr], min_score: 0})
+
+    source =
+      source_fixture(%{confidence: 90, min_ipv4_prefix: 12, accepted_tags: [:overlaps_private]})
+
+    assert %{tags: [:overlaps_private]} = ingest("192.160.0.0/12", %{}, source)
+    assert values(blocklist) == []
+    assert put(scope, blocklist, :include, "10.0.0.0/7") == {:error, {:not_public, "10.0.0.0/7"}}
+  end
+
   defp values(blocklist, now \\ @now) do
     Blocklists.reduce_while(blocklist, :txt, now, [], fn
       {:version, _version}, acc -> {:cont, acc}
