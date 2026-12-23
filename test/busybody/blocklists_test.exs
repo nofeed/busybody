@@ -102,6 +102,15 @@ defmodule Busybody.BlocklistsTest do
       assert values(amber) == ["8.8.8.8"]
     end
 
+    test "never lists a value on partial reports alone", %{scope: scope} do
+      {blocklist, _} = blocklist_fixture(scope)
+      ingest("8.8.8.8", %{partial: true})
+      assert values(blocklist) == []
+
+      ingest("8.8.8.8", %{}, source_fixture(%{confidence: 60}))
+      assert values(blocklist) == ["8.8.8.8"]
+    end
+
     test "leaves out what has expired", %{scope: scope} do
       ingest("8.8.8.8")
       {blocklist, _} = blocklist_fixture(scope)

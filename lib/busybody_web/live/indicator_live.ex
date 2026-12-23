@@ -139,7 +139,12 @@ defmodule BusybodyWeb.IndicatorLive do
         <:col :let={report} label="Source">
           <span class="font-semibold">{report.source.name}</span>
         </:col>
-        <:col :let={report} label="Says">{says(report)}</:col>
+        <:col :let={report} label="Says">
+          {says(report)}
+          <p :if={report.partial} id={"report-#{report.id}-partial"} class="text-sm text-gray-600">
+            Only together with another condition, so never blocked on this report alone
+          </p>
+        </:col>
         <:col :let={report} label="Confidence">{report.confidence}</:col>
         <:col :let={report} label="Marking">{tlp_label(report.tlp)}</:col>
         <:col :let={report} label="Expires">
