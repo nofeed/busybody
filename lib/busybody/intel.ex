@@ -60,10 +60,11 @@ defmodule Busybody.Intel do
   Stores what a source reports and scores the observables again.
 
   Items are read lazily and stored in batches, each in its own transaction. A cursor ends its
-  batch, so it is saved only with everything before it. An entry counts as `unchanged` when the
-  source only confirms what it said before. `rejections` counts the rejected records by their
-  reason, and `by_type` the skipped and rejected STIX objects by their type; entries with values
-  that are not valid are only in `rejected`.
+  batch, so it is saved only with everything before it. If the source has moved to another feed
+  since it was read, the cursor is not saved and the reading stops after that batch. An entry
+  counts as `unchanged` when the source only confirms what it said before. `rejections` counts the
+  rejected records by their reason, and `by_type` the skipped and rejected STIX objects by their
+  type; entries with values that are not valid are only in `rejected`.
   """
   @spec ingest(Source.t(), Enumerable.t(item()), DateTime.t()) :: counts()
   def ingest(%Source{} = source, items, %DateTime{} = now) do
@@ -80,10 +81,11 @@ defmodule Busybody.Intel do
 
     items
     |> chunk_samples()
-    |> Enum.reduce(
-      counts,
-      &Map.merge(&2, ingest_batch(source, &1, now), fn key, a, b -> add(key, a, b) end)
-    )
+    |> Enum.reduce_while(counts, fn batch, counts ->
+      {feed, batch_counts} = ingest_batch(source, batch, now)
+      counts = Map.merge(counts, batch_counts, &add/3)
+      if feed == :same, do: {:cont, counts}, else: {:halt, counts}
+    end)
   end
 
   defp add(:rejections, a, b), do: sum(a, b)
@@ -263,31 +265,36 @@ defmodule Busybody.Intel do
     skipped = for {:skipped, reason, object} <- others, do: {reason, object}
     rejected = for {:rejected, reason, type} <- others, do: {reason, type}
 
-    {:ok, changes} =
+    {:ok, {changes, feeds}} =
       Repo.transact(fn ->
         changes = store(source, sorted, now)
         keep(source, skipped, now)
-
-        for {:cursor, cursor} <- others,
-            do:
-              Repo.update_all(from(s in Source, where: s.id == ^source.id), set: [cursor: cursor])
-
-        {:ok, changes}
+        {:ok, {changes, for({:cursor, cursor} <- others, do: save_cursor(source, cursor))}}
       end)
 
-    Map.merge(
-      %{
-        new: 0,
-        updated: 0,
-        unchanged: 0,
-        rejected: length(entries) - length(valid) + length(rejected),
-        without_stix_id: Enum.count(valid, &is_nil(&1.stix_id)),
-        skipped: length(skipped),
-        rejections: rejected |> Enum.map(&elem(&1, 0)) |> Enum.frequencies(),
-        by_type: by_type(skipped, rejected)
-      },
-      Enum.frequencies(changes)
-    )
+    {if(:moved in feeds, do: :moved, else: :same),
+     Map.merge(
+       %{
+         new: 0,
+         updated: 0,
+         unchanged: 0,
+         rejected: length(entries) - length(valid) + length(rejected),
+         without_stix_id: Enum.count(valid, &is_nil(&1.stix_id)),
+         skipped: length(skipped),
+         rejections: rejected |> Enum.map(&elem(&1, 0)) |> Enum.frequencies(),
+         by_type: by_type(skipped, rejected)
+       },
+       Enum.frequencies(changes)
+     )}
+  end
+
+  defp save_cursor(source, cursor) do
+    query = from s in Source, where: s.id == ^source.id and s.feed_version == ^source.feed_version
+
+    case Repo.update_all(query, set: [cursor: cursor]) do
+      {1, _rows} -> :same
+      {0, _rows} -> :moved
+    end
   end
 
   defp by_type(skipped, rejected) do
