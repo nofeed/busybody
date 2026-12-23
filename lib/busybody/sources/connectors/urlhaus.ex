@@ -31,25 +31,25 @@ defmodule Busybody.Sources.Connectors.URLhaus do
   end
 
   @impl true
-  def to_reports(%{"url" => url, "threat" => threat, "date_added" => added} = record) do
-    threat = String.replace(threat, "_", " ")
-    added = AbuseCh.time(added)
+  def to_reports(record) do
+    with :ok <- AbuseCh.check(record, ["url", "threat"], ["url_status"]),
+         {:ok, added} <- AbuseCh.time(record["date_added"]) do
+      threat = String.replace(record["threat"], "_", " ")
 
-    report = %{
-      type: :url,
-      value: url,
-      labels: Enum.uniq([threat | record["tags"] || []]),
-      description: "#{String.capitalize(threat)}, #{record["url_status"]}",
-      first_seen: added,
-      raw: record
-    }
+      report = %{
+        type: :url,
+        value: record["url"],
+        labels: Enum.uniq([threat | record["tags"] || []]),
+        description: "#{String.capitalize(threat)}, #{record["url_status"]}",
+        first_seen: added,
+        raw: record
+      }
 
-    # A URL that still serves malware counts as seen now.
-    case record do
-      %{"url_status" => "online"} -> {:ok, [report]}
-      _ -> {:ok, [Map.put(report, :last_seen, added)]}
+      # A URL that still serves malware counts as seen now.
+      case record do
+        %{"url_status" => "online"} -> {:ok, [report]}
+        _ -> {:ok, [Map.put(report, :last_seen, added)]}
+      end
     end
   end
-
-  def to_reports(_record), do: AbuseCh.unknown()
 end
