@@ -286,6 +286,22 @@ defmodule Busybody.Sources.TaxiiTest do
     assert %{"added_after" => "2026-12-22T11:00:00.123455Z"} = Repo.get!(Source, source.id).cursor
   end
 
+  test "passes a saved cursor with an offset to deniro as it is" do
+    serve([page([])])
+    source = taxii()
+    Repo.update_all(Source, set: [cursor: %{"added_after" => "2026-12-22T12:00:00+01:00"}])
+
+    assert %{status: :ok} = Sources.fetch(Repo.get!(Source, source.id), @now)
+    assert_received {:request, @objects, %{"added_after" => _added_after}}
+  end
+
+  test "a stored API root with a URL that is not HTTPS fails the run" do
+    Req.Test.stub(HTTP, fn _conn -> flunk("sent a request") end)
+
+    assert %{status: :failed, error: %{"reason" => "taxii"}} =
+             Sources.fetch(taxii(%{"url" => "http://plain.example/"}), @now)
+  end
+
   test "saves each page with its cursor, so a failed stream resumes after the last one" do
     sco = sco("ipv4-addr", "0b0c3e2a-3c5e-5b8d-9a7c-5d7c3c1a2b03", %{"value" => "93.184.216.37"})
     serve([page([sco], %{"x-taxii-date-added-last" => @first}, true, "p2")])

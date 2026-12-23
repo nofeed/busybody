@@ -8,6 +8,14 @@ defmodule Busybody.Sources.Connectors.ThreatFox do
 
   @max_days 7
 
+  @types %{
+    "domain" => :domain,
+    "url" => :url,
+    "md5_hash" => :md5,
+    "sha1_hash" => :sha1,
+    "sha256_hash" => :sha256
+  }
+
   @impl true
   def kind, do: "abuse.ch API"
 
@@ -38,42 +46,49 @@ defmodule Busybody.Sources.Connectors.ThreatFox do
   end
 
   @impl true
-  def to_reports(%{"ioc_type" => "ip:port", "ioc" => ioc} = record) do
-    case Defang.normalise_endpoint(ioc) do
-      {:ok, type, ip, _tags, port} ->
-        {:ok, [report(type, ip, "#{description(record)}, port #{port}", record)]}
+  def to_reports(record) do
+    with :ok <- AbuseCh.check(record, ["ioc", "threat_type"], ["malware_printable"]),
+         {:ok, type, value, description} <- ioc(record),
+         {:ok, first_seen} <- AbuseCh.time(record["first_seen"]),
+         {:ok, last_seen} <- last_seen(record, first_seen),
+         {:ok, confidence} <- confidence(record) do
+      report = %{
+        type: type,
+        value: value,
+        labels: Enum.uniq([record["malware_printable"], threat(record) | record["tags"] || []]),
+        description: description,
+        first_seen: first_seen,
+        last_seen: last_seen,
+        raw: record
+      }
 
-      {:error, :invalid} ->
-        AbuseCh.unknown()
+      {:ok, [Map.merge(report, confidence)]}
     end
   end
 
-  def to_reports(%{"ioc_type" => "domain"} = record), do: report(:domain, record)
-  def to_reports(%{"ioc_type" => "url"} = record), do: report(:url, record)
-  def to_reports(%{"ioc_type" => "md5_hash"} = record), do: report(:md5, record)
-  def to_reports(%{"ioc_type" => "sha1_hash"} = record), do: report(:sha1, record)
-  def to_reports(%{"ioc_type" => "sha256_hash"} = record), do: report(:sha256, record)
-  def to_reports(_record), do: AbuseCh.unknown()
-
-  defp report(type, record), do: {:ok, [report(type, record["ioc"], description(record), record)]}
-
-  defp report(type, value, description, record) do
-    first_seen = AbuseCh.time(record["first_seen"])
-
-    %{
-      type: type,
-      value: value,
-      confidence: record["confidence_level"],
-      labels: Enum.uniq([record["malware_printable"], threat(record) | record["tags"] || []]),
-      description: description,
-      first_seen: first_seen,
-      last_seen: last_seen(record, first_seen),
-      raw: record
-    }
+  defp ioc(%{"ioc_type" => "ip:port", "ioc" => ioc} = record) do
+    case Defang.normalise_endpoint(ioc) do
+      {:ok, type, ip, _tags, port} -> {:ok, type, ip, "#{description(record)}, port #{port}"}
+      {:error, :invalid} -> AbuseCh.unknown()
+    end
   end
 
-  defp last_seen(%{"last_seen" => nil}, first_seen), do: first_seen
+  defp ioc(%{"ioc_type" => ioc_type, "ioc" => ioc} = record) when is_map_key(@types, ioc_type),
+    do: {:ok, Map.fetch!(@types, ioc_type), ioc, description(record)}
+
+  defp ioc(_record), do: AbuseCh.unknown()
+
+  defp last_seen(%{"last_seen" => nil}, first_seen), do: {:ok, first_seen}
   defp last_seen(%{"last_seen" => last_seen}, _first_seen), do: AbuseCh.time(last_seen)
+  defp last_seen(_record, _first_seen), do: AbuseCh.unknown()
+
+  # Without a confidence, the source's own applies.
+  defp confidence(%{"confidence_level" => level}) when level in 0..100,
+    do: {:ok, %{confidence: level}}
+
+  defp confidence(%{"confidence_level" => nil}), do: {:ok, %{}}
+  defp confidence(record) when not is_map_key(record, "confidence_level"), do: {:ok, %{}}
+  defp confidence(_record), do: AbuseCh.unknown()
 
   defp description(record), do: "#{record["malware_printable"]} #{threat(record)}"
 

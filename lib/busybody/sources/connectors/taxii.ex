@@ -58,7 +58,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
     with {:ok, client} <- client(config, source.secrets) do
       pages =
         Deniro.stream_objects(client, collection,
-          added_after: added_after(cursor),
+          added_after: cursor["added_after"],
           limit: config["page_limit"] || @page_limit
         )
 
@@ -94,11 +94,13 @@ defmodule Busybody.Sources.Connectors.Taxii do
   @spec reason(Deniro.Error.t()) :: Connector.reason()
   def reason(%Deniro.Error{cause: %RefusedError{reason: reason}}), do: reason
 
-  def reason(%Deniro.Error{status: status}) when status in [401, 403],
-    do: {:taxii, "the server refused the credentials (#{status})"}
+  def reason(%Deniro.Error{reason: reason, status: status})
+      when reason in [:unauthorized, :forbidden],
+      do: {:taxii, "the server refused the credentials (#{status})"}
 
-  def reason(%Deniro.Error{status: status, retry_after: wait}) when status in [429, 503],
-    do: {:rate_limited, if(is_integer(wait) and wait > 0, do: div(wait + 999, 1000))}
+  def reason(%Deniro.Error{reason: reason, status: status, retry_after: wait})
+      when reason == :rate_limited or (reason == :server_error and status == 503),
+      do: {:rate_limited, if(is_integer(wait) and wait > 0, do: div(wait + 999, 1000))}
 
   def reason(%Deniro.Error{reason: :pagination_loop, cause: {:same_instant, date}}),
     do:
@@ -110,8 +112,11 @@ defmodule Busybody.Sources.Connectors.Taxii do
 
   # A stored API root was found by `open/2` for this URL, so no request is needed.
   defp client(%{"api_root" => api_root} = config, secrets) when is_binary(api_root) do
-    with {:ok, options} <- options(config, secrets),
-         do: {:ok, Deniro.Client.new([url: config["url"], api_root: api_root] ++ options)}
+    build(
+      config,
+      secrets,
+      &{:ok, Deniro.Client.new([url: config["url"], api_root: api_root] ++ &1)}
+    )
   end
 
   defp client(config, secrets) do
@@ -130,12 +135,16 @@ defmodule Busybody.Sources.Connectors.Taxii do
   end
 
   defp open(config, secrets) do
-    with {:ok, options} <- options(config, secrets) do
+    build(config, secrets, fn options ->
       case Deniro.open(config["url"] || "", options) do
         {:ok, client} -> {:ok, client}
         {:error, error} -> {:error, open_reason(error)}
       end
-    end
+    end)
+  end
+
+  defp build(config, secrets, new) do
+    with {:ok, options} <- options(config, secrets), do: new.(options)
   rescue
     # deniro refuses a URL that is not HTTPS, or has credentials, a query or a fragment.
     error in ArgumentError -> {:error, {:taxii, Exception.message(error)}}
@@ -192,13 +201,6 @@ defmodule Busybody.Sources.Connectors.Taxii do
     do: {:error, :missing_key}
 
   defp auth(_config, _secrets), do: {:ok, nil}
-
-  defp added_after(%{"added_after" => added_after}) do
-    {:ok, added_after, 0} = DateTime.from_iso8601(added_after)
-    added_after
-  end
-
-  defp added_after(_cursor), do: nil
 
   defp items(pages, cursor), do: Stream.transform(pages, cursor || %{}, &page/2)
 

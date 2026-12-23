@@ -28,12 +28,33 @@ defmodule Busybody.Sources.Connectors.AbuseCh do
   @spec unknown() :: {:error, String.t()}
   def unknown, do: {:error, "of an unknown shape"}
 
-  @doc "Reads `2026-12-20 03:54:11`, with or without ` UTC` after it."
-  @spec time(String.t()) :: DateTime.t()
-  def time(<<date_time::binary-size(19), _utc::binary>>) do
-    {:ok, time, 0} = DateTime.from_iso8601(date_time <> ".000000Z")
-    time
+  @doc """
+  Checks a record before it is read: each of `strings` is a string, each of `optional` a string or
+  missing, and `"tags"` a list of strings or missing. Anything else is `unknown/0`.
+  """
+  @spec check(term(), [String.t()], [String.t()]) :: :ok | {:error, String.t()}
+  def check(%{} = record, strings, optional) do
+    tags = record["tags"] || []
+
+    if Enum.all?(strings, &is_binary(record[&1])) and
+         Enum.all?(optional, &(is_nil(record[&1]) or is_binary(record[&1]))) and
+         is_list(tags) and Enum.all?(tags, &is_binary/1),
+       do: :ok,
+       else: unknown()
   end
+
+  def check(_record, _strings, _optional), do: unknown()
+
+  @doc "Reads `2026-12-20 03:54:11`, with or without ` UTC` after it. Anything else is `unknown/0`."
+  @spec time(term()) :: {:ok, DateTime.t()} | {:error, String.t()}
+  def time(<<date_time::binary-size(19), _utc::binary>>) do
+    case DateTime.from_iso8601(date_time <> ".000000Z") do
+      {:ok, time, 0} -> {:ok, time}
+      {:error, _reason} -> unknown()
+    end
+  end
+
+  def time(_other), do: unknown()
 
   defp auth_key(%Source{secrets: %{"auth_key" => key}}) when key not in [nil, ""], do: {:ok, key}
 

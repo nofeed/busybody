@@ -10,6 +10,20 @@ Choices the phase 1 spec left open. Newest first.
 - **A network written with host bits is never put on a blocklist** because of one host: `1.2.3.4/24`
   may be a host with its netmask. A source that sends one has it counted as rejected, and the tag
   `:host_bits` is never stored.
+- **Two objects of one source on the same value.** A source has one report for each value. In one
+  batch, entries of the same value are merged: a live entry beats a revoked one, then a whole entry
+  a partial one, and between equals the last one read wins. Against the stored report, a revoked
+  entry expires it only if the same object wrote it (the same `raw["id"]`, not nil), and a partial
+  entry replaces a live, whole report only if the same object wrote it; otherwise the report stays
+  and the entry counts as `unchanged`. **Limit:** when two live indicators name a value and the one
+  that wrote the report last is revoked, the report expires until the other is sent again. A
+  report for each object would fix it; that changes the data model, so not in 1a.
+- **The API root is never set by a form.** `Source.config_changeset/2` ignores an `"api_root"` in
+  its params and keeps the stored one while the URL stays, also when the collection changes. Only a
+  connection test stores it.
+- **An odd abuse.ch record never stops a run.** A record whose fields are missing or of another
+  type, or whose dates don't read, is counted as rejected ("of an unknown shape"), and the rest of
+  the reply is stored. A ThreatFox record without a confidence takes the source's.
 - **A fetch saves its cursor only while the source reads the same feed.** A new URL or collection
   clears the cursor and raises `feed_version` on the source; a running fetch saves its cursor only
   where `feed_version` is still the one it read. If it changed, the run stops after that batch and
