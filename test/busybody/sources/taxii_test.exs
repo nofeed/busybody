@@ -218,6 +218,64 @@ defmodule Busybody.Sources.TaxiiTest do
     assert %{expires_at: @now} = report.("93.184.216.36")
   end
 
+  test "a fetch whose feed changes stops after the batch, and leaves the cursor cleared" do
+    test = self()
+
+    first =
+      sco("ipv4-addr", "0b0c3e2a-3c5e-5b8d-9a7c-5d7c3c1a2b04", %{"value" => "93.184.216.38"})
+
+    second =
+      sco("ipv4-addr", "0b0c3e2a-3c5e-5b8d-9a7c-5d7c3c1a2b05", %{"value" => "93.184.216.39"})
+
+    {:ok, agent} = Agent.start_link(fn -> 0 end)
+
+    # The first page is stored with its cursor; the second waits until the test lets it go.
+    Req.Test.stub(HTTP, fn conn ->
+      case Agent.get_and_update(agent, &{&1, &1 + 1}) do
+        0 ->
+          respond(conn, %{"objects" => [first], "more" => true}, %{
+            "x-taxii-date-added-last" => @first
+          })
+
+        1 ->
+          send(test, {:blocked, self()})
+          assert_receive :go
+
+          respond(conn, %{"objects" => [second], "more" => true}, %{
+            "x-taxii-date-added-last" => @last
+          })
+      end
+    end)
+
+    source = taxii()
+    fetch = Task.async(fn -> Sources.fetch(source, @now) end)
+    assert_receive {:blocked, fetching}
+    assert %{"added_after" => _first} = Repo.get!(Source, source.id).cursor
+
+    Repo.get!(Source, source.id)
+    |> then(&Source.config_changeset(&1, %{&1.config | "collection_id" => "c2"}))
+    |> Repo.update!()
+
+    send(fetching, :go)
+    assert %{status: :ok} = Task.await(fetch)
+    assert Repo.get!(Source, source.id).cursor == nil
+    assert Repo.get_by(Observable, value: "93.184.216.39")
+  end
+
+  test "a new feed cannot be saved over another made since the source was read" do
+    source = taxii()
+
+    source
+    |> Source.config_changeset(%{source.config | "collection_id" => "c2"})
+    |> Repo.update!()
+
+    assert_raise Ecto.StaleEntryError, fn ->
+      source
+      |> Source.config_changeset(%{source.config | "collection_id" => "c3"})
+      |> Repo.update!()
+    end
+  end
+
   test "resumes from the saved cursor as it is" do
     serve([page([])])
     source = taxii()

@@ -30,6 +30,7 @@ defmodule Busybody.Sources.Source do
     field :ttl_days, :integer
     field :secrets, EncryptedMap, redact: true
     field :cursor, :map
+    field :feed_version, :integer, default: 0
     field :terms_accepted_at, :utc_datetime_usec
     field :next_fetch_at, :utc_datetime_usec
     field :failures, :integer, default: 0
@@ -38,19 +39,26 @@ defmodule Busybody.Sources.Source do
   end
 
   @doc """
-  Changes the settings of a source. A new URL is a new feed: the API root found for the old one
-  and the cursor go. A setting with an `:integer` range in the connector's `config_schema/0` is
+  Changes the settings of a source. A new URL or collection is a new feed: the cursor goes, and
+  `feed_version` goes up, so a fetch of the old feed stops. A new URL also drops the API root
+  found for the old one. Saving it raises `Ecto.StaleEntryError` if the feed changed since the
+  source was read. A setting with an `:integer` range in the connector's `config_schema/0` is
   a whole number in it, or absent.
   """
   @spec config_changeset(t(), %{optional(String.t()) => term()}) :: Ecto.Changeset.t()
   def config_changeset(%__MODULE__{} = source, config) do
     changeset =
-      if config["url"] == source.config["url"],
-        do: change(source, config: config),
-        else: change(source, config: Map.delete(config, "api_root"), cursor: nil)
+      cond do
+        config["url"] != source.config["url"] -> new_feed(source, Map.delete(config, "api_root"))
+        config["collection_id"] != source.config["collection_id"] -> new_feed(source, config)
+        true -> change(source, config: config)
+      end
 
     Enum.reduce(Connector.module(source.connector).config_schema(), changeset, &check_integer/2)
   end
+
+  defp new_feed(source, config),
+    do: source |> change(config: config, cursor: nil) |> optimistic_lock(:feed_version)
 
   defp check_integer(%{key: key, label: label, integer: first..last//_}, changeset) do
     config = get_field(changeset, :config)
