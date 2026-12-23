@@ -10,10 +10,20 @@ defmodule Busybody.Sources.TaxiiTest do
 
   @now ~U[2026-12-22 12:00:00.000000Z]
   @amber Stix.V21.MarkingDefinition.tlp("2.0", "amber").id
+  @url "https://taxii.example/api1/"
   @objects "/api1/collections/c1/objects/"
 
   defp taxii(config \\ %{}, secrets \\ nil) do
-    config = Map.merge(%{"url" => "https://taxii.example/api1/", "collection_id" => "c1"}, config)
+    config =
+      Map.merge(
+        %{
+          "url" => "https://taxii.example/api1/",
+          "api_root" => "https://taxii.example/api1/",
+          "collection_id" => "c1"
+        },
+        config
+      )
+
     source_fixture(%{connector: "taxii", config: config, secrets: secrets})
   end
 
@@ -171,8 +181,7 @@ defmodule Busybody.Sources.TaxiiTest do
 
     assert Repo.aggregate("observable_links", :count) == 2
 
-    assert %{"added_after" => "2026-12-22T11:00:00.123455Z", "no_next" => false} =
-             Repo.get!(Source, source.id).cursor
+    assert %{"added_after" => "2026-12-22T11:00:00.123455Z"} = Repo.get!(Source, source.id).cursor
   end
 
   test "partial values, the later date, no future, and revocation" do
@@ -217,17 +226,6 @@ defmodule Busybody.Sources.TaxiiTest do
     assert %{status: :ok} = Sources.fetch(Repo.get!(Source, source.id), @now)
     assert_received {:request, @objects, %{"added_after" => "2026-12-22T11:00:00.123455Z"}}
     assert %{"added_after" => "2026-12-22T11:00:00.123455Z"} = Repo.get!(Source, source.id).cursor
-  end
-
-  test "notes a server that has more pages but no next" do
-    serve([
-      page([], %{"x-taxii-date-added-last" => @first}, true),
-      page([], %{"x-taxii-date-added-last" => @last})
-    ])
-
-    source = taxii()
-    assert %{status: :ok} = Sources.fetch(source, @now)
-    assert Taxii.no_next?(Repo.get!(Source, source.id).cursor)
   end
 
   test "saves each page with its cursor, so a failed stream resumes after the last one" do
@@ -283,38 +281,136 @@ defmodule Busybody.Sources.TaxiiTest do
 
     for url <- ["https://10.0.0.1/api1/", "https://metadata.example/taxii2/"] do
       assert %{error: %{"reason" => "internal_address"}} =
-               Sources.fetch(taxii(%{"url" => url}), @now)
+               Sources.fetch(taxii(%{"url" => url, "api_root" => nil}), @now)
     end
   end
 
-  test "finds the default API root, and lists collections" do
+  @api_root %{
+    "title" => "One",
+    "versions" => ["application/taxii+json;version=2.1"],
+    "max_content_length" => 1_000
+  }
+  @collections %{
+    "collections" => [%{"id" => "c1", "title" => "One", "can_read" => true, "can_write" => false}]
+  }
+
+  # Answers each path with its body, or 404, and sends the test each path.
+  defp serve_paths(replies) do
     test = self()
 
     Req.Test.stub(HTTP, fn conn ->
       send(test, {:request, conn.request_path})
 
-      body =
-        case conn.request_path do
-          "/taxii2/" ->
-            %{"title" => "t", "default" => "https://taxii.example/api2/"}
+      case Map.fetch(replies, conn.request_path) do
+        {:ok, body} ->
+          conn
+          |> Plug.Conn.put_resp_content_type("application/taxii+json;version=2.1", nil)
+          |> Plug.Conn.send_resp(200, JSON.encode!(body))
 
-          "/api2/collections/" ->
-            %{
-              "collections" => [
-                %{"id" => "c1", "title" => "One", "can_read" => true, "can_write" => false}
-              ]
-            }
-        end
-
-      conn
-      |> Plug.Conn.put_resp_content_type("application/taxii+json;version=2.1", nil)
-      |> Plug.Conn.send_resp(200, JSON.encode!(body))
+        :error ->
+          Plug.Conn.send_resp(conn, 404, "")
+      end
     end)
+  end
 
-    assert {:ok, [%{id: "c1", title: "One"}]} =
-             Taxii.collections(taxii(%{"url" => "https://taxii.example/taxii2/"}))
+  defp test_connection(url), do: Taxii.test_connection(taxii(%{"url" => url, "api_root" => nil}))
 
-    assert_received {:request, "/taxii2/"}
-    assert_received {:request, "/api2/collections/"}
+  test "opens a discovery URL, a bare host or an API root, and lists its collections" do
+    serve_paths(%{
+      "/taxii2/" => %{"title" => "t", "default" => "/api1/"},
+      "/api1/" => @api_root,
+      "/api1/collections/" => @collections
+    })
+
+    for url <- ["https://taxii.example/taxii2/", "https://taxii.example"] do
+      assert {:ok, %{api_root: "https://taxii.example/api1/", collections: [%{id: "c1"}]}} =
+               test_connection(url)
+
+      assert_received {:request, "/taxii2/"}
+      assert_received {:request, "/api1/"}
+      assert_received {:request, "/api1/collections/"}
+      refute_received {:request, _path}
+    end
+
+    assert {:ok, %{api_root: "https://taxii.example/api1/"}} =
+             test_connection("https://taxii.example/api1/")
+
+    assert_received {:request, "/api1/"}
+    assert_received {:request, "/api1/collections/"}
+    refute_received {:request, _path}
+  end
+
+  test "a fetch with a stored API root asks only for objects; one without opens the URL first" do
+    serve([page([])])
+    assert %{status: :ok} = Sources.fetch(taxii(%{"page_limit" => 50}), @now)
+    assert_received {:request, @objects, %{"limit" => "50"}}
+    refute_received {:request, _path, _query}
+
+    serve_paths(%{"/api1/" => @api_root, @objects => %{"objects" => [], "more" => false}})
+    assert %{status: :ok} = Sources.fetch(taxii(%{"api_root" => nil}), @now)
+    assert_received {:request, "/api1/"}
+    assert_received {:request, @objects}
+  end
+
+  test "a new URL drops the API root and the cursor; the page limit is a whole number in range" do
+    source =
+      taxii() |> Ecto.Changeset.change(cursor: %{"added_after" => @first}) |> Repo.update!()
+
+    moved = Source.config_changeset(source, %{source.config | "url" => "https://b.example/api1/"})
+    refute Map.has_key?(Ecto.Changeset.get_field(moved, :config), "api_root")
+    assert Ecto.Changeset.get_field(moved, :cursor) == nil
+
+    same = Source.config_changeset(source, Map.put(source.config, "page_limit", "500"))
+    assert %{"api_root" => _root, "page_limit" => 500} = Ecto.Changeset.get_field(same, :config)
+    assert Ecto.Changeset.get_field(same, :cursor) == %{"added_after" => @first}
+
+    for limit <- [0, 5_001, "abc", "1.5"] do
+      refute Source.config_changeset(source, Map.put(source.config, "page_limit", limit)).valid?
+    end
+  end
+
+  test "says why a connection test failed" do
+    serve_paths(%{"/taxii2/" => %{"title" => "t", "api_roots" => ["/a/", "https://b.example/"]}})
+
+    assert {:error, {:choose_api_root, ["https://taxii.example/a/", "https://b.example/"]}} =
+             test_connection("https://taxii.example/taxii2/")
+
+    serve_paths(%{"/taxii2/" => %{"title" => "t", "default" => "https://b.example/api1/"}})
+
+    assert {:error, {:api_root_elsewhere, "https://b.example/api1/"}} =
+             test_connection("https://taxii.example/taxii2/")
+
+    refute_received {:request, "/api1/"}
+
+    serve_paths(%{
+      "/api1/" => %{@api_root | "versions" => ["application/taxii+json;version=2.0"]}
+    })
+
+    assert {:error, {:taxii, "this server speaks " <> _versions}} = test_connection(@url)
+
+    serve_paths(%{"/api1/" => %{"something" => "else"}})
+
+    assert {:error, {:taxii, "this URL isn't a TAXII 2.1 server" <> _hint}} =
+             test_connection(@url)
+
+    Req.Test.stub(HTTP, &Plug.Conn.send_resp(&1, 401, ""))
+
+    assert {:error, {:taxii, "the server refused the credentials (401)"}} =
+             test_connection(@url)
+  end
+
+  test "opens only URLs on the internet" do
+    Req.Test.stub(HTTP, fn _conn -> flunk("sent a request") end)
+    assert {:error, :internal_address} = test_connection("https://metadata.example/api1/")
+    assert {:error, {:taxii, _https_only}} = test_connection("http://taxii.example/api1/")
+  end
+
+  test "asks for a larger page when more objects share one date than fit in one" do
+    serve([page([], %{"x-taxii-date-added-last" => @first}, true)])
+    source = taxii()
+    Repo.update_all(Source, set: [cursor: %{"added_after" => @first}])
+
+    assert %{error: %{"detail" => "more objects share one added date" <> _rest}} =
+             Sources.fetch(Repo.get!(Source, source.id), @now)
   end
 end
