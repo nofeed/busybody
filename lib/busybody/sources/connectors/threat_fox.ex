@@ -39,12 +39,11 @@ defmodule Busybody.Sources.Connectors.ThreatFox do
 
   @impl true
   def to_reports(%{"ioc_type" => "ip:port", "ioc" => ioc} = record) do
-    case Regex.run(~r/^\[?(.+?)\]?:(\d+)$/, ioc) do
-      [_, ip, port] ->
-        type = if String.contains?(ip, ":"), do: :ipv6, else: :ipv4
-        {:ok, [report(type, ip, description(record) <> ", port " <> port, record)]}
+    case Defang.normalise_endpoint(ioc) do
+      {:ok, type, ip, _tags, port} ->
+        {:ok, [report(type, ip, "#{description(record)}, port #{port}", record)]}
 
-      nil ->
+      {:error, :invalid} ->
         AbuseCh.unknown()
     end
   end

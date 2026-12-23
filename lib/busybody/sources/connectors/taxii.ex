@@ -146,7 +146,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
       {:ok,
        [
          auth: auth,
-         decoder: &decode/1,
+         decoder: &Deniro.Decoder.Stix.with_raw/1,
          max_body_size: @max_page,
          # As for every feed, the scheduler decides when to try again.
          req_options: [retry: false, plugins: [&HTTP.attach/1]] ++ HTTP.req_options()
@@ -192,10 +192,6 @@ defmodule Busybody.Sources.Connectors.Taxii do
     do: {:error, :missing_key}
 
   defp auth(_config, _secrets), do: {:ok, nil}
-
-  defp decode(map) do
-    with {:ok, object} <- Stix.V21.decode(map, []), do: {:ok, %{object: object, raw: map}}
-  end
 
   defp added_after(%{"added_after" => added_after}) do
     {:ok, added_after, 0} = DateTime.from_iso8601(added_after)
