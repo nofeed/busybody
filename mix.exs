@@ -50,7 +50,7 @@ defmodule Busybody.MixProject do
       {:bcrypt_elixir, "~> 3.0"},
       {:nimble_totp, "~> 1.0"},
       {:eqrcode, "~> 0.3.0"},
-      {:stix, "~> 0.5.2"},
+      {:stix, "~> 0.5.3"},
       {:defang, "~> 0.6.2"},
       {:deniro, "~> 0.4.1"},
       {:phoenix, "~> 1.8.19"},
