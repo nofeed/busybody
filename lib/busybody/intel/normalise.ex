@@ -5,10 +5,11 @@ defmodule Busybody.Intel.Normalise do
 
   An observable is identified by `(type, value)`, so everything that stores or looks up a value
   passes through `normalise/2` first. The forms and tags are those of `Defang.normalise/2`.
-  busybody keeps only the tags of special ranges, including `overlaps_` ones for a network that
-  holds part of a range: `:unknown_tld`, `:ambiguous` and `:host_bits` describe the text, not where
-  it points, and blocklists serve only values without tags. Each caller decides what to do with
-  the tags it keeps.
+  busybody keeps the tags of special ranges, including `overlaps_` ones for a network that holds
+  part of a range, and `:host_bits`, since a network written with host bits may be one host with
+  its netmask. `:unknown_tld` and `:ambiguous` describe the text, not where it points, and
+  blocklists serve only values without tags. Each caller decides what to do with the tags it
+  keeps; `:host_bits` is never stored.
   """
 
   @types [
@@ -67,11 +68,13 @@ defmodule Busybody.Intel.Normalise do
           | :overlaps_documentation
           | :overlaps_multicast
           | :overlaps_reserved
+          | :host_bits
   @type result :: {:ok, type(), String.t(), [tag()]} | {:error, :invalid}
 
   @spec types() :: [type()]
   def types, do: @types
 
+  @doc "The tags an observable can be stored with: all but `:host_bits`."
   @spec tags() :: [tag()]
   def tags, do: @tags
 
@@ -83,7 +86,7 @@ defmodule Busybody.Intel.Normalise do
       {:ok, :domain, "evil.example.com", []}
 
       iex> Busybody.Intel.Normalise.normalise(:ipv4_cidr, "10.1.16.7/20")
-      {:ok, :ipv4_cidr, "10.1.16.0/20", [:private]}
+      {:ok, :ipv4_cidr, "10.1.16.0/20", [:private, :host_bits]}
 
       iex> Busybody.Intel.Normalise.normalise(:ipv6, "::FFFF:127.0.0.1")
       {:ok, :ipv4, "127.0.0.1", [:loopback]}
@@ -116,7 +119,7 @@ defmodule Busybody.Intel.Normalise do
   end
 
   defp special({:ok, type, value, tags}),
-    do: {:ok, type, value, Enum.filter(tags, &(&1 in @tags))}
+    do: {:ok, type, value, Enum.filter(tags, &(&1 in [:host_bits | @tags]))}
 
   defp special({:error, :invalid}), do: {:error, :invalid}
 

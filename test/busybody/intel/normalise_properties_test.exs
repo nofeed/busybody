@@ -9,10 +9,11 @@ defmodule Busybody.Intel.NormalisePropertiesTest do
 
   @moduletag :property
 
+  # A normal form has no host bits.
   property "a normal form normalises to itself, with the same tags" do
     check all {type, raw} <- observable(), max_runs: runs(:pure) do
       with {:ok, type, normal, tags} <- Normalise.normalise(type, raw) do
-        assert Normalise.normalise(type, normal) == {:ok, type, normal, tags}
+        assert Normalise.normalise(type, normal) == {:ok, type, normal, tags -- [:host_bits]}
       end
     end
   end
@@ -114,21 +115,6 @@ defmodule Busybody.Intel.NormalisePropertiesTest do
     for type <- [:ipv4, :ipv6, :ipv4_cidr, :ipv6_cidr],
         value <- [<<128>>, <<"1.2.3.4", 255, "/8">>] do
       assert Normalise.normalise(type, value) == {:error, :invalid}
-    end
-  end
-
-  # Fails where busybody differs from defang 0.5 on purpose, or still to be ruled on:
-  #   {:email, "Ab@x.com"}: defang keeps the case of the local part, busybody lowers it.
-  #   {:ipv6_cidr, "::/0"}: busybody tags a network that overlaps a special range, defang one
-  #     wholly inside it, and adds :host_bits.
-  #   {:url, "http://[::ffff:a9fe:1304]"}: defang writes the host "[::ffff:169.254.19.4]".
-  @tag :skip
-  property "agrees with defang on the normal form of what defang finds" do
-    check all {_type, raw} <- observable(), max_runs: runs(:pure) do
-      for match <- Defang.extract(raw, types: Normalise.types()) do
-        assert {:ok, match.type, match.value, match.tags -- [:ambiguous]} ==
-                 Normalise.normalise(match.type, match.raw)
-      end
     end
   end
 
