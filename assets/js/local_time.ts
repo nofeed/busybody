@@ -2,6 +2,7 @@ import type {Hook} from "phoenix_live_view"
 
 const date = new Intl.DateTimeFormat("en-GB", {day: "numeric", month: "short", year: "numeric"})
 const relative = new Intl.RelativeTimeFormat("en", {numeric: "auto"})
+const clock = new Intl.DateTimeFormat("en-GB", {hour: "2-digit", minute: "2-digit"})
 
 // Counts calendar days in the time zone of the browser, so "today" is the reader's today.
 function daysFromNow(time: Date): number {
@@ -28,6 +29,7 @@ const formats: Record<string, (time: Date) => string> = {
   date: time => date.format(time),
   relative: formatRelative,
   ago: formatAgo,
+  time: time => clock.format(time),
 }
 
 function show(el: HTMLTimeElement) {
