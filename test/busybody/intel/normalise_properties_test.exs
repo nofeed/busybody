@@ -117,19 +117,15 @@ defmodule Busybody.Intel.NormalisePropertiesTest do
     end
   end
 
-  # Fails on three normal forms, kept for Nicholas to rule on:
+  # Fails where busybody differs from defang 0.5 on purpose, or still to be ruled on:
   #   {:email, "Ab@x.com"}: defang keeps the case of the local part, busybody lowers it.
-  #   {:ipv4_cidr, "9.51.252.26/7"}: defang keeps the host bits, busybody gives "8.0.0.0/7".
+  #   {:ipv6_cidr, "::/0"}: busybody tags a network that overlaps a special range, defang one
+  #     wholly inside it, and adds :host_bits.
   #   {:url, "http://[::ffff:a9fe:1304]"}: defang writes the host "[::ffff:169.254.19.4]".
   @tag :skip
   property "agrees with defang on the normal form of what defang finds" do
     check all {_type, raw} <- observable(), max_runs: runs(:pure) do
-      for match <- Defang.extract(raw, types: Normalise.types()),
-          # busybody stores an IPv4-mapped address as IPv4; defang keeps it IPv6.
-          not match?(
-            {:ok, ipv4, _, _} when ipv4 in [:ipv4, :ipv4_cidr],
-            Normalise.normalise(match.type, match.raw)
-          ) do
+      for match <- Defang.extract(raw, types: Normalise.types()) do
         assert {:ok, match.type, match.value, match.tags -- [:ambiguous]} ==
                  Normalise.normalise(match.type, match.raw)
       end
