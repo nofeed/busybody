@@ -14,7 +14,7 @@ defmodule Busybody.SourcesPropertiesTest do
 
   @now ~U[2026-12-20 12:00:00.000000Z]
 
-  defmodule Broken do
+  defmodule BrokenError do
     defexception message: "the feed broke"
   end
 
@@ -27,7 +27,7 @@ defmodule Busybody.SourcesPropertiesTest do
 
         rolled_back(fn ->
           source = source_fixture()
-          assert_raise Broken, fn -> Intel.ingest(source, broken(items, at), @now) end
+          assert_raise BrokenError, fn -> Intel.ingest(source, broken(items, at), @now) end
 
           # The cursor is the last one whose batch was stored, and never past a lost record.
           assert Repo.get!(Source, source.id).cursor == last_cursor(committed)
@@ -49,7 +49,7 @@ defmodule Busybody.SourcesPropertiesTest do
         resumed =
           rolled_back(fn ->
             source = source_fixture()
-            assert_raise Broken, fn -> Intel.ingest(source, broken(items, at), @now) end
+            assert_raise BrokenError, fn -> Intel.ingest(source, broken(items, at), @now) end
 
             # A connector continues after its cursor. Records that come again change nothing.
             rest = Enum.drop(items, length(committed(items, at)))
@@ -130,7 +130,7 @@ defmodule Busybody.SourcesPropertiesTest do
 
   # The first `at` items, and then the stream raises.
   defp broken(items, at) do
-    Stream.concat(Enum.take(items, at), Stream.map([:broken], fn _ -> raise Broken end))
+    Stream.concat(Enum.take(items, at), Stream.map([:broken], fn _ -> raise BrokenError end))
   end
 
   # What a feed that breaks at `at` has stored: everything up to its last cursor before that.
