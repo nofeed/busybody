@@ -2,9 +2,10 @@ defmodule Busybody.Sources.Connectors.Taxii do
   @moduledoc """
   A collection of a TAXII 2.1 server, read with deniro and decoded with stix.
 
-  The URL is that of an API root, or of the server's discovery (a path that ends in `/taxii2/`, or
-  none), whose default API root is then used. Every request goes through
-  `Busybody.Sources.HTTP.attach/1`.
+  The URL is that of an API root, or of the server's discovery, which `Deniro.open/2` resolves to
+  an API root. `test_connection/1` gives it, to be stored in the config as `"api_root"`, so a
+  fetch neither asks for it again nor follows a server that later changes its default. Every
+  request goes through `Busybody.Sources.HTTP.attach/1`.
 
   Indicators whose pattern stix can parse become reports on the values they compare, partial
   where the pattern ANDs a value with another condition (see `Busybody.Stix.pattern_values/1`).
@@ -23,7 +24,6 @@ defmodule Busybody.Sources.Connectors.Taxii do
 
   @max_page 16 * 1024 * 1024
   @page_limit 1_000
-  @no_next "no_next"
 
   @impl true
   def kind, do: "TAXII 2.1"
@@ -39,7 +39,14 @@ defmodule Busybody.Sources.Connectors.Taxii do
       %{key: "auth", label: "Authentication: none, basic, bearer or header", secret: false},
       %{key: "username", label: "User name, for basic", secret: false},
       %{key: "header", label: "Header name, for header", secret: false},
-      %{key: "secret", label: "Password, token or header value", secret: true}
+      %{key: "secret", label: "Password, token or header value", secret: true},
+      # A page must stay under the 16 MB that busybody reads of one reply.
+      %{
+        key: "page_limit",
+        label: "Objects per page (1–5000, default 1000)",
+        secret: false,
+        integer: 1..5_000
+      }
     ]
   end
 
@@ -52,7 +59,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
       pages =
         Deniro.stream_objects(client, collection,
           added_after: added_after(cursor),
-          limit: @page_limit
+          limit: config["page_limit"] || @page_limit
         )
 
       {:ok, items(pages, cursor)}
@@ -61,12 +68,23 @@ defmodule Busybody.Sources.Connectors.Taxii do
 
   def fetch(%Source{}, _cursor, _now), do: {:error, {:taxii, "no collection id is set"}}
 
-  @doc "Lists the collections of a source's API root, to test its settings."
-  @spec collections(Source.t()) :: {:ok, [Deniro.Collection.t()]} | {:error, Connector.reason()}
-  def collections(%Source{config: config, secrets: secrets}) do
-    with {:ok, client} <- client(config, secrets) do
+  @typedoc """
+  Why a connection test failed: a reason, or a server that names no default API root but lists
+  some, or whose default is on another host. The URLs come from the server, unchecked.
+  """
+  @type test_error ::
+          Connector.reason()
+          | {:choose_api_root, [String.t()]}
+          | {:api_root_elsewhere, String.t()}
+
+  @doc "Opens a source's URL and lists the collections of its API root, to test its settings."
+  @spec test_connection(Source.t()) ::
+          {:ok, %{api_root: String.t(), collections: [Deniro.Collection.t()]}}
+          | {:error, test_error()}
+  def test_connection(%Source{config: config, secrets: secrets}) do
+    with {:ok, client} <- open(config, secrets) do
       case Deniro.list_collections(client) do
-        {:ok, collections} -> {:ok, collections}
+        {:ok, collections} -> {:ok, %{api_root: client.api_root, collections: collections}}
         {:error, error} -> {:error, reason(error)}
       end
     end
@@ -75,61 +93,89 @@ defmodule Busybody.Sources.Connectors.Taxii do
   @doc "The reason a request of deniro failed, as a `t:Busybody.Sources.Connector.reason/0`."
   @spec reason(Deniro.Error.t()) :: Connector.reason()
   def reason(%Deniro.Error{cause: %RefusedError{reason: reason}}), do: reason
-  def reason(%Deniro.Error{status: 401}), do: {:taxii, "the server refused the credentials (401)"}
+
+  def reason(%Deniro.Error{status: status}) when status in [401, 403],
+    do: {:taxii, "the server refused the credentials (#{status})"}
 
   def reason(%Deniro.Error{status: status, retry_after: wait}) when status in [429, 503],
     do: {:rate_limited, if(is_integer(wait) and wait > 0, do: div(wait + 999, 1000))}
 
+  def reason(%Deniro.Error{reason: :pagination_loop, cause: {:same_instant, date}}),
+    do:
+      {:taxii,
+       "more objects share one added date (#{DateTime.to_iso8601(date)}) than fit in a page. " <>
+         "Raise this source's page limit."}
+
   def reason(%Deniro.Error{} = error), do: {:taxii, Exception.message(error)}
 
-  @doc "Whether the server's pages lacked `next` in the last fetch, so some may be skipped."
-  @spec no_next?(Connector.cursor()) :: boolean()
-  def no_next?(cursor), do: match?(%{@no_next => true}, cursor)
+  # A stored API root was found by `open/2` for this URL, so no request is needed.
+  defp client(%{"api_root" => api_root} = config, secrets) when is_binary(api_root) do
+    with {:ok, options} <- options(config, secrets),
+         do: {:ok, Deniro.Client.new([url: config["url"], api_root: api_root] ++ options)}
+  end
 
   defp client(config, secrets) do
-    with {:ok, auth} <- auth(config, secrets || %{}) do
-      {url, api_root} = split(config["url"] || "")
+    case open(config, secrets) do
+      {:error, {:choose_api_root, _urls}} ->
+        {:error,
+         {:taxii, "the server names no default API root: test the connection to pick one"}}
 
-      client =
-        Deniro.Client.new(
-          url: url,
-          api_root: api_root,
-          auth: auth,
-          decoder: &decode/1,
-          max_body_size: @max_page,
-          # As for every feed, the scheduler decides when to try again.
-          req_options: [retry: false, plugins: [&HTTP.attach/1]] ++ HTTP.req_options()
-        )
+      {:error, {:api_root_elsewhere, _url}} ->
+        {:error,
+         {:taxii, "the server's default API root is on another host: test the connection"}}
 
-      if api_root, do: {:ok, client}, else: default_api_root(client)
+      result ->
+        result
+    end
+  end
+
+  defp open(config, secrets) do
+    with {:ok, options} <- options(config, secrets) do
+      case Deniro.open(config["url"] || "", options) do
+        {:ok, client} -> {:ok, client}
+        {:error, error} -> {:error, open_reason(error)}
+      end
     end
   rescue
-    # deniro checks its options, the URL and the credentials when it builds a client.
+    # deniro refuses a URL that is not HTTPS, or has credentials, a query or a fragment.
     error in ArgumentError -> {:error, {:taxii, Exception.message(error)}}
   end
 
-  # A URL whose path ends in /taxii2/, or has none, is a server's discovery.
-  defp split(url) do
-    uri = URI.parse(url)
-    path = uri.path || "/"
-
-    if path == "/" or String.ends_with?(path, ["/taxii2", "/taxii2/"]),
-      do: {url, nil},
-      else: {URI.to_string(%{uri | path: nil, query: nil}), path}
-  end
-
-  defp default_api_root(client) do
-    case Deniro.discover(client) do
-      {:ok, %{default: default}} when is_binary(default) ->
-        {:ok, Deniro.Client.put_api_root(client, default)}
-
-      {:ok, _discovery} ->
-        {:error, {:taxii, "the server names no default API root"}}
-
-      {:error, error} ->
-        {:error, reason(error)}
+  defp options(config, secrets) do
+    with {:ok, auth} <- auth(config, secrets || %{}) do
+      {:ok,
+       [
+         auth: auth,
+         decoder: &decode/1,
+         max_body_size: @max_page,
+         # As for every feed, the scheduler decides when to try again.
+         req_options: [retry: false, plugins: [&HTTP.attach/1]] ++ HTTP.req_options()
+       ]}
     end
   end
+
+  defp open_reason(%Deniro.Error{reason: :no_default_api_root, cause: %{api_roots: urls}}),
+    do: {:choose_api_root, urls}
+
+  defp open_reason(%Deniro.Error{reason: :api_root_elsewhere, cause: %{api_root: url}}),
+    do: {:api_root_elsewhere, url}
+
+  defp open_reason(%Deniro.Error{reason: :invalid_api_root}),
+    do: {:taxii, "the server's default API root can't be used: paste an API root URL instead"}
+
+  defp open_reason(%Deniro.Error{reason: reason})
+       when reason in [:not_taxii_endpoint, :unexpected_media_type, :not_found],
+       do:
+         {:taxii,
+          "this URL isn't a TAXII 2.1 server: paste the discovery URL (often ending in /taxii2/) " <>
+            "or an API root URL"}
+
+  defp open_reason(%Deniro.Error{reason: :unsupported_taxii_version, cause: versions}),
+    do:
+      {:taxii,
+       "this server speaks #{versions |> inspect() |> String.slice(0, 200)}, not TAXII 2.1"}
+
+  defp open_reason(error), do: reason(error)
 
   defp auth(%{"auth" => "basic", "username" => user}, %{"secret" => secret})
        when is_binary(secret),
@@ -158,8 +204,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
 
   defp added_after(_cursor), do: nil
 
-  defp items(pages, cursor),
-    do: Stream.transform(pages, Map.put(cursor || %{}, @no_next, false), &page/2)
+  defp items(pages, cursor), do: Stream.transform(pages, cursor || %{}, &page/2)
 
   defp page(page, cursor) do
     records = for object <- page.objects, do: {:record, object}
@@ -168,10 +213,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
       for {_index, object, error} <- page.errors,
           do: {:rejected, error_text(error), stix_type(object)}
 
-    cursor =
-      cursor
-      |> put_added_after(Deniro.cursor(page))
-      |> Map.update!(@no_next, &(&1 or (page.more and is_nil(page.next))))
+    cursor = put_added_after(cursor, Deniro.cursor(page))
 
     {records ++ rejected ++ [{:cursor, cursor}], cursor}
   end

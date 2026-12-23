@@ -10,6 +10,11 @@ Choices the phase 1 spec left open. Newest first.
 - **A network written with host bits is never put on a blocklist** because of one host: `1.2.3.4/24`
   may be a host with its netmask. A source that sends one has it counted as rejected, and the tag
   `:host_bits` is never stored.
+- **A fetch saves its cursor only while the source reads the same feed.** A new URL or collection
+  clears the cursor and raises `feed_version` on the source; a running fetch saves its cursor only
+  where `feed_version` is still the one it read. If it changed, the run stops after that batch and
+  ends as `ok`: the records already stored stay, and the next fetch reads the new feed from the
+  start. Editing a source read before another such change raises `Ecto.StaleEntryError`.
 
 ## 2026-12-21 (Nicholas)
 
