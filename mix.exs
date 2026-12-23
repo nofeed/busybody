@@ -51,7 +51,7 @@ defmodule Busybody.MixProject do
       {:nimble_totp, "~> 1.0"},
       {:eqrcode, "~> 0.3.0"},
       {:stix, "~> 0.5.2"},
-      {:defang, "~> 0.6.1"},
+      {:defang, "~> 0.6.2"},
       {:deniro, "~> 0.4.1"},
       {:phoenix, "~> 1.8.19"},
       {:phoenix_ecto, "~> 4.5"},
