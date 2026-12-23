@@ -27,6 +27,7 @@ defmodule Busybody.Intel do
           optional(:description) => String.t(),
           optional(:first_seen) => DateTime.t(),
           optional(:last_seen) => DateTime.t(),
+          optional(:partial) => boolean(),
           optional(:tags) => [Normalise.tag()],
           optional(:sample) => String.t(),
           optional(:stix_id) => String.t() | nil
@@ -449,8 +450,12 @@ defmodule Busybody.Intel do
       labels: Map.get(entry, :labels, []),
       description: entry |> Map.get(:description) |> shorten(),
       raw: entry.raw,
+      partial: Map.get(entry, :partial, false),
       first_seen:
-        Enum.min([Map.get(entry, :first_seen, seen_at) | seen(previous, :first_seen)], DateTime),
+        Enum.min(
+          [Map.get(entry, :first_seen, seen_at), now | seen(previous, :first_seen)],
+          DateTime
+        ),
       last_seen: last_seen,
       expires_at: DateTime.add(last_seen, ttl_days(source, entry.type) * @day_seconds),
       inserted_at: now,
@@ -471,7 +476,8 @@ defmodule Busybody.Intel do
   defp ttl_days(_source, type) when type in [:domain, :url, :email], do: 90
   defp ttl_days(_source, _ip), do: 30
 
-  defp seen_at(entry, now), do: Map.get(entry, :last_seen, now)
+  # A source's dates are never later than the fetch.
+  defp seen_at(entry, now), do: Enum.min([Map.get(entry, :last_seen, now), now], DateTime)
 
   defp change({nil, _report}), do: :new
 

@@ -14,6 +14,9 @@ defmodule Busybody.Intel.SourceReport do
     field :labels, {:array, :string}, default: []
     field :description, :string
     field :raw, :map
+    # The source names the value only together with another condition, such as a port, so it
+    # may be harmless alone. Blocklists never serve a value on such reports alone.
+    field :partial, :boolean, default: false
     field :first_seen, :utc_datetime_usec
     field :last_seen, :utc_datetime_usec
     field :expires_at, :utc_datetime_usec
