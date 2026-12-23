@@ -32,6 +32,20 @@ defmodule BusybodyWeb.SearchLiveTest do
     defp search(view, text),
       do: view |> form("#search-form", search: %{paste: text}) |> render_submit()
 
+    test "notes a value that every source names only with another condition", %{conn: conn} do
+      Intel.ingest(
+        source_fixture(%{confidence: 90}),
+        [%{type: :domain, value: "partial.example", raw: %{}, partial: true}],
+        DateTime.utc_now()
+      )
+
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "partial.example evil.com")
+      assert has_element?(view, "#known-rows tr", "partial.example")
+      assert has_element?(view, "#known-rows tr", "only with another condition, so not blocked")
+      refute has_element?(view, "#known-rows tr", "evil.com · only")
+    end
+
     test "starts empty", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
       assert has_element?(view, "#search-form")
