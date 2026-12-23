@@ -7,8 +7,11 @@
     lsp.enable = false;
   };
 
-  # Only for `tsc`. esbuild builds the scripts, without Node.
-  packages = [ pkgs.typescript ];
+  # `tsc` checks the scripts, which esbuild builds without Node. zizmor checks the CI workflows.
+  packages = [
+    pkgs.typescript
+    pkgs.zizmor
+  ];
 
   # The role and password are the ones in config/dev.exs and config/test.exs.
   services.postgres = {
@@ -24,6 +27,7 @@
     check-dialyzer.exec = "MIX_ENV=test mix dialyzer";
     check-typescript.exec = "tsc --project assets";
     check-docs.exec = "mix docs --warnings-as-errors";
+    check-workflows.exec = "zizmor --offline .github";
 
     # The compiler's type checker reports violations as warnings.
     check-tests.exec = ''
@@ -50,5 +54,6 @@
     check-typescript
     check-dialyzer
     check-docs
+    check-workflows
   '';
 }
