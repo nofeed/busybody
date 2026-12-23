@@ -2,12 +2,11 @@
 
 # busybody
 
-Open-source cyber threat intelligence for teams without a threat intelligence team.
+Open-source cyber threat intelligence for security analysts.
 
 busybody collects lists of malicious IP addresses, domains, URLs and file hashes from public feeds,
-merges what they say, and scores each one. It is made for small and medium companies and small
-security providers with one or two security people, and runs as one Elixir application plus
-PostgreSQL: no Redis, OpenSearch or message broker.
+merges what they say, and scores each one. It runs as one Elixir application plus PostgreSQL: no
+Redis, OpenSearch or message broker.
 
 > **Status: early development.** You can look up indicators and publish blocklists today. There is
 > no Docker image yet, so do not put it online.
@@ -95,7 +94,7 @@ Version 0.1:
 - [ ] A page to manage sources
 - [x] Limits on sign-in attempts and feed pulls
 - [x] Two-step sign-in, required for admins
-- [ ] Read-only JSON API with an OpenAPI description
+- [ ] JSON API with an OpenAPI description
 - [ ] `docker compose up`, with a signed image and SBOM
 
 Later: pasting whole reports with [defang](https://github.com/nofeed/defang), TAXII sources with
