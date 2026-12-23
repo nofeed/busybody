@@ -20,7 +20,7 @@ defmodule BusybodyWeb.FeedControllerTest do
 
   defp ingest(value, type \\ :ipv4) do
     entry = %{type: type, value: value, raw: %{}, last_seen: ~U[2099-01-01 00:00:00.000000Z]}
-    Intel.ingest(source_fixture(%{confidence: 90}), [entry], DateTime.utc_now())
+    Intel.ingest(source_fixture(%{confidence: 90}), [entry], ~U[2099-01-01 00:00:00.000000Z])
   end
 
   defp fetch(conn, blocklist, format, token),
