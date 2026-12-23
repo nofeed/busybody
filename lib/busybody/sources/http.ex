@@ -86,7 +86,7 @@ defmodule Busybody.Sources.HTTP do
   defp result({:ok, %Req.Response{status: status} = response}) do
     :ok = Req.cancel_async_response(response)
 
-    if status == 429,
+    if status in [429, 503],
       do: {:error, {:rate_limited, retry_after(response)}},
       else: {:error, {:http_status, status}}
   end
