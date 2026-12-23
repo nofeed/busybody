@@ -261,7 +261,14 @@ defmodule Busybody.Intel do
     {entries, others} = Enum.split_with(batch, &is_map/1)
     valid = Enum.flat_map(entries, &validate(source, &1))
     # The order keeps two sources that share values from deadlocking.
-    sorted = valid |> Map.new(&{{&1.type, &1.value}, &1}) |> Enum.sort()
+    sorted =
+      valid
+      |> Enum.reduce(
+        %{},
+        &Map.update(&2, {&1.type, &1.value}, &1, fn kept -> stronger(kept, &1) end)
+      )
+      |> Enum.sort()
+
     skipped = for {:skipped, reason, object} <- others, do: {reason, object}
     rejected = for {:rejected, reason, type} <- others, do: {reason, type}
 
@@ -347,6 +354,34 @@ defmodule Busybody.Intel do
     end
   end
 
+  # A source has one report for each value, and two of its objects may name the same one. In one
+  # batch, a live entry beats a revoked one, then a whole entry a partial one; between equals, the
+  # last one read wins.
+  defp stronger(kept, entry), do: if(strength(entry) >= strength(kept), do: entry, else: kept)
+
+  defp strength(entry),
+    do: {not Map.get(entry, :revoked, false), not Map.get(entry, :partial, false)}
+
+  # Against the stored report, only the object that wrote it can revoke it, or make a live, whole
+  # report partial. Otherwise the report stays.
+  defp replaces?(nil, _entry, _now), do: true
+
+  defp replaces?(%SourceReport{} = previous, entry, now) do
+    cond do
+      entry.raw["id"] != nil and entry.raw["id"] == previous.raw["id"] ->
+        true
+
+      Map.get(entry, :revoked, false) ->
+        false
+
+      Map.get(entry, :partial, false) ->
+        previous.partial or not DateTime.after?(previous.expires_at, now)
+
+      true ->
+        true
+    end
+  end
+
   defp store(_source, [], _now), do: []
 
   defp store(source, entries, now) do
@@ -358,6 +393,11 @@ defmodule Busybody.Intel do
           where: r.source_id == ^source.id and r.observable_id in ^Map.values(ids)
       )
       |> Map.new(&{&1.observable_id, &1})
+
+    {entries, kept} =
+      Enum.split_with(entries, fn {key, entry} ->
+        replaces?(previous[Map.fetch!(ids, key)], entry, now)
+      end)
 
     reports =
       for {key, entry} <- entries do
@@ -382,7 +422,7 @@ defmodule Busybody.Intel do
     link_samples(entries, ids)
 
     score(Map.values(ids), now)
-    Enum.map(reports, &change/1)
+    Enum.map(reports, &change/1) ++ Enum.map(kept, fn _entry -> :unchanged end)
   end
 
   defp link_samples(entries, ids) do

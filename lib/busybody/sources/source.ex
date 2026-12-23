@@ -39,20 +39,23 @@ defmodule Busybody.Sources.Source do
   end
 
   @doc """
-  Changes the settings of a source. A new URL or collection is a new feed: the cursor goes, and
-  `feed_version` goes up, so a fetch of the old feed stops. A new URL also drops the API root
-  found for the old one. Saving it raises `Ecto.StaleEntryError` if the feed changed since the
+  Changes the settings of a source. The API root is found by a connection test, never set here:
+  one in `config` is ignored, and the stored one stays while the URL does. A new URL or collection
+  is a new feed: the cursor goes, and `feed_version` goes up, so a fetch of the old feed stops.
+  Saving it raises `Ecto.StaleEntryError` if the feed changed since the
   source was read. A setting with an `:integer` range in the connector's `config_schema/0` is
   a whole number in it, or absent.
   """
   @spec config_changeset(t(), %{optional(String.t()) => term()}) :: Ecto.Changeset.t()
   def config_changeset(%__MODULE__{} = source, config) do
+    same_url? = config["url"] == source.config["url"]
+    root = if same_url?, do: Map.take(source.config, ["api_root"]), else: %{}
+    config = config |> Map.delete("api_root") |> Map.merge(root)
+
     changeset =
-      cond do
-        config["url"] != source.config["url"] -> new_feed(source, Map.delete(config, "api_root"))
-        config["collection_id"] != source.config["collection_id"] -> new_feed(source, config)
-        true -> change(source, config: config)
-      end
+      if same_url? and config["collection_id"] == source.config["collection_id"],
+        do: change(source, config: config),
+        else: new_feed(source, config)
 
     Enum.reduce(Connector.module(source.connector).config_schema(), changeset, &check_integer/2)
   end

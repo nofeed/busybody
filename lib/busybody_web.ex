@@ -19,9 +19,19 @@ defmodule BusybodyWeb do
 
   def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)
 
-  @doc "An IP address as text, such as the `remote_ip` of a connection."
+  @doc """
+  An IP address as text in normal form, such as the `remote_ip` of a connection. An IPv4-mapped
+  address is its IPv4 address.
+  """
   @spec ip_text(:inet.ip_address()) :: String.t()
-  def ip_text(address), do: address |> :inet.ntoa() |> List.to_string()
+  def ip_text({_, _, _, _} = address), do: address |> :inet.ntoa() |> List.to_string()
+
+  # Not `:inet.ntoa/1`, which writes the second word of a link-local address as a zone.
+  def ip_text({_, _, _, _, _, _, _, _} = address) do
+    words = address |> Tuple.to_list() |> Enum.map_join(":", &Integer.to_string(&1, 16))
+    {:ok, _type, text, _tags} = Defang.normalise(:ipv6, words)
+    text
+  end
 
   def router do
     quote do
