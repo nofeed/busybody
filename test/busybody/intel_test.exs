@@ -222,6 +222,59 @@ defmodule Busybody.IntelTest do
     assert String.length(description) == 500
   end
 
+  describe "two objects of one source on the same value" do
+    defp object(id, attrs \\ %{}),
+      do: entry(:ipv4, "8.8.8.8", Map.put(attrs, :raw, %{"id" => id}))
+
+    defp report, do: Repo.one!(SourceReport)
+
+    test "in one batch, a whole entry beats a partial one" do
+      Intel.ingest(source_fixture(), [object("a"), object("b", %{partial: true})], @now)
+      assert %{partial: false, raw: %{"id" => "a"}} = report()
+    end
+
+    test "in one batch, a live entry beats a revoked one" do
+      Intel.ingest(source_fixture(), [object("a"), object("b", %{revoked: true})], @now)
+      assert %{raw: %{"id" => "a"}} = report()
+      assert DateTime.after?(report().expires_at, @now)
+    end
+
+    test "another object revoked later leaves the stored report" do
+      source = source_fixture()
+      Intel.ingest(source, [object("a")], @now)
+
+      assert %{unchanged: 1} =
+               Intel.ingest(source, [object("b", %{revoked: true})], days(@now, 1))
+
+      assert %{raw: %{"id" => "a"}, expires_at: expires_at} = report()
+      assert DateTime.after?(expires_at, days(@now, 1))
+    end
+
+    test "another object that is partial leaves a live, whole report" do
+      source = source_fixture()
+      Intel.ingest(source, [object("a")], @now)
+
+      assert %{unchanged: 1} =
+               Intel.ingest(source, [object("b", %{partial: true})], days(@now, 1))
+
+      assert %{partial: false, raw: %{"id" => "a"}} = report()
+    end
+
+    test "the same object revoked later expires its report" do
+      source = source_fixture()
+      Intel.ingest(source, [object("a")], @now)
+      Intel.ingest(source, [object("a", %{revoked: true})], days(@now, 1))
+      assert report().expires_at == days(@now, 1)
+    end
+
+    test "the same object changed to a partial pattern makes its report partial" do
+      source = source_fixture()
+      Intel.ingest(source, [object("a")], @now)
+      Intel.ingest(source, [object("a", %{partial: true})], days(@now, 1))
+      assert report().partial
+    end
+  end
+
   describe "items besides entries" do
     test "a cursor is saved with what came before it, and not after a failure" do
       source = source_fixture()
