@@ -2,6 +2,15 @@
 
 Choices the phase 1 spec left open. Newest first.
 
+## 2026-12-23 (Nicholas)
+
+- **Only tags about where a value points keep it off blocklists.** Normalise keeps defang's
+  special-range tags and their `overlaps_` forms. `:unknown_tld` and `:ambiguous` describe how a
+  value is written, so `evil.zz` and `setup.sh` are stored without tags and listed.
+- **A network written with host bits is never put on a blocklist** because of one host: `1.2.3.4/24`
+  may be a host with its netmask. A source that sends one has it counted as rejected, and the tag
+  `:host_bits` is never stored.
+
 ## 2026-12-21 (Nicholas)
 
 - **The client's address behind a proxy** comes from `X-Forwarded-For`, and only when the request

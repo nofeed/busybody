@@ -120,7 +120,7 @@ defmodule Busybody.Intel.NormaliseTest do
         {:ipv6, "::FFFF:0808:0808", :ipv4, "8.8.8.8"},
         {:ipv6_cidr, "::ffff:10.0.0.0/104", :ipv4_cidr, "10.0.0.0/8"},
         {:ipv6_cidr, "::ffff:0:0/95", :ipv6_cidr, "::fffe:0:0/95"},
-        {:url, "http://[::ffff:8.8.8.8]/a", :url, "http://[::ffff:808:808]/a"},
+        {:url, "http://[::ffff:8.8.8.8]/a", :url, "http://[::ffff:8.8.8.8]/a"},
         {:sha512, String.duplicate("Ab", 64), :sha512, String.duplicate("ab", 64)}
       ] do
     test "writes #{value} as #{normal}" do
@@ -151,7 +151,7 @@ defmodule Busybody.Intel.NormaliseTest do
         {"64:ff9b::808:808", []},
         {"2a00:1450::1", []},
         {"8.8.8.8", []},
-        {"96.0.0.0/3", [:reserved, :loopback]},
+        {"96.0.0.0/3", [:overlaps_loopback, :overlaps_reserved]},
         {"http://[fe80::1]/", [:link_local]},
         {"http://10.0.0.1:8080/", [:private]},
         {"http://evil.com/", []}

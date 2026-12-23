@@ -28,13 +28,14 @@ defmodule Busybody.IntelPropertiesTest do
           source = source_fixture(%{min_ipv4_prefix: bound, accepted_tags: Normalise.tags()})
           entries = Enum.map(networks, fn {type, raw} -> entry(type, raw) end)
 
-          too_large =
+          # A network written with host bits may be one host with its netmask.
+          refused =
             Enum.count(networks, fn {type, raw} ->
-              {:ok, type, value, _tags} = Normalise.normalise(type, raw)
-              prefix(value) < if(type == :ipv4_cidr, do: bound, else: 32)
+              {:ok, type, value, tags} = Normalise.normalise(type, raw)
+              :host_bits in tags or prefix(value) < if(type == :ipv4_cidr, do: bound, else: 32)
             end)
 
-          assert %{rejected: ^too_large} = Intel.ingest(source, entries, @now)
+          assert %{rejected: ^refused} = Intel.ingest(source, entries, @now)
 
           for %{type: type, value: value} <- Repo.all(Observable) do
             assert prefix(value) >= if(type == :ipv4_cidr, do: bound, else: 32)
