@@ -63,6 +63,14 @@ defmodule BusybodyWeb.Layouts do
           >
             Users
           </.link>
+          <.link
+            :if={Scope.admin?(@current_scope)}
+            id="nav-sources"
+            navigate={~p"/sources"}
+            class="rounded-lg px-3 py-2 hover:bg-gray-700 hover:text-white"
+          >
+            Sources
+          </.link>
           <span class="ml-auto">{@current_scope.user.email}</span>
           <.link navigate={~p"/users/settings"} class="hover:text-white">Settings</.link>
           <.link href={~p"/users/log-out"} method="delete" class="hover:text-white">Log out</.link>

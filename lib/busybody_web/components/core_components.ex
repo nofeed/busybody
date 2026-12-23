@@ -401,7 +401,7 @@ defmodule BusybodyWeb.CoreComponents do
     do: to_form(params, as: name, id: "#{name}-#{System.unique_integer([:positive])}")
 
   @doc "Renders a short status in a colour."
-  attr :kind, :atom, values: [:malicious, :suspicious, :unknown], required: true
+  attr :kind, :atom, values: [:malicious, :suspicious, :unknown, :good], required: true
   slot :inner_block, required: true
 
   def badge(assigns) do
@@ -410,20 +410,21 @@ defmodule BusybodyWeb.CoreComponents do
       "inline-block rounded-full px-3 py-1 text-sm font-semibold whitespace-nowrap",
       @kind == :malicious && "bg-red-100 text-red-800",
       @kind == :suspicious && "bg-amber-100 text-amber-800",
-      @kind == :unknown && "bg-gray-200 text-gray-700"
+      @kind == :unknown && "bg-gray-200 text-gray-700",
+      @kind == :good && "bg-green-100 text-green-800"
     ]}>{render_slot(@inner_block)}</span>
     """
   end
 
   @doc """
-  Renders a time in the time zone of the browser: as a date, in days from now (`relative`), or in
-  minutes and hours since then (`ago`).
+  Renders a time in the time zone of the browser: as a date, in days from now (`relative`), in
+  minutes and hours since then (`ago`), or as the time of day (`time`).
 
   It shows the UTC date until the script has run.
   """
   attr :id, :string, required: true
   attr :at, DateTime, required: true
-  attr :format, :string, values: ~w(date relative ago), required: true
+  attr :format, :string, values: ~w(date relative ago time), required: true
 
   def local_time(assigns) do
     ~H"""
