@@ -21,9 +21,7 @@ defmodule Busybody.Stix do
            Map.new(@hashes, fn {type, name} -> {{"file", ["hashes", name]}, type} end)
          )
 
-  # TLP 1.0 WHITE is TLP 2.0 CLEAR.
   @tlp %{
-    "white" => :clear,
     "clear" => :clear,
     "green" => :green,
     "amber" => :amber,
@@ -68,10 +66,8 @@ defmodule Busybody.Stix do
   def values(_object), do: []
 
   @doc """
-  The values that a pattern compares with `=`, with their types, and whether each is partial:
-  ANDed with another condition, so it may be harmless alone. Values joined by OR are whole, and
-  so are the hashes of a file ANDed with other properties of that same file. A value that is
-  whole anywhere in the pattern is whole. Comparisons of other properties are left out.
+  The values of `Stix.Pattern.values/1` that busybody stores, with their types, and whether each
+  is partial: ANDed with another condition, so it may be harmless alone.
 
       iex> {:ok, pattern} = Stix.Pattern.parse("[domain-name:value = 'evil.example'] AND [file:name = 'a']")
       iex> Busybody.Stix.pattern_values(pattern)
@@ -83,35 +79,10 @@ defmodule Busybody.Stix do
   """
   @spec pattern_values(Stix.Pattern.t()) :: [{Normalise.type(), String.t(), boolean()}]
   def pattern_values(pattern) do
-    pattern
-    |> observations()
-    |> Enum.sort_by(&elem(&1, 2))
-    |> Enum.uniq_by(&{elem(&1, 0), elem(&1, 1)})
+    for {object_type, path, value, partial} <- Stix.Pattern.values(pattern),
+        type = @paths[{object_type, path}],
+        do: {network(type, value), value, partial}
   end
-
-  defp observations({:observation, comparison}), do: comparisons(comparison)
-  defp observations({:or, a, b}), do: observations(a) ++ observations(b)
-  defp observations({:and, a, b}), do: partial(observations(a) ++ observations(b))
-
-  defp comparisons({:or, a, b}), do: comparisons(a) ++ comparisons(b)
-
-  defp comparisons({:and, a, b} = both) do
-    values = comparisons(a) ++ comparisons(b)
-    if one_file?(both), do: values, else: partial(values)
-  end
-
-  defp comparisons({:compare, path, :eq, value}) do
-    case @paths do
-      %{^path => type} -> [{network(type, value), value, false}]
-      %{} -> []
-    end
-  end
-
-  # Within one observation, comparisons of file properties are about the same file.
-  defp one_file?({:compare, {object_type, _path}, :eq, _value}), do: object_type == "file"
-  defp one_file?({_operator, a, b}), do: one_file?(a) and one_file?(b)
-
-  defp partial(values), do: for({type, value, _partial} <- values, do: {type, value, true})
 
   defp network(type, value) do
     case {type, String.contains?(value, "/")} do
@@ -122,23 +93,14 @@ defmodule Busybody.Stix do
   end
 
   @doc """
-  The strictest TLP of the published TLP 1.0 and 2.0 markings among `refs`, or nil if there is
-  none.
+  The strictest TLP of the published TLP markings among `refs`, from
+  `Stix.V21.MarkingDefinition.strictest_tlp/1`, or nil if there is none.
 
       iex> Busybody.Stix.tlp([Stix.V21.MarkingDefinition.tlp("1.0", "amber").id])
       :amber
   """
   @spec tlp([String.t()] | nil) :: TLP.t() | nil
-  def tlp(refs) do
-    case for(
-           ref <- refs || [],
-           {_version, level} <- [MarkingDefinition.tlp_level(ref)],
-           do: @tlp[level]
-         ) do
-      [] -> nil
-      levels -> TLP.strictest(levels)
-    end
-  end
+  def tlp(refs), do: @tlp[MarkingDefinition.strictest_tlp(refs || [])]
 
   @doc """
   The deterministic identifier of the observable, or nil when stix refuses the value. Busybody keeps
