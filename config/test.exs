@@ -26,6 +26,7 @@ config :busybody, BusybodyWeb.Endpoint,
   server: false
 
 config :busybody, Oban, testing: :manual
+config :phoenix_test, :endpoint, BusybodyWeb.Endpoint
 config :busybody, :req_options, plug: {Req.Test, Busybody.Sources.HTTP}
 
 # In test we don't send emails
