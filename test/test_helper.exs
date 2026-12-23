@@ -9,6 +9,7 @@ Ecto.Adapters.SQL.Sandbox.mode(Busybody.Repo, :manual)
 
 :inet_db.add_host({8, 8, 8, 8}, [
   ~c"lists.example",
+  ~c"taxii.example",
   ~c"threatfox-api.abuse.ch",
   ~c"urlhaus-api.abuse.ch",
   ~c"mb-api.abuse.ch"

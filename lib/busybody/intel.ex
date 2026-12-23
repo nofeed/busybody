@@ -27,7 +27,9 @@ defmodule Busybody.Intel do
           optional(:description) => String.t(),
           optional(:first_seen) => DateTime.t(),
           optional(:last_seen) => DateTime.t(),
+          optional(:expires_at) => DateTime.t(),
           optional(:partial) => boolean(),
+          optional(:revoked) => boolean(),
           optional(:tags) => [Normalise.tag()],
           optional(:sample) => String.t(),
           optional(:stix_id) => String.t() | nil
@@ -457,7 +459,7 @@ defmodule Busybody.Intel do
           DateTime
         ),
       last_seen: last_seen,
-      expires_at: DateTime.add(last_seen, ttl_days(source, entry.type) * @day_seconds),
+      expires_at: expires_at(source, entry, last_seen, now),
       inserted_at: now,
       updated_at: now
     }
@@ -478,6 +480,15 @@ defmodule Busybody.Intel do
 
   # A source's dates are never later than the fetch.
   defp seen_at(entry, now), do: Enum.min([Map.get(entry, :last_seen, now), now], DateTime)
+
+  # A revoked report takes the value out of blocklists at once.
+  defp expires_at(_source, %{revoked: true}, _last_seen, now), do: now
+
+  defp expires_at(source, entry, last_seen, _now) do
+    Map.get_lazy(entry, :expires_at, fn ->
+      DateTime.add(last_seen, ttl_days(source, entry.type) * @day_seconds)
+    end)
+  end
 
   defp change({nil, _report}), do: :new
 
