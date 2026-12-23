@@ -6,7 +6,7 @@ defmodule Busybody.Sources.Connector do
   alias Busybody.Intel
   alias Busybody.Sources.Source
 
-  alias Busybody.Sources.Connectors.{GenericList, MalwareBazaar, ThreatFox, URLhaus}
+  alias Busybody.Sources.Connectors.{GenericList, MalwareBazaar, Taxii, ThreatFox, URLhaus}
 
   @type feed_record :: term()
   @typedoc "Whatever a connector needs to continue from its last successful fetch."
@@ -51,6 +51,7 @@ defmodule Busybody.Sources.Connector do
   @connectors %{
     "generic_list" => GenericList,
     "malware_bazaar" => MalwareBazaar,
+    "taxii" => Taxii,
     "threatfox" => ThreatFox,
     "urlhaus" => URLhaus
   }
