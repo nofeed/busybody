@@ -76,6 +76,8 @@ defmodule Busybody.Sources.HTTP do
     else
       false -> {:error, :not_https}
       {:ok, _type, _address, _tags} -> {:error, :internal_address}
+      # Only link-local addresses have a zone (`fe80::1%01`), which defang does not read.
+      {:error, :invalid} -> {:error, :internal_address}
       {:error, reason} -> {:error, {:unreachable, List.to_string(:inet.format_error(reason))}}
     end
   end
