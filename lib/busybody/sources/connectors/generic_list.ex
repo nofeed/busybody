@@ -22,7 +22,12 @@ defmodule Busybody.Sources.Connectors.GenericList do
   def config_schema do
     [
       %{key: "url", label: "Address of the list", secret: false},
-      %{key: "type", label: "Type of indicator", secret: false}
+      %{
+        key: "type",
+        label: "Type of indicator",
+        secret: false,
+        options: Enum.map(Normalise.types(), &Atom.to_string/1)
+      }
     ]
   end
 

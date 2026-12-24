@@ -21,12 +21,16 @@ defmodule Busybody.Sources.Connector do
           | {:rate_limited, retry_after_seconds :: pos_integer() | nil}
           | {:unreachable, String.t()}
           | {:taxii, String.t()}
-  @typedoc "A setting of a connector. One with `:integer` holds a whole number in that range."
+  @typedoc """
+  A setting of a connector. One with `:integer` holds a whole number in that range, and one with
+  `:options` one of those values.
+  """
   @type field :: %{
           required(:key) => String.t(),
           required(:label) => String.t(),
           required(:secret) => boolean(),
-          optional(:integer) => Range.t()
+          optional(:integer) => Range.t(),
+          optional(:options) => [String.t()]
         }
 
   @typedoc """
