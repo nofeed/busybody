@@ -6,6 +6,8 @@ defmodule Busybody.Sources.HTTP do
   this server read its own network or the metadata service of its cloud. The name is looked up once,
   and the request goes to the address that was checked, so a later DNS answer changes nothing.
   Redirects are not followed, for the same reason and because they could take an API key along.
+
+  Nothing is unpacked: a request asks for a plain reply, and a compressed one is refused.
   """
 
   alias Busybody.Intel.Normalise
@@ -29,6 +31,7 @@ defmodule Busybody.Sources.HTTP do
     |> Keyword.merge(options)
     |> Keyword.put(:into, :self)
     |> Req.new()
+    |> Req.Request.put_header("accept-encoding", "identity")
     |> attach(schemes)
     |> Req.request()
     |> result()
@@ -88,7 +91,16 @@ defmodule Busybody.Sources.HTTP do
          do: {:ok, type, address |> :inet.ntoa() |> List.to_string()}
   end
 
-  defp result({:ok, %Req.Response{status: 200} = response}), do: {:ok, limit(response.body)}
+  defp result({:ok, %Req.Response{status: 200} = response}) do
+    if response
+       |> Req.Response.get_header("content-encoding")
+       |> Enum.all?(&(String.downcase(&1) == "identity")) do
+      {:ok, limit(response.body)}
+    else
+      :ok = Req.cancel_async_response(response)
+      {:error, :compressed_reply}
+    end
+  end
 
   defp result({:ok, %Req.Response{status: status} = response}) do
     :ok = Req.cancel_async_response(response)

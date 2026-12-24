@@ -5,6 +5,7 @@ defmodule BusybodyWeb.IndicatorLive do
 
   import BusybodyWeb.BlocklistComponents, only: [refusal_text: 1]
   import BusybodyWeb.IndicatorComponents
+  import BusybodyWeb.SourceComponents, only: [excerpt: 1]
 
   alias Busybody.{Allowlist, Blocklists, Intel}
 
@@ -140,7 +141,7 @@ defmodule BusybodyWeb.IndicatorLive do
           <span class="font-semibold">{report.source.name}</span>
         </:col>
         <:col :let={report} label="Says">
-          {says(report)}
+          {report |> says() |> excerpt()}
           <p :if={report.partial} id={"report-#{report.id}-partial"} class="text-sm text-gray-600">
             Only together with another condition, so never blocked on this report alone
           </p>
