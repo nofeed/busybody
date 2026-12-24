@@ -301,8 +301,13 @@ defmodule Busybody.Sources do
   # A feed is stored while it downloads, so the connection can also fail here. What is already
   # stored stays, with the cursor that came with it.
   defp fetch_and_store(source, connector, now) do
-    with {:ok, items} <- connector.fetch(source, source.cursor, now),
-         do: {:ok, store(source, connector, items, now)}
+    with false <- Source.http_with_secret?(source),
+         {:ok, items} <- connector.fetch(source, source.cursor, now) do
+      {:ok, store(source, connector, items, now)}
+    else
+      true -> {:error, :http_with_secret}
+      {:error, reason} -> {:error, reason}
+    end
   rescue
     error in [Finch.TransportError, Finch.HTTPError] ->
       {:error, {:unreachable, Exception.message(error)}}
