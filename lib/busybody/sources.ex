@@ -10,7 +10,7 @@ defmodule Busybody.Sources do
 
   require Logger
 
-  # Free lists, with the terms that allow this use:
+  # Free lists, with the terms that allow this use, as read on 2026-12-24 (docs/decisions.md):
   #
   # - Spamhaus DROP: "free for any use", with credit to The Spamhaus Project, and not fetched more
   #   than once a day. https://www.spamhaus.org/blocklists/do-not-route-or-peer/
@@ -208,7 +208,7 @@ defmodule Busybody.Sources do
   @spec enable(Scope.t(), integer()) :: :ok | {:error, :not_found | :terms_not_accepted}
   def enable(%Scope{user: %User{role: :admin}} = scope, id) do
     change_source(scope, id, "source.enable", fn source ->
-      if source.terms_accepted_at || Connector.module(source.connector).terms_url() == nil do
+      if source.terms_accepted_at || Connector.module(source.connector).terms() == nil do
         Repo.update!(Ecto.Changeset.change(source, enabled: true))
         {:ok, %{}}
       else
@@ -230,7 +230,7 @@ defmodule Busybody.Sources do
   def accept_terms(%Scope{user: %User{role: :admin}} = scope, id, now) do
     change_source(scope, id, "source.accept_terms", fn source ->
       Repo.update!(Ecto.Changeset.change(source, terms_accepted_at: now))
-      {:ok, %{terms: Connector.module(source.connector).terms_url()}}
+      {:ok, %{terms: Connector.module(source.connector).terms().url}}
     end)
   end
 

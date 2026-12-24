@@ -38,6 +38,28 @@ Choices the phase 1 spec left open. Newest first.
   and certificate check stay real, and the same URL without the stub is refused. The test CA is
   trusted through `:req_options`. Nothing in `lib/` or `config/` changes for it.
 
+## 2026-12-24 (implementation)
+
+The terms of every preset, read on this date. **No page says anything about use in a hosted
+service**, so none forbids it or charges for it.
+
+- **Spamhaus DROP stays on.** Commercial use: "free for any use", at no cost "regardless of size or
+  business type". "When used in a product, credit for the use must be given to The Spamhaus
+  Project, and the date and copy text should remain with the file and data." At most one download a
+  day; ours is daily. The name Spamhaus may not appear in marketing. The text file we read will be
+  deprecated in favour of JSON, with notice. https://www.spamhaus.org/blocklists/do-not-route-or-peer/,
+  https://www.spamhaus.org/blocklists/drop-fair-use-policy/
+- **Feodo Tracker stays on.** CC0, "for both commercial and non-commercial purposes" (section 3.4 of
+  the abuse.ch terms, updated 2026-10-21). https://abuse.ch/terms-of-use/
+- **IPsum stays on.** Commercial use: its licence is the Unlicense, "for any purpose, commercial or
+  non-commercial". It combines more than 30 public lists and says nothing of their terms. Updated
+  every 24 hours; ours is daily. https://github.com/stamparm/ipsum
+- **ThreatFox, URLhaus and MalwareBazaar stay off** until an admin accepts the terms. Free access is
+  "for not-for-profit purposes"; commercial use "may require a paid subscription" (sections 3.1 and
+  4.1). Since the notice of 2025-07-29, organisations that gain commercially and don't contribute
+  much are sent to a paid version. The page shows that before the terms can be accepted.
+  https://abuse.ch/blog/creating-sustainability-for-abuse-ch-and-its-community/
+
 ## 2026-12-23 (Nicholas)
 
 - **Only tags about where a value points keep it off blocklists.** Normalise keeps defang's
