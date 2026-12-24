@@ -60,8 +60,13 @@ defmodule Busybody.Allowlist do
     )
   end
 
-  @spec add(Scope.t(), [Extractor.match()], String.t()) :: :ok
+  @spec add(Scope.t(), [Extractor.match()], String.t()) ::
+          :ok | {:error, {:host_bits, pasted :: String.t(), network :: String.t()}}
   def add(%Scope{user: %User{role: :admin}} = scope, matches, name) do
+    with :ok <- Extractor.check_host_bits(matches), do: insert(scope, matches, name)
+  end
+
+  defp insert(scope, matches, name) do
     rows = Enum.map(matches, &row(&1, name, false))
 
     {:ok, :ok} =
