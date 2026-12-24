@@ -347,7 +347,9 @@ defmodule Busybody.Sources do
   defp status({:rate_limited, _seconds}), do: :rate_limited
   defp status(_reason), do: :failed
 
-  defp error({:rate_limited, _seconds}), do: %{"reason" => "rate_limited"}
-  defp error({reason, detail}), do: %{"reason" => Atom.to_string(reason), "detail" => detail}
-  defp error(reason), do: %{"reason" => Atom.to_string(reason)}
+  @doc "How a run stores why it failed."
+  @spec error(Connector.reason()) :: map()
+  def error({:rate_limited, _seconds}), do: %{"reason" => "rate_limited"}
+  def error({reason, detail}), do: %{"reason" => Atom.to_string(reason), "detail" => detail}
+  def error(reason), do: %{"reason" => Atom.to_string(reason)}
 end
