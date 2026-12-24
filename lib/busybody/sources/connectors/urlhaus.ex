@@ -20,7 +20,7 @@ defmodule Busybody.Sources.Connectors.URLhaus do
   defdelegate config_schema, to: AbuseCh
 
   @impl true
-  defdelegate terms_url, to: AbuseCh
+  defdelegate terms, to: AbuseCh
 
   @impl true
   def fetch(source, _cursor, _now) do

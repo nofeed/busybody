@@ -26,7 +26,7 @@ defmodule Busybody.Sources.Connectors.ThreatFox do
   defdelegate config_schema, to: AbuseCh
 
   @impl true
-  defdelegate terms_url, to: AbuseCh
+  defdelegate terms, to: AbuseCh
 
   # The API only counts in whole days, so ask for enough to cover the time since the last fetch.
   @impl true

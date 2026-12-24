@@ -4,6 +4,11 @@ defmodule Busybody.Sources.Connectors.AbuseCh do
 
   Commercial use "may require a paid subscription" (https://abuse.ch/terms-of-use/), so the
   sources stay off until an admin accepts the terms. Keys come from https://auth.abuse.ch/.
+
+  The fair use principles (section 3 of the terms) limit queries to what is "reasonably expected
+  for non-commercial or non-profit purposes", without a number. The only one published is for the
+  dumps of URLhaus: "Please do not fetch it more often than every 5 minutes"
+  (https://urlhaus.abuse.ch/api/). The default intervals, 15 and 30 minutes, stay well above it.
   """
 
   alias Busybody.Sources.{Connector, HTTP, Source}
@@ -11,8 +16,16 @@ defmodule Busybody.Sources.Connectors.AbuseCh do
   @spec config_schema() :: [Connector.field()]
   def config_schema, do: [%{key: "auth_key", label: "Auth-Key", secret: true}]
 
-  @spec terms_url() :: String.t()
-  def terms_url, do: "https://abuse.ch/terms-of-use/"
+  @spec terms() :: Connector.terms()
+  def terms do
+    %{
+      url: "https://abuse.ch/terms-of-use/",
+      notice:
+        "Organisations that gain commercially from this data and don't contribute much to it " <>
+          "are sent to a paid version. Contributors keep free access.",
+      notice_url: "https://abuse.ch/blog/creating-sustainability-for-abuse-ch-and-its-community/"
+    }
+  end
 
   @doc "Makes a request and returns the list of records under `records_key`."
   @spec request(Source.t(), String.t(), keyword()) ::
