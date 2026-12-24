@@ -5,7 +5,7 @@ defmodule Busybody.Sources do
 
   alias Busybody.Accounts.{Scope, User}
   alias Busybody.{Audit, Intel, Repo}
-  alias Busybody.Sources.{Connector, FetchRun, FetchWorker, Source, TooLargeError}
+  alias Busybody.Sources.{Connector, FetchRun, FetchWorker, RefusedError, Source, TooLargeError}
   alias Busybody.Sources.Connectors.Taxii
 
   require Logger
@@ -314,6 +314,9 @@ defmodule Busybody.Sources do
 
     TooLargeError ->
       {:error, :too_large}
+
+    error in RefusedError ->
+      {:error, error.reason}
 
     error in Deniro.Error ->
       {:error, Taxii.reason(error)}

@@ -18,6 +18,8 @@ defmodule Busybody.Sources.Connector do
           | :internal_address
           | :http_with_secret
           | :too_large
+          | :compressed_reply
+          | :compressed_file
           | {:http_status, pos_integer()}
           | {:rate_limited, retry_after_seconds :: pos_integer() | nil}
           | {:unreachable, String.t()}
