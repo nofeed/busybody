@@ -1,4 +1,5 @@
-ExUnit.start()
+# `check-medallion` runs the tests that need a container.
+ExUnit.start(exclude: [:medallion])
 Mimic.copy(Busybody.Intel.Normalise)
 Ecto.Adapters.SQL.Sandbox.mode(Busybody.Repo, :manual)
 
