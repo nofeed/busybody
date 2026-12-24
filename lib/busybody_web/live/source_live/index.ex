@@ -4,6 +4,7 @@ defmodule BusybodyWeb.SourceLive.Index do
   use BusybodyWeb, :live_view
 
   import BusybodyWeb.IndicatorComponents, only: [count: 2]
+  import BusybodyWeb.SourceComponents
 
   alias Busybody.Sources
   alias Busybody.Sources.{Connector, Source}
@@ -226,26 +227,4 @@ defmodule BusybodyWeb.SourceLive.Index do
   defp status_text(:needs_key), do: "Needs key: no current key reads its secret"
   defp status_text(:needs_auth_key), do: "Needs an Auth-Key"
   defp status_text({:failed, error}), do: "Failed: " <> failure(error)
-
-  # Text from a server is cut to 200 characters; HEEx escapes it.
-  defp failure(%{"reason" => "http_status", "detail" => code}) when code in [401, 403],
-    do: "#{code}, check the credentials"
-
-  defp failure(%{"reason" => "http_status", "detail" => code}), do: "HTTP #{code}"
-
-  defp failure(%{"reason" => "unexpected_response"}),
-    do: "the answer is not what the API documents"
-
-  defp failure(%{"reason" => "not_https"}), do: "refused: not HTTPS"
-  defp failure(%{"reason" => "internal_address"}), do: "refused: internal address"
-  defp failure(%{"reason" => "too_large"}), do: "the feed is too large"
-  defp failure(%{"reason" => "interrupted"}), do: "the run was cut short"
-
-  defp failure(%{"reason" => "unreachable", "detail" => detail}),
-    do: "unreachable: " <> excerpt(detail)
-
-  defp failure(%{"reason" => "taxii", "detail" => detail}), do: excerpt(detail)
-  defp failure(%{"reason" => reason}), do: excerpt(reason)
-
-  defp excerpt(text), do: String.slice(text, 0, 200)
 end

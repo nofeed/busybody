@@ -87,9 +87,11 @@ defmodule Busybody.Sources.Source do
     end
   end
 
-  defp host(nil), do: nil
+  @doc "The host of a URL, in lower case. Secrets stay with it."
+  @spec host(String.t() | nil) :: String.t() | nil
+  def host(nil), do: nil
 
-  defp host(url),
+  def host(url),
     do: url |> URI.parse() |> Map.fetch!(:host) |> then(&(&1 && String.downcase(&1)))
 
   @doc """
