@@ -217,4 +217,101 @@ defmodule BusybodyWeb.SourceLiveTest do
       assert actions() == []
     end
   end
+
+  describe "testing a TAXII connection" do
+    setup :register_and_log_in_user
+
+    @root %{
+      "title" => "One",
+      "versions" => ["application/taxii+json;version=2.1"],
+      "max_content_length" => 1_000
+    }
+
+    defp taxii_source(url) do
+      source_fixture(%{name: "Feed", connector: "taxii", config: %{"url" => url}})
+    end
+
+    test "lists the collections as text, and saves the one picked", %{conn: conn} do
+      title = "<b>One</b>" <> String.duplicate("x", 300)
+
+      serve_paths(%{
+        "/taxii2/" => %{"title" => "t", "default" => "/api1/"},
+        "/api1/" => @root,
+        "/api1/collections/" => %{
+          "collections" => [
+            %{"id" => "c1", "title" => title, "can_read" => true, "can_write" => false}
+          ]
+        }
+      })
+
+      source = taxii_source("https://taxii.example/taxii2/")
+
+      conn
+      |> visit(~p"/sources/#{source}/edit")
+      |> click_button("Test connection")
+      |> assert_has(
+        "#connection-test",
+        "The API root that will be used: https://taxii.example/api1/"
+      )
+      |> assert_has("#connection-test", String.slice(title, 0, 200))
+      |> refute_has("#connection-test", String.slice(title, 0, 201))
+      |> refute_has("#connection-test b")
+      |> click_button("Use this collection")
+      |> click_button("Save")
+      |> assert_has("#flash-info", "Feed is saved.")
+
+      assert %Source{config: %{"collection_id" => "c1"}} = Sources.get(source.id)
+    end
+
+    test "picks one of the API roots a server lists, and tests it", %{conn: conn} do
+      serve_paths(%{
+        "/taxii2/" => %{"title" => "t", "api_roots" => ["/a/", "https://b.example/"]},
+        "/a/" => @root,
+        "/a/collections/" => %{"collections" => []}
+      })
+
+      conn
+      |> visit(~p"/sources/#{taxii_source("https://taxii.example/taxii2/")}/edit")
+      |> click_button("Test connection")
+      |> assert_has("#connection-test", "lists API roots but names no default")
+      |> assert_has("#connection-test div", "https://b.example/")
+      |> assert_has(
+        "#connection-test div",
+        "on another host: your credentials will be sent there"
+      )
+      |> assert_has("#connection-test span", "on another host", count: 1)
+      |> click_button("Use https://taxii.example/a/")
+      |> assert_has("#connection-test", "It lists no collections.")
+      |> assert_has("input[name='source[url]'][value='https://taxii.example/a/']")
+    end
+
+    test "says why a connection failed", %{conn: conn} do
+      serve_paths(%{"/taxii2/" => %{"title" => "t", "default" => "https://b.example/api1/"}})
+
+      conn
+      |> visit(~p"/sources/#{taxii_source("https://taxii.example/taxii2/")}/edit")
+      |> click_button("Test connection")
+      |> assert_has(
+        "#connection-test",
+        "default API root is on another host, https://b.example/api1/"
+      )
+      |> assert_has("#connection-test", "Your credentials were not sent there.")
+      |> fill_in("API root or discovery URL", with: "https://taxii.example/nothing/")
+      |> click_button("Test connection")
+      |> assert_has(
+        "#connection-test",
+        "This URL isn't a TAXII 2.1 server: paste the discovery URL (often ending in /taxii2/) " <>
+          "or an API root URL."
+      )
+      |> fill_in("API root or discovery URL", with: "https://metadata.example/api1/")
+      |> click_button("Test connection")
+      |> assert_has("#connection-test", "Refused: internal address.")
+    end
+
+    test "is only for TAXII sources", %{conn: conn} do
+      conn
+      |> visit(~p"/sources/#{source_fixture()}/edit")
+      |> refute_has("#test-connection")
+    end
+  end
 end

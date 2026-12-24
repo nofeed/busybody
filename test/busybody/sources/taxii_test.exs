@@ -368,25 +368,6 @@ defmodule Busybody.Sources.TaxiiTest do
     "collections" => [%{"id" => "c1", "title" => "One", "can_read" => true, "can_write" => false}]
   }
 
-  # Answers each path with its body, or 404, and sends the test each path.
-  defp serve_paths(replies) do
-    test = self()
-
-    Req.Test.stub(HTTP, fn conn ->
-      send(test, {:request, conn.request_path})
-
-      case Map.fetch(replies, conn.request_path) do
-        {:ok, body} ->
-          conn
-          |> Plug.Conn.put_resp_content_type("application/taxii+json;version=2.1", nil)
-          |> Plug.Conn.send_resp(200, JSON.encode!(body))
-
-        :error ->
-          Plug.Conn.send_resp(conn, 404, "")
-      end
-    end)
-  end
-
   defp test_connection(url), do: Taxii.test_connection(taxii(%{"url" => url, "api_root" => nil}))
 
   test "opens a discovery URL, a bare host or an API root, and lists its collections" do
