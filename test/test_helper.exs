@@ -1,4 +1,5 @@
 ExUnit.start()
+Mimic.copy(Busybody.Intel.Normalise)
 Ecto.Adapters.SQL.Sandbox.mode(Busybody.Repo, :manual)
 
 # Tests never ask a DNS server. These are the only names they know.

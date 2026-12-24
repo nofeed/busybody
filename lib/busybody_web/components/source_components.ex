@@ -43,6 +43,10 @@ defmodule BusybodyWeb.SourceComponents do
     do: "the answer is not what the API documents"
 
   def failure(%{"reason" => "not_https"}), do: "refused: not HTTPS"
+
+  def failure(%{"reason" => "http_with_secret"}),
+    do: "refused: a source with a secret can't allow plain http"
+
   def failure(%{"reason" => "internal_address"}), do: "refused: internal address"
   def failure(%{"reason" => "too_large"}), do: "the feed is too large"
   def failure(%{"reason" => "interrupted"}), do: "the run was cut short"
