@@ -1,0 +1,21 @@
+name: devenv
+description: Installs devenv, and restores what earlier runs downloaded and built.
+
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+    - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+      with:
+        name: devenv
+    - name: Install devenv
+      run: nix profile add nixpkgs#devenv
+      shell: bash
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          deps
+          _build
+          priv/plts
+        # By job: only `check` builds the PLTs, and a cache is never saved again under its key.
+        key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('devenv.lock', 'devenv.nix', 'mix.lock') }}

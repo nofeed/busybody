@@ -16,18 +16,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
-        with:
-          name: devenv
-      - name: Install devenv
-        run: nix profile add nixpkgs#devenv
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            deps
-            _build
-            priv/plts
-          key: ${{ runner.os }}-${{ hashFiles('devenv.lock', 'devenv.nix', 'mix.lock') }}
+      - uses: $/.github/actions/devenv
       - name: Run every check
         run: devenv test
+
+  # TAXII against the reference server of OASIS, in containers.
+  medallion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/devenv
+      - name: Start PostgreSQL
+        run: devenv up --detach
+      - name: Test TAXII against medallion
+        run: |
+          devenv shell -- bash -c '
+            until pg_isready --quiet --host 127.0.0.1 --username postgres; do sleep 1; done
+            mix deps.get --check-locked
+            check-medallion'

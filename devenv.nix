@@ -36,6 +36,20 @@
       MIX_ENV=test mix xref graph --format cycles --label compile-connected --fail-above 0
       MIX_ENV=test mix test --cover --warnings-as-errors
     '';
+
+    # Not part of `devenv test`, which needs no Docker. PostgreSQL must run (`devenv up`).
+    check-medallion.exec = ''
+      set -e
+      compose="docker compose --file test/medallion/compose.yaml"
+      trap '$compose down --rmi local' EXIT
+      $compose up --build --detach --wait
+      mkdir -p _build
+      $compose cp tls:/data/caddy/pki/authorities/local/root.crt _build/medallion-ca.crt
+      MIX_ENV=test mix test --only medallion --warnings-as-errors || {
+        $compose logs
+        exit 1
+      }
+    '';
   };
 
   # `devenv test` runs every check. CI runs the same command.
