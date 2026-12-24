@@ -1,0 +1,25 @@
+# medallion, the TAXII reference server of OASIS, behind TLS. Copied from deniro, plus the proxy.
+services:
+  medallion:
+    build: .
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "5000"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Caddy makes its own CA at every start, so no key is in the repository. `check-medallion`
+  # copies the CA's certificate out for the tests.
+  tls:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    command: caddy reverse-proxy --from https://localhost:8443 --to medallion:5000 --internal-certs
+    depends_on:
+      medallion:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8443:8443"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8443"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

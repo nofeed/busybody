@@ -7,7 +7,7 @@ defmodule Busybody.SourcesTest do
   import Busybody.SecretsFixtures
   import Busybody.SourcesFixtures
 
-  alias Busybody.Intel.{Normalise, Observable}
+  alias Busybody.Intel.Observable
   alias Busybody.{Release, Secrets, Sources}
   alias Busybody.Sources.{FetchRun, FetchWorker, HTTP, Scheduler, Source}
 
@@ -371,14 +371,8 @@ defmodule Busybody.SourcesTest do
 
       {:ok, {_address, port}} = ThousandIsland.listener_info(server)
 
-      stub(Normalise, :normalise, fn
-        :ipv4, "127.0.0.1" -> {:ok, :ipv4, "127.0.0.1", []}
-        type, value -> call_original(Normalise, :normalise, [type, value])
-      end)
-
-      options = HTTP.req_options()
-      Application.put_env(:busybody, :req_options, [])
-      on_exit(fn -> Application.put_env(:busybody, :req_options, options) end)
+      allow_loopback()
+      connect()
 
       source = http_list("http://localhost:#{port}/a.txt")
       assert %{status: :ok, new: 1} = Sources.fetch(source, @now)
