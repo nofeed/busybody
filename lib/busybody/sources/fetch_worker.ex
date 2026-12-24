@@ -3,6 +3,7 @@ defmodule Busybody.Sources.FetchWorker do
   Fetches one source. A source has at most one job at a time, so its runs never overlap.
 
   A failed fetch is a normal result, recorded on the run. Only a bug makes the job itself fail.
+  A job whose source was disabled after it was queued is cancelled without a run.
   """
 
   use Oban.Worker,
@@ -11,6 +12,7 @@ defmodule Busybody.Sources.FetchWorker do
     unique: [period: :infinity, keys: [:source_id], states: :incomplete]
 
   alias Busybody.Sources
+  alias Busybody.Sources.Source
 
   # Well below the lifeline's hour in the Oban config, so a running fetch is never rescued. A
   # stopped fetch goes on from its saved cursor the next time.
@@ -21,6 +23,7 @@ defmodule Busybody.Sources.FetchWorker do
   def perform(%Oban.Job{args: %{"source_id" => id}}) do
     case Sources.get(id) do
       nil -> {:cancel, :source_deleted}
+      %Source{enabled: false} -> {:cancel, :source_disabled}
       source -> with %{} <- Sources.fetch(source, DateTime.utc_now()), do: :ok
     end
   end

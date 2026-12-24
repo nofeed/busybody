@@ -98,6 +98,18 @@ defmodule BusybodyWeb.SourceLiveTest do
       |> assert_has("#status-#{off.id}", "Disabled")
     end
 
+    test "a TAXII source without its credentials needs credentials, not an Auth-Key", %{
+      conn: conn
+    } do
+      source = source_fixture(%{connector: "taxii", enabled: true})
+      run(source, %{status: :failed, error: %{"reason" => "missing_key"}})
+
+      conn
+      |> visit(~p"/sources")
+      |> assert_has("th", "New today (UTC)")
+      |> assert_has("#status-#{source.id}", "Needs credentials")
+    end
+
     test "turns a source off and on, and runs it now", %{conn: conn} do
       source = source_fixture(%{name: "Lists", enabled: true})
 
