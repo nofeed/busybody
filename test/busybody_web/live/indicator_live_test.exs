@@ -50,6 +50,18 @@ defmodule BusybodyWeb.IndicatorLiveTest do
              )
     end
 
+    test "cuts what a source says to 200 characters", %{conn: conn} do
+      ingest(source_fixture(), %{description: String.duplicate("d", 201)})
+      observable = ingest(source_fixture(), %{labels: [String.duplicate("l", 201)]})
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+
+      for letter <- ["d", "l"] do
+        assert has_element?(view, "#source-reports td", String.duplicate(letter, 200))
+        refute has_element?(view, "#source-reports td", String.duplicate(letter, 201))
+      end
+    end
+
     test "notes a partial report", %{conn: conn} do
       observable = ingest(source_fixture(), %{partial: true})
       [report] = Repo.preload(observable, :source_reports).source_reports

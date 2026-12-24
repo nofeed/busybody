@@ -1,5 +1,8 @@
 defmodule Busybody.Sources.RefusedError do
-  @moduledoc "A request that `Busybody.Sources.HTTP` did not send, with the reason."
+  @moduledoc """
+  A request that `Busybody.Sources.HTTP` did not send, or a feed that a connector stopped reading,
+  with the reason.
+  """
 
   defexception [:reason]
 

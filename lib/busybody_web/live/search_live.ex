@@ -9,6 +9,7 @@ defmodule BusybodyWeb.SearchLive do
   use BusybodyWeb, :live_view
 
   import BusybodyWeb.IndicatorComponents
+  import BusybodyWeb.SourceComponents, only: [excerpt: 1]
 
   alias Busybody.{Extractor, Search}
   alias Busybody.Intel.Normalise
@@ -264,7 +265,7 @@ defmodule BusybodyWeb.SearchLive do
   defp linked_to(reports) do
     case reports |> Enum.flat_map(&Enum.take(&1.labels, 2)) |> Enum.uniq() |> Enum.take(3) do
       [] -> "—"
-      labels -> Enum.join(labels, ", ")
+      labels -> labels |> Enum.join(", ") |> excerpt()
     end
   end
 end

@@ -46,6 +46,19 @@ defmodule BusybodyWeb.SearchLiveTest do
       refute has_element?(view, "#known-rows tr", "evil.com · only")
     end
 
+    test "cuts what an indicator is linked to to 200 characters", %{conn: conn} do
+      Intel.ingest(
+        source_fixture(),
+        [%{type: :domain, value: "long.example", raw: %{}, labels: [String.duplicate("l", 201)]}],
+        DateTime.utc_now()
+      )
+
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "long.example")
+      assert has_element?(view, "#known-rows td", String.duplicate("l", 200))
+      refute has_element?(view, "#known-rows td", String.duplicate("l", 201))
+    end
+
     test "starts empty", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
       assert has_element?(view, "#search-form")

@@ -301,7 +301,11 @@ defmodule Busybody.SourcesTest do
           "https://user@192.168.1.1/",
           "https://[::1]/",
           "https://[::ffff:169.254.169.254]/",
+          "https://[::ffff:127.0.0.1]/",
+          "https://[::ffff:10.0.0.5]/",
           "https://[fd00::1]/",
+          "https://[fd00:ec2::254]/",
+          "https://[fe80::1]/",
           "https://localhost/",
           "https://metadata.example/",
           "https://METADATA.example/",
@@ -419,6 +423,65 @@ defmodule Busybody.SourcesTest do
 
     for source <- [list("ipv4"), abuse_ch("urlhaus")] do
       assert %{status: :failed, error: %{"reason" => "too_large"}} = Sources.fetch(source, @now)
+    end
+  end
+
+  describe "compressed feeds are refused, never unpacked:" do
+    test "every request asks for a plain reply" do
+      test = self()
+
+      Req.Test.stub(HTTP, fn conn ->
+        send(test, {:accepts, Plug.Conn.get_req_header(conn, "accept-encoding")})
+        Plug.Conn.send_resp(conn, 200, "")
+      end)
+
+      for source <- [list("ipv4"), abuse_ch("urlhaus")] do
+        Sources.fetch(source, @now)
+        assert_received {:accepts, ["identity"]}
+      end
+    end
+
+    test "a reply with any other Content-Encoding" do
+      encoded = fn encoding ->
+        Req.Test.stub(HTTP, fn conn ->
+          conn
+          |> Plug.Conn.put_resp_header("content-encoding", encoding)
+          |> Plug.Conn.send_resp(200, "8.8.8.8")
+        end)
+      end
+
+      for encoding <- ["gzip", "br", "identity, gzip"],
+          source <- [list("ipv4"), abuse_ch("urlhaus")] do
+        encoded.(encoding)
+
+        assert %{status: :failed, new: 0, error: %{"reason" => "compressed_reply"}} =
+                 Sources.fetch(source, @now)
+      end
+
+      encoded.("Identity")
+      assert %{status: :ok, new: 1} = Sources.fetch(list("ipv4"), @now)
+    end
+
+    test "a list that is a gzip or zip file, however it arrives" do
+      {:ok, {_name, zip}} = :zip.create(~c"a.zip", [{~c"a.txt", "8.8.8.8\n"}], [:memory])
+
+      for file <- [:zlib.gzip("8.8.8.8\n"), zip], first <- 0..4 do
+        <<start::binary-size(^first), rest::binary>> = file
+
+        Req.Test.stub(HTTP, fn conn ->
+          {:ok, conn} = conn |> Plug.Conn.send_chunked(200) |> Plug.Conn.chunk(start)
+          {:ok, conn} = Plug.Conn.chunk(conn, rest)
+          conn
+        end)
+
+        assert %{status: :failed, rejected: 0, error: %{"reason" => "compressed_file"}} =
+                 Sources.fetch(list("ipv4"), @now)
+      end
+    end
+
+    test "but a list may mention the signature further on" do
+      respond("8.8.8.8\nPK\x03\x04\n")
+      assert %{status: :ok, new: 1, rejected: 1} = Sources.fetch(list("ipv4"), @now)
     end
   end
 

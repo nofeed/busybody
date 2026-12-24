@@ -98,6 +98,17 @@ defmodule BusybodyWeb.SourceLiveTest do
       |> assert_has("#status-#{off.id}", "Disabled")
     end
 
+    test "says that a compressed feed was refused", %{conn: conn} do
+      for {reason, text} <- [
+            {"compressed_reply", "Failed: the server sent a compressed reply"},
+            {"compressed_file", "Failed: compressed files aren't supported"}
+          ] do
+        source = source_fixture(%{enabled: true})
+        run(source, %{status: :failed, error: %{"reason" => reason}})
+        conn |> visit(~p"/sources") |> assert_has("#status-#{source.id}", text)
+      end
+    end
+
     test "a TAXII source without its credentials needs credentials, not an Auth-Key", %{
       conn: conn
     } do
