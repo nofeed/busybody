@@ -1,6 +1,8 @@
 # `check-medallion` runs the tests that need a container.
 ExUnit.start(exclude: [:medallion])
+Mimic.copy(Busybody.Extractor.Defang)
 Mimic.copy(Busybody.Intel.Normalise)
+Mimic.copy(Busybody.Search)
 Ecto.Adapters.SQL.Sandbox.mode(Busybody.Repo, :manual)
 
 # Tests never ask a DNS server. These are the only names they know.
