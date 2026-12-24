@@ -2,6 +2,15 @@
 
 Choices the phase 1 spec left open. Newest first.
 
+## 2026-12-24 (Nicholas)
+
+- **The source form** shows the connector's settings and secrets, plus name, interval and
+  confidence. Provider, TLP, TTL, minimum IPv4 prefix and accepted tags keep their defaults or
+  preset values.
+- **Admins add TAXII servers and lists.** abuse.ch sources are presets: they are edited, for their
+  Auth-Key, and never added again.
+- **"Test connection" is for TAXII only.** For the other sources, "Run now" is the test.
+
 ## 2026-12-23 (Nicholas)
 
 - **Only tags about where a value points keep it off blocklists.** Normalise keeps defang's

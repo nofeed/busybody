@@ -36,7 +36,12 @@ defmodule Busybody.Sources.Connectors.Taxii do
     [
       %{key: "url", label: "API root or discovery URL", secret: false},
       %{key: "collection_id", label: "Collection id", secret: false},
-      %{key: "auth", label: "Authentication: none, basic, bearer or header", secret: false},
+      %{
+        key: "auth",
+        label: "Authentication",
+        secret: false,
+        options: ["none", "basic", "bearer", "header"]
+      },
       %{key: "username", label: "User name, for basic", secret: false},
       %{key: "header", label: "Header name, for header", secret: false},
       %{key: "secret", label: "Password, token or header value", secret: true},

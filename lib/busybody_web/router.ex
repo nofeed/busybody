@@ -77,6 +77,8 @@ defmodule BusybodyWeb.Router do
       ] do
       live "/users", UserLive.Index
       live "/sources", SourceLive.Index
+      live "/sources/new/:kind", SourceLive.Form, :new
+      live "/sources/:id/edit", SourceLive.Form, :edit
     end
 
     post "/users/update-password", UserSessionController, :update_password
