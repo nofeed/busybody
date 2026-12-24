@@ -1,12 +1,13 @@
 defmodule Busybody.SourcesTest do
   use Busybody.DataCase, async: false
+  use Mimic
   use Oban.Testing, repo: Busybody.Repo
 
   import Busybody.AccountsFixtures, only: [user_scope_fixture: 0]
   import Busybody.SecretsFixtures
   import Busybody.SourcesFixtures
 
-  alias Busybody.Intel.Observable
+  alias Busybody.Intel.{Normalise, Observable}
   alias Busybody.{Release, Secrets, Sources}
   alias Busybody.Sources.{FetchRun, FetchWorker, HTTP, Scheduler, Source}
 
@@ -316,6 +317,69 @@ defmodule Busybody.SourcesTest do
     test "through HTTPS" do
       for url <- ["http://lists.example/a.txt", "file:///etc/passwd", "lists.example", "https://"],
           do: assert(%{error: %{"reason" => "not_https"}} = fetch(url))
+    end
+
+    defp http_list(url, attrs \\ %{}) do
+      config = %{"url" => url, "type" => "ipv4", "allow_http" => true}
+      source_fixture(Map.put(attrs, :config, config))
+    end
+
+    test "or plain http for a list that allows it, still only at public addresses" do
+      respond("9.9.9.9")
+      assert %{status: :ok, new: 1} = Sources.fetch(http_list("http://lists.example/a"), @now)
+
+      Req.Test.stub(HTTP, fn _conn -> flunk("sent a request") end)
+
+      for url <- ["http://127.0.0.1/", "http://metadata.example/", "http://internal6.example/"] do
+        assert %{error: %{"reason" => "internal_address"}} = Sources.fetch(http_list(url), @now)
+      end
+
+      assert %{error: %{"reason" => "not_https"}} =
+               Sources.fetch(http_list("ftp://lists.example/a"), @now)
+    end
+
+    test "and never when it allows plain http and has a secret" do
+      Req.Test.stub(HTTP, fn _conn -> flunk("sent a request") end)
+
+      for url <- ["http://lists.example/a", "https://lists.example/a"],
+          secrets <- [%{"key" => "k"}, %{}] do
+        assert %{error: %{"reason" => "http_with_secret"}} =
+                 Sources.fetch(http_list(url, %{secrets: secrets}), @now)
+      end
+    end
+
+    # A stub of Req sees no Host header, so this one connects to a real server. Only the verdict
+    # on its loopback address is faked: the lookup, the pinning and the connection are real.
+    test "a plain http request names the host, not the address it is pinned to" do
+      test = self()
+
+      server =
+        start_supervised!(
+          {Bandit,
+           plug: fn conn, _options ->
+             send(test, {:host, Plug.Conn.get_req_header(conn, "host")})
+             Plug.Conn.send_resp(conn, 200, "9.9.9.9")
+           end,
+           ip: :loopback,
+           port: 0,
+           startup_log: false}
+        )
+
+      {:ok, {_address, port}} = ThousandIsland.listener_info(server)
+
+      stub(Normalise, :normalise, fn
+        :ipv4, "127.0.0.1" -> {:ok, :ipv4, "127.0.0.1", []}
+        type, value -> call_original(Normalise, :normalise, [type, value])
+      end)
+
+      options = HTTP.req_options()
+      Application.put_env(:busybody, :req_options, [])
+      on_exit(fn -> Application.put_env(:busybody, :req_options, options) end)
+
+      source = http_list("http://localhost:#{port}/a.txt")
+      assert %{status: :ok, new: 1} = Sources.fetch(source, @now)
+      assert_received {:host, [host]}
+      assert host == "localhost:#{port}"
     end
 
     test "at the address that was checked, whatever DNS says next" do

@@ -16,21 +16,23 @@ defmodule Busybody.Sources.Connector do
           | :unexpected_response
           | :not_https
           | :internal_address
+          | :http_with_secret
           | :too_large
           | {:http_status, pos_integer()}
           | {:rate_limited, retry_after_seconds :: pos_integer() | nil}
           | {:unreachable, String.t()}
           | {:taxii, String.t()}
   @typedoc """
-  A setting of a connector. One with `:integer` holds a whole number in that range, and one with
-  `:options` one of those values.
+  A setting of a connector. One with `:integer` holds a whole number in that range, one with
+  `:options` one of those values, and one with `:boolean` is `true` or absent.
   """
   @type field :: %{
           required(:key) => String.t(),
           required(:label) => String.t(),
           required(:secret) => boolean(),
           optional(:integer) => Range.t(),
-          optional(:options) => [String.t()]
+          optional(:options) => [String.t()],
+          optional(:boolean) => true
         }
 
   @typedoc """

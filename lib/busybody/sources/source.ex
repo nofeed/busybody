@@ -44,6 +44,9 @@ defmodule Busybody.Sources.Source do
 
   Secrets are write-only: an empty one keeps the stored value. A URL on another host drops the
   stored secrets, so a key is never sent to a server it was not entered for.
+
+  A plain http URL needs the connector's `allow_http` setting, which no source with a secret may
+  have.
   """
   @spec changeset(t(), %{optional(String.t()) => term()}) :: Ecto.Changeset.t()
   def changeset(%__MODULE__{} = source, params) do
@@ -57,25 +60,44 @@ defmodule Busybody.Sources.Source do
     |> validate_number(:interval_minutes, greater_than: 0)
     |> validate_number(:confidence, greater_than_or_equal_to: 0, less_than_or_equal_to: 100)
     |> unique_constraint(:name)
-    |> require_url(settings)
+    |> check_url(settings)
     |> put_secrets(source, filled(secrets, params))
+    |> refuse_http_with_secret()
   end
 
   defp filled(fields, params),
     do:
       for(%{key: key} <- fields, params[key] not in [nil, ""], into: %{}, do: {key, params[key]})
 
-  defp require_url(changeset, settings) do
-    case Enum.find(settings, &(&1.key == "url")) do
-      %{label: label} ->
-        if get_field(changeset, :config)["url"],
-          do: changeset,
-          else: add_error(changeset, :config, "#{label}: required")
+  defp check_url(changeset, settings) do
+    config = get_field(changeset, :config)
+    field = Enum.find(settings, &(&1.key == "url"))
 
-      nil ->
+    cond do
+      !field ->
+        changeset
+
+      !config["url"] ->
+        add_error(changeset, :config, "#{field.label}: required")
+
+      URI.parse(config["url"]).scheme == "http" and !config["allow_http"] ->
+        add_error(changeset, :config, "#{field.label}: plain http is not allowed for this source")
+
+      true ->
         changeset
     end
   end
+
+  defp refuse_http_with_secret(changeset) do
+    if http_with_secret?(apply_changes(changeset)),
+      do: add_error(changeset, :config, "A source with a secret can't allow plain http"),
+      else: changeset
+  end
+
+  @doc "Whether a source allows plain http and has a secret, readable or not, which it could leak."
+  @spec http_with_secret?(t()) :: boolean()
+  def http_with_secret?(%__MODULE__{config: config, secrets: secrets}),
+    do: config["allow_http"] == true and secrets != nil
 
   defp put_secrets(changeset, source, new) do
     moved? = host(get_field(changeset, :config)["url"]) != host(source.config["url"])
@@ -100,7 +122,8 @@ defmodule Busybody.Sources.Source do
   is a new feed: the cursor goes, and `feed_version` goes up, so a fetch of the old feed stops.
   Saving it raises `Ecto.StaleEntryError` if the feed changed since the
   source was read. A setting with an `:integer` range or `:options` in the connector's
-  `config_schema/0` is a whole number in that range or one of those values, or absent.
+  `config_schema/0` is a whole number in that range or one of those values, or absent. One with
+  `:boolean` is `true` or absent.
   """
   @spec config_changeset(t(), %{optional(String.t()) => term()}) :: Ecto.Changeset.t()
   def config_changeset(%__MODULE__{} = source, config) do
@@ -138,6 +161,21 @@ defmodule Busybody.Sources.Source do
     if get_field(changeset, :config)[key] in [nil | options],
       do: changeset,
       else: add_error(changeset, :config, "#{label}: one of #{Enum.join(options, ", ")}")
+  end
+
+  defp check_setting(%{key: key, label: label, boolean: true}, changeset) do
+    config = get_field(changeset, :config)
+
+    case config[key] do
+      yes when yes in [true, "true"] ->
+        put_change(changeset, :config, Map.put(config, key, true))
+
+      no when no in [nil, false, "false"] ->
+        put_change(changeset, :config, Map.delete(config, key))
+
+      _other ->
+        add_error(changeset, :config, "#{label}: yes or no")
+    end
   end
 
   defp check_setting(_field, changeset), do: changeset

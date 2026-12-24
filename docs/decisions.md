@@ -20,7 +20,8 @@ Choices the phase 1 spec left open. Newest first.
   absent. Presets show it, off; TAXII never has it. `HTTP.request/1` takes http only when the
   connector passes an explicit option, so `HTTP.attach/1`, and deniro with it, stays HTTPS-only.
   Saving an http URL without the opt-in fails. The address check and pinning are the same over
-  http. Changing only the opt-in keeps the cursor.
+  http. Changing only the opt-in keeps the cursor. One test of the Host header connects to a real
+  server on `127.0.0.1`, with the same Mimic stub as medallion below.
 - **http and a secret never go together.** `Source.changeset/2` refuses the opt-in with a stored or
   new secret, for every connector, and a request for a source with both is refused too. The opt-in
   is never cleared silently.
@@ -32,7 +33,7 @@ Choices the phase 1 spec left open. Newest first.
 - **medallion runs behind TLS, in containers, in a separate CI job.** `test/medallion` comes from
   deniro, with its pinned medallion commit, and a TLS proxy in the same compose file. Its tests are
   tagged `:medallion` and excluded by default, so `devenv test` needs no Docker; the job runs on
-  every pull request and on main, with actions pinned to a commit and images to a digest. Only in
+  every pull request and on main, with actions pinned to a commit and images to a digest. In
   that test, Mimic makes `Normalise.normalise/2` give no tags for `127.0.0.1`: the lookup, pinning
   and certificate check stay real, and the same URL without the stub is refused. The test CA is
   trusted through `:req_options`. Nothing in `lib/` or `config/` changes for it.
