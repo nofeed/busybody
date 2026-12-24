@@ -101,6 +101,7 @@ defmodule Busybody.Sources do
           | :running
           | :working
           | :needs_auth_key
+          | :needs_credentials
           | {:rate_limited, until :: DateTime.t()}
           | {:failed, error :: map()}
 
@@ -149,8 +150,8 @@ defmodule Busybody.Sources do
   defp status(_source, %FetchRun{status: :ok}), do: :working
   defp status(_source, %FetchRun{status: :rate_limited, retry_at: at}), do: {:rate_limited, at}
 
-  defp status(_source, %FetchRun{status: :failed, error: %{"reason" => "missing_key"}}),
-    do: :needs_auth_key
+  defp status(source, %FetchRun{status: :failed, error: %{"reason" => "missing_key"}}),
+    do: if(source.connector == "taxii", do: :needs_credentials, else: :needs_auth_key)
 
   defp status(_source, %FetchRun{status: :failed, error: error}), do: {:failed, error}
 

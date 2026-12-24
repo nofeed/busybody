@@ -76,7 +76,7 @@ defmodule BusybodyWeb.SourceLive.Index do
           />
           <span :if={!row.last_run} class="text-gray-500">Never</span>
         </:col>
-        <:col :let={row} label="New today">{row.new_today}</:col>
+        <:col :let={row} label="New today (UTC)">{row.new_today}</:col>
         <:col :let={row} label="Status">
           <.status id={"status-#{row.source.id}"} status={row.status} />
         </:col>
@@ -224,5 +224,6 @@ defmodule BusybodyWeb.SourceLive.Index do
   defp status_text(:not_run), do: "Not run yet"
   defp status_text(:needs_key), do: "Needs key: no current key reads its secret"
   defp status_text(:needs_auth_key), do: "Needs an Auth-Key"
+  defp status_text(:needs_credentials), do: "Needs credentials"
   defp status_text({:failed, error}), do: "Failed: " <> failure(error)
 end
