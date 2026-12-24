@@ -26,20 +26,17 @@ defmodule Busybody.Intel.Normalise do
     :sha512
   ]
 
-  @tags [
-    :private,
-    :loopback,
-    :link_local,
-    :documentation,
-    :multicast,
-    :reserved,
-    :overlaps_private,
-    :overlaps_loopback,
-    :overlaps_link_local,
-    :overlaps_documentation,
-    :overlaps_multicast,
-    :overlaps_reserved
-  ]
+  @internal [:private, :loopback, :link_local, :documentation, :multicast, :reserved]
+
+  @tags @internal ++
+          [
+            :overlaps_private,
+            :overlaps_loopback,
+            :overlaps_link_local,
+            :overlaps_documentation,
+            :overlaps_multicast,
+            :overlaps_reserved
+          ]
 
   @min_ipv6_prefix 32
 
@@ -77,6 +74,10 @@ defmodule Busybody.Intel.Normalise do
   @doc "The tags an observable can be stored with: all but `:host_bits`."
   @spec tags() :: [tag()]
   def tags, do: @tags
+
+  @doc "Whether the tags are those of a value that is wholly outside the public internet."
+  @spec internal?([Defang.Match.tag()]) :: boolean()
+  def internal?(tags), do: Enum.any?(tags, &(&1 in @internal))
 
   @doc """
   Returns the type, the normal form and the special-range tags of a value given as the type. The

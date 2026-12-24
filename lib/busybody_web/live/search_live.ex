@@ -14,7 +14,10 @@ defmodule BusybodyWeb.SearchLive do
   alias Busybody.{Extractor, Search}
   alias Busybody.Intel.Normalise
 
-  @max_paste 100_000
+  @max_paste 1_000_000
+  @read_timeout to_timeout(second: 5)
+  @max_rows 1_000
+  @hashes [:md5, :sha1, :sha256, :sha512]
 
   @verdicts [:malicious, :suspicious, :unknown]
 
@@ -25,7 +28,7 @@ defmodule BusybodyWeb.SearchLive do
       <.header>
         What do we know about this?
         <:subtitle>
-          Paste IPs, domains, URLs, hashes or CIDRs, separated by spaces, commas or new lines.
+          Paste an alert, an email or a list of IPs, domains, URLs, hashes or CIDRs.
           Defanged values such as 1.2.3[.]4 and hxxp:// work too.
         </:subtitle>
       </.header>
@@ -50,7 +53,10 @@ defmodule BusybodyWeb.SearchLive do
 
       <p :if={@summary} id="search-summary" class="mt-2 text-gray-600">{@summary}</p>
 
-      <div :if={@matches != []} class="mt-8 grid gap-8 lg:grid-cols-[14rem_1fr]">
+      <div
+        :if={@matches != [] or @internal_count > 0}
+        class="mt-8 grid gap-8 lg:grid-cols-[14rem_1fr]"
+      >
         <form id="search-filters" phx-change="filter" class="space-y-6">
           <.checkbox_group title="Type" name="types[]" options={@type_options} checked={@types} />
           <.checkbox_group
@@ -70,57 +76,114 @@ defmodule BusybodyWeb.SearchLive do
         </form>
 
         <div class="min-w-0 space-y-10">
-          <section :if={@known_count > 0} id="known">
-            <.section_title count={@known_count}>Known</.section_title>
-            <.table id="known-rows" rows={@streams.known}>
-              <:col :let={row} label="Indicator">
-                <.link
-                  navigate={~p"/indicators/#{row.observable.id}"}
-                  class="inline-block min-w-48 break-all font-mono text-blue-700 hover:underline"
-                >{display_value(row.observable)}</.link>
-                <div class="text-sm text-gray-500">{note(row)}</div>
-              </:col>
-              <:col :let={row} label="Verdict">
-                <.verdict_badge verdict={row.observable.verdict} score={row.observable.score} />
-              </:col>
-              <:col :let={row} label="Linked to">{linked_to(row.observable.source_reports)}</:col>
-              <:col :let={row} label="Sources">{length(row.observable.source_reports)}</:col>
-              <:col :let={row} label="Last seen">
-                <.local_time
-                  id={"last-seen-#{row.observable.id}"}
-                  at={row.observable.last_seen}
-                  format="relative"
-                />
-              </:col>
-              <:col :let={row} label="Expires">
-                <.local_time
-                  id={"expires-#{row.observable.id}"}
-                  at={row.observable.expires_at}
-                  format="relative"
-                />
-              </:col>
-            </.table>
+          <section :if={@counts.known > 0} id="known">
+            <.section_title count={@counts.known}>Known</.section_title>
+            <.known_table id="known-rows" rows={@streams.known} />
           </section>
 
-          <section :if={@missing_count > 0} id="missing">
-            <.section_title count={@missing_count}>Not in our data</.section_title>
+          <section :if={@counts.missing > 0} id="missing">
+            <.section_title count={@counts.missing}>Not in our data</.section_title>
             <p class="mb-3 text-gray-600">No source has reported these.</p>
-            <.table id="missing-rows" rows={@streams.missing}>
-              <:col :let={row} label="Indicator">
-                <span class="inline-block min-w-48 break-all font-mono">{row.match.raw}</span>
-              </:col>
-              <:col :let={row} label="Type">
-                {type_label(row.match.type)}{known_ips(row.known_ips)}
-              </:col>
-            </.table>
+            <.missing_table id="missing-rows" rows={@streams.missing} />
           </section>
 
-          <p :if={@known_count + @missing_count == 0} id="all-hidden" class="text-gray-600">
+          <details :if={@counts.unsure_known + @counts.unsure_missing > 0} id="unsure">
+            <summary class="cursor-pointer text-xl font-semibold">
+              Maybe not indicators
+              <span class="font-normal text-gray-500">
+                {@counts.unsure_known + @counts.unsure_missing}, {@counts.unsure_known} known
+              </span>
+            </summary>
+            <p class="my-3 text-gray-600">
+              Names that may be files, and hashes that the text doesn’t call hashes.
+            </p>
+            <div class="space-y-6">
+              <div :if={@counts.unsure_known > 0}>
+                <.cut count={@counts.unsure_known} />
+                <.known_table id="unsure-known-rows" rows={@streams.unsure_known} />
+              </div>
+              <div :if={@counts.unsure_missing > 0}>
+                <.cut count={@counts.unsure_missing} />
+                <.missing_table id="unsure-missing-rows" rows={@streams.unsure_missing} />
+              </div>
+            </div>
+          </details>
+
+          <p
+            :if={@counts |> Map.values() |> Enum.sum() == 0 and @matches != []}
+            id="all-hidden"
+            class="text-gray-600"
+          >
             The filters hide every result.
           </p>
+
+          <section :if={@internal_count > 0} id="internal">
+            <.section_title count={@internal_count}>Internal, not looked up</.section_title>
+            <p class="mb-3 text-gray-600">
+              Private, documentation and other addresses that are not on the public internet.
+            </p>
+            <.table id="internal-rows" rows={@streams.internal}>
+              <:col :let={match} label="Indicator">
+                <span class="inline-block min-w-48 break-all font-mono">{display_value(match)}</span>
+              </:col>
+              <:col :let={match} label="Type">{type_label(match.type)}</:col>
+            </.table>
+          </section>
         </div>
       </div>
     </Layouts.app>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :rows, :any, required: true
+
+  defp known_table(assigns) do
+    ~H"""
+    <.table id={@id} rows={@rows}>
+      <:col :let={row} label="Indicator">
+        <.link
+          navigate={~p"/indicators/#{row.observable.id}"}
+          class="inline-block min-w-48 break-all font-mono text-blue-700 hover:underline"
+        >{display_value(row.observable)}</.link>
+        <div class="text-sm text-gray-500">{note(row)}</div>
+      </:col>
+      <:col :let={row} label="Verdict">
+        <.verdict_badge verdict={row.observable.verdict} score={row.observable.score} />
+      </:col>
+      <:col :let={row} label="Linked to">{linked_to(row.observable.source_reports)}</:col>
+      <:col :let={row} label="Sources">{length(row.observable.source_reports)}</:col>
+      <:col :let={row} label="Last seen">
+        <.local_time
+          id={"last-seen-#{row.observable.id}"}
+          at={row.observable.last_seen}
+          format="relative"
+        />
+      </:col>
+      <:col :let={row} label="Expires">
+        <.local_time
+          id={"expires-#{row.observable.id}"}
+          at={row.observable.expires_at}
+          format="relative"
+        />
+      </:col>
+    </.table>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :rows, :any, required: true
+
+  defp missing_table(assigns) do
+    ~H"""
+    <.table id={@id} rows={@rows}>
+      <:col :let={row} label="Indicator">
+        <span class="inline-block min-w-48 break-all font-mono">{display_value(row.match)}</span>
+      </:col>
+      <:col :let={row} label="Type">
+        {type_label(row.match.type)}{known_ips(row.known_ips)}
+      </:col>
+    </.table>
     """
   end
 
@@ -132,6 +195,17 @@ defmodule BusybodyWeb.SearchLive do
     <h2 class="mb-3 text-xl font-semibold">
       {render_slot(@inner_block)} <span class="font-normal text-gray-500">{@count}</span>
     </h2>
+    <.cut count={@count} />
+    """
+  end
+
+  attr :count, :integer, required: true
+
+  defp cut(assigns) do
+    assigns = assign(assigns, max: @max_rows)
+
+    ~H"""
+    <p :if={@count > @max} class="mb-3 text-gray-600">Showing the first {@max} of {@count}.</p>
     """
   end
 
@@ -140,8 +214,12 @@ defmodule BusybodyWeb.SearchLive do
     {:ok,
      socket
      |> stream_configure(:known, dom_id: &"known-#{&1.observable.id}")
+     |> stream_configure(:unsure_known, dom_id: &"known-#{&1.observable.id}")
      |> stream_configure(:missing, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
-     |> search("")}
+     |> stream_configure(:unsure_missing, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
+     |> stream_configure(:internal, dom_id: &"internal-#{&1.type}-#{&1.value}")
+     |> assign(form: to_form(%{"paste" => ""}, as: "search"))
+     |> show(nil, [], lookup([]))}
   end
 
   @impl true
@@ -149,26 +227,63 @@ defmodule BusybodyWeb.SearchLive do
     if byte_size(text) > @max_paste do
       {:noreply, put_flash(socket, :error, "Too much text for one search. Paste fewer values.")}
     else
-      {:noreply, socket |> clear_flash() |> search(text)}
+      {:noreply,
+       socket
+       |> clear_flash()
+       |> assign(form: to_form(%{"paste" => text}, as: "search"))
+       |> show("Looking up…", [], lookup([]))
+       |> cancel_async(:read)
+       |> start_async(:read, fn -> read(text) end)}
     end
   end
 
   def handle_event("filter", params, socket) do
-    {:noreply, load(socket, {Map.get(params, "types", []), Map.get(params, "verdicts", [])})}
+    checked = {Map.get(params, "types", []), Map.get(params, "verdicts", [])}
+    {:noreply, load(socket, lookup(socket.assigns.matches), checked)}
   end
 
-  defp search(socket, text) do
-    matches = Extractor.extract(text)
+  @impl true
+  def handle_async(:read, {:ok, {:ok, matches, found}}, socket) do
+    summary = summary(socket.assigns.form.params["paste"], matches)
+    {:noreply, show(socket, summary, matches, found)}
+  end
+
+  def handle_async(:read, {:ok, {:error, reason}}, socket), do: {:noreply, fail(socket, reason)}
+  def handle_async(:read, {:exit, _reason}, socket), do: {:noreply, fail(socket, :crashed)}
+
+  # Runs in a task. Were the page to crash on the lookup, its last message, and so the values
+  # that the text holds, would be logged.
+  defp read(text) do
+    with {:ok, matches} <- Extractor.Defang.extract(text, @read_timeout) do
+      # The surest finding of a value counts.
+      matches = matches |> Enum.sort_by(&unsure?/1) |> Enum.uniq_by(&{&1.type, &1.value})
+      {:ok, matches, matches |> Enum.reject(&internal?/1) |> lookup()}
+    end
+  end
+
+  defp lookup(matches), do: Search.lookup(matches, DateTime.utc_now())
+
+  defp fail(socket, reason),
+    do: socket |> show(nil, [], lookup([])) |> put_flash(:error, failure(reason))
+
+  defp failure(:timeout), do: "This text took too long to read. Paste a smaller part."
+  defp failure(:crashed), do: "Something went wrong, and this text could not be looked up."
+
+  defp show(socket, summary, matches, found) do
+    {internal, public} = Enum.split_with(matches, &internal?/1)
 
     socket
-    |> assign(form: to_form(%{"paste" => text}, as: "search"), matches: matches)
-    |> assign(summary: summary(text, matches))
-    |> load(:all)
+    |> assign(summary: summary, matches: public, internal_count: length(internal))
+    |> stream(:internal, Enum.take(internal, @max_rows), reset: true)
+    |> load(found, :all)
   end
 
-  defp load(socket, checked) do
-    %{known: known, missing: missing} = Search.lookup(socket.assigns.matches, DateTime.utc_now())
+  defp internal?(match), do: Normalise.internal?(match.tags)
 
+  defp unsure?(match),
+    do: :ambiguous in match.tags or (match.type in @hashes and match.confidence == :low)
+
+  defp load(socket, %{known: known, missing: missing}, checked) do
     type_options = type_options(known, missing)
     verdict_options = verdict_options(known, missing)
 
@@ -186,13 +301,34 @@ defmodule BusybodyWeb.SearchLive do
     missing =
       Enum.filter(missing, &(type_label(&1.match.type) in types and "missing" in verdicts))
 
+    unsure =
+      for match <- socket.assigns.matches,
+          unsure?(match),
+          into: MapSet.new(),
+          do: {match.type, match.value}
+
+    {unsure_known, known} =
+      Enum.split_with(known, &({&1.observable.type, &1.observable.value} in unsure))
+
+    {unsure_missing, missing} = Enum.split_with(missing, &unsure?(&1.match))
+
+    groups = %{
+      known: known,
+      missing: missing,
+      unsure_known: unsure_known,
+      unsure_missing: unsure_missing
+    }
+
     socket
     |> assign(type_options: type_options, verdict_options: verdict_options)
     |> assign(types: types, verdicts: verdicts)
     |> assign(blocklist_filter: blocklist_filter(types, verdicts))
-    |> assign(known_count: length(known), missing_count: length(missing))
-    |> stream(:known, known, reset: true)
-    |> stream(:missing, missing, reset: true)
+    |> assign(counts: Map.new(groups, fn {group, rows} -> {group, length(rows)} end))
+    |> then(
+      &Enum.reduce(groups, &1, fn {group, rows}, socket ->
+        stream(socket, group, Enum.take(rows, @max_rows), reset: true)
+      end)
+    )
   end
 
   # The verdicts decide, so the lowest score is 0. Values that are not in our data have no verdict.
@@ -227,7 +363,7 @@ defmodule BusybodyWeb.SearchLive do
   defp summary("", _matches), do: nil
 
   defp summary(_text, []),
-    do: "No indicator found in this text. Separate the values with spaces, commas or new lines."
+    do: "No indicator found in this text."
 
   defp summary(_text, matches) do
     types =

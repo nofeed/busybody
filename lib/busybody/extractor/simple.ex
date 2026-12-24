@@ -17,20 +17,11 @@ defmodule Busybody.Extractor.Simple do
     |> Enum.uniq_by(&{&1.type, &1.value, &1.tags})
   end
 
-  defp match(raw) do
-    case raw |> refang() |> Normalise.classify() do
+  @doc "The one value that the text is, or nothing."
+  def match(raw) do
+    case raw |> Defang.refang() |> Normalise.classify() do
       {:ok, type, value, tags} -> [%{type: type, value: value, raw: raw, tags: tags}]
       {:error, :invalid} -> []
     end
-  end
-
-  defp refang(raw) do
-    raw
-    |> String.replace(["[.]", "(.)", "{.}", "[dot]", "(dot)"], ".")
-    |> String.replace(["[@]", "(@)", "[at]", "(at)"], "@")
-    |> String.replace("[:]", ":")
-    |> String.replace("[://]", "://")
-    |> String.replace(~r/^h(xx|\*\*|XX)p(s?):/i, "http\\2:")
-    |> String.replace(~r/^fxp:/i, "ftp:")
   end
 end

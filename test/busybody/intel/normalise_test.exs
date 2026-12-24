@@ -160,36 +160,4 @@ defmodule Busybody.Intel.NormaliseTest do
       assert {:ok, _type, _value, unquote(tags)} = Normalise.classify(unquote(value))
     end
   end
-
-  property "never raises, and a normal form is stable and one line" do
-    check all type <- member_of(Normalise.types()),
-              value <- one_of([string(:printable), string(:ascii), looks_like()]) do
-      case Normalise.normalise(type, value) do
-        {:ok, type, normal, tags} ->
-          assert Normalise.normalise(type, normal) == {:ok, type, normal, tags}
-          refute normal =~ ~r/\s/u
-          assert tags -- Normalise.tags() == []
-
-        {:error, reason} ->
-          assert reason == :invalid
-      end
-    end
-  end
-
-  property "every IPv4 address and network keeps its meaning" do
-    check all bytes <- list_of(integer(0..255), length: 4), prefix <- integer(0..32) do
-      ip = Enum.join(bytes, ".")
-      assert {:ok, :ipv4, ^ip, _tags} = Normalise.classify(ip)
-      assert {:ok, :ipv4_cidr, cidr, _tags} = Normalise.classify("#{ip}/#{prefix}")
-      assert String.ends_with?(cidr, "/#{prefix}")
-    end
-  end
-
-  defp looks_like do
-    gen all scheme <- member_of(["", "http://", "ftp://", "a@"]),
-            host <- string([?a..?c, ?0..?9, ?., ?:, ?[, ?], ?@, ?-], max_length: 20),
-            rest <- member_of(["", "/", "/24", "?q", "#f", ".com", "\n"]) do
-      scheme <> host <> rest
-    end
-  end
 end

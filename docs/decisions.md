@@ -14,8 +14,12 @@ Choices the phase 1 spec left open. Newest first.
   spaces, commas and lines, then `Defang.refang/1` and `Normalise.classify/1`. Search reads the whole
   text with `Defang.extract/2`, plus the list reader on lines where every token is a value by itself,
   adding only tokens that overlap no match of defang. So `evil.zz` and `dc01.internal` are found
-  alone or in a list, and "see foo.bar" in a sentence is not. After 1a, defang could return
+  alone or in a list, and "see foo.zz" in a sentence is not. After 1a, defang could return
   standalone domains with an unknown top-level domain itself.
+- **What search looks up** (implementation). Private, loopback, link-local, documentation, multicast
+  and reserved values are "internal, not looked up", URLs with such a host too. A network that only
+  overlaps such a range is looked up. Domains that may be file names, and hashes the text doesn't call
+  hashes, are looked up too, but sit in a collapsed group that says how many of them are known.
 - **Reading a paste stops after 5 seconds:** "This text took too long to read. Paste a smaller part."
   It runs beside the page. A new search or a closed page stops it, and the text is never logged. Each
   group shows its first 1,000 rows with the full total; "these N values" means all of them.

@@ -2,10 +2,15 @@ defmodule BusybodyWeb.SearchLiveTest do
   # Not async: a test keeps its rows locked until it ends, and others store the same addresses.
   use BusybodyWeb.ConnCase, async: false
 
+  use ExUnitProperties
+  use Mimic
+
+  import Busybody.Generators, except: [source: 1]
   import Busybody.SourcesFixtures
   import Phoenix.LiveViewTest
 
-  alias Busybody.Intel
+  alias Busybody.{Extractor, Intel, Search}
+  alias Busybody.Intel.Normalise
 
   test "needs a signed-in user", %{conn: conn} do
     assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(conn, ~p"/")
@@ -29,8 +34,10 @@ defmodule BusybodyWeb.SearchLiveTest do
       :ok
     end
 
-    defp search(view, text),
-      do: view |> form("#search-form", search: %{paste: text}) |> render_submit()
+    defp search(view, text) do
+      view |> form("#search-form", search: %{paste: text}) |> render_submit()
+      render_async(view, 10_000)
+    end
 
     test "notes a value that every source names only with another condition", %{conn: conn} do
       Intel.ingest(
@@ -107,7 +114,7 @@ defmodule BusybodyWeb.SearchLiveTest do
 
     test "refuses too much text", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
-      search(view, String.duplicate("evil.com ", 12_000))
+      search(view, String.duplicate("evil.com ", 112_000))
       assert has_element?(view, "#flash-error", "Too much text")
     end
 
@@ -120,6 +127,183 @@ defmodule BusybodyWeb.SearchLiveTest do
       log = ExUnit.CaptureLog.capture_log(fn -> search(view, "From: anna@private.example") end)
       assert log =~ "[FILTERED]"
       refute log =~ "From: anna"
+    end
+
+    test "finds indicators in running text, and any domain on a line of values", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "The host asked evil[.]com, see foo.zz.\nevil[.]zz, dc01.internal\nevil2.zz")
+
+      assert has_element?(view, "#search-summary", "Found 4 indicators: 4 Domain.")
+      assert has_element?(view, "#known-rows tr", "evil.com")
+
+      for value <- ~w(evil.zz dc01.internal evil2.zz),
+          do: assert(has_element?(view, "#missing-rows tr", value))
+
+      refute has_element?(view, "#missing-rows tr", "foo.zz")
+    end
+
+    test "never looks up internal addresses", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "from 10.1.2.3 to 203.0.113.7 and http://192.168.0.1/a")
+
+      for value <- ["10.1.2.3", "203.0.113.7", "hxxp://192.168.0.1/a"],
+          do: assert(has_element?(view, "#internal-rows tr", value))
+
+      refute has_element?(view, "#missing")
+      refute has_element?(view, "#all-hidden")
+    end
+
+    test "keeps what may not be an indicator apart, and still looks it up", %{conn: conn} do
+      [known, labelled, bare] = for c <- ~w(a b c), do: String.duplicate(c, 32)
+
+      Intel.ingest(
+        source_fixture(),
+        [%{type: :md5, value: known, raw: %{}}],
+        DateTime.utc_now()
+      )
+
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "ran setup.sh\nMD5: #{labelled}\nthen #{known}\nthen #{bare}\nand #{labelled}")
+
+      assert has_element?(view, "details#unsure:not([open]) summary", "3, 1 known")
+      assert has_element?(view, "#unsure-known-rows tr", known)
+      assert has_element?(view, "#unsure-missing-rows tr", "setup.sh")
+      assert has_element?(view, "#unsure-missing-rows tr", bare)
+      assert has_element?(view, "#missing-rows tr", labelled)
+      refute has_element?(view, "#unsure tr", labelled)
+      refute has_element?(view, "#missing-rows tr", bare)
+    end
+
+    test "looks up a network written as one of its hosts, and the host", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "8.8.8[.]8/24 and 10.1.2.3/8")
+
+      assert has_element?(view, "#known-rows tr", "8.8.8.8")
+      assert has_element?(view, "#missing-rows tr", "8.8.8.0/24")
+      assert has_element?(view, "#internal-rows tr", "10.0.0.0/8")
+      assert has_element?(view, "#internal-rows tr", "10.1.2.3")
+    end
+
+    test "shows the first 1,000 rows of a group, and counts all", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, Enum.map_join(1..1_001, "\n", &"host#{&1}.example.com"))
+
+      assert has_element?(view, "#missing h2", "1001")
+      assert has_element?(view, "#missing", "Showing the first 1000 of 1001.")
+      assert has_element?(view, "#missing-rows tr:nth-child(1000)")
+      refute has_element?(view, "#missing-rows tr:nth-child(1001)")
+    end
+
+    test "says when reading takes too long or fails", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      allow(Extractor.Defang, self(), view.pid)
+
+      for {reason, message} <- [
+            timeout: "took too long to read",
+            crashed: "could not be looked up"
+          ] do
+        stub(Extractor.Defang, :extract, fn
+          "8.8.8.8", 5_000 -> {:error, reason}
+          text, timeout -> call_original(Extractor.Defang, :extract, [text, timeout])
+        end)
+
+        search(view, "8.8.8.8")
+        assert has_element?(view, "#flash-error", message)
+        refute has_element?(view, "#search-filters")
+      end
+
+      search(view, "evil.com")
+      refute has_element?(view, "#flash-error")
+      assert has_element?(view, "#known-rows tr", "evil.com")
+    end
+
+    test "a lookup that fails logs nothing of the text", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      allow(Search, self(), view.pid)
+
+      stub(Search, :lookup, fn
+        [], _now -> %{known: [], missing: []}
+        _matches, _now -> raise DBConnection.ConnectionError, "the database is down"
+      end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn -> search(view, "private words secret.example.com") end)
+
+      assert has_element?(view, "#flash-error", "could not be looked up")
+      assert log =~ "the database is down"
+      refute log =~ "private words"
+      refute log =~ "secret"
+    end
+
+    test "a new search stops the one before", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      test = self()
+      allow(Extractor.Defang, self(), view.pid)
+
+      stub(Extractor.Defang, :extract, fn
+        "8.8.8.8", _timeout ->
+          send(test, {:reading, self()})
+          Process.sleep(:infinity)
+
+        text, timeout ->
+          call_original(Extractor.Defang, :extract, [text, timeout])
+      end)
+
+      view |> form("#search-form", search: %{paste: "8.8.8.8"}) |> render_submit()
+      assert_receive {:reading, task}
+      ref = Process.monitor(task)
+      assert has_element?(view, "#search-summary", "Looking up")
+
+      search(view, "evil.com")
+      assert_receive {:DOWN, ^ref, :process, ^task, _reason}
+      assert has_element?(view, "#known-rows tr", "evil.com")
+      refute has_element?(view, "#known-rows tr", "8.8.8.8")
+    end
+
+    defp looked_up do
+      receive do
+        {:looked_up, values} -> values ++ looked_up()
+      after
+        0 -> []
+      end
+    end
+
+    @tag :property_db
+    property "internal addresses are shown as such and never looked up", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      test = self()
+      allow(Search, self(), view.pid)
+
+      stub(Search, :lookup, fn matches, now ->
+        send(test, {:looked_up, Enum.map(matches, & &1.value)})
+        call_original(Search, :lookup, [matches, now])
+      end)
+
+      check all class <- member_of(classes() -- [:public]),
+                ip <- one_of([ipv4_tuple(class), ipv6_tuple(class)]),
+                text <- ip_text(ip),
+                {:ok, _type, value, _tags} = Normalise.classify(text),
+                max_runs: runs(:db) do
+        search(view, "to #{text} and 1.1.1.1")
+        assert looked_up() == ["1.1.1.1"]
+        assert has_element?(view, "#internal-rows tr", value)
+      end
+    end
+
+    @tag :property_db
+    property "any paste up to 1 MB gives a result or a message", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      check all raws <- list_of(map(observable(), &elem(&1, 1)), max_length: 20),
+                part <- one_of([paste(raws), string(:utf8, min_length: 1)]),
+                size <- frequency([{9, integer(1..10_000)}, {1, constant(1_000_000)}]),
+                part != "",
+                max_runs: runs(:feed) do
+        search(view, String.duplicate(part, max(1, div(size, byte_size(part)))))
+
+        assert has_element?(view, "#search-summary", ~r/Found|No indicator/) or
+                 has_element?(view, "#flash-error", "took too long")
+      end
     end
 
     test "leads to the indicator", %{conn: conn} do
