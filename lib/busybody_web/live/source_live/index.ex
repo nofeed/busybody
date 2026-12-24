@@ -17,6 +17,12 @@ defmodule BusybodyWeb.SourceLive.Index do
         <:subtitle>
           The feeds busybody reads. Each run adds what is new and refreshes what busybody already knows.
         </:subtitle>
+        <:actions>
+          <.button id="add-list" navigate={~p"/sources/new/generic_list"}>Add list</.button>
+          <.button id="add-taxii" variant="primary" navigate={~p"/sources/new/taxii"}>
+            Add TAXII server
+          </.button>
+        </:actions>
       </.header>
 
       <section
@@ -71,6 +77,9 @@ defmodule BusybodyWeb.SourceLive.Index do
         </:col>
         <:col :let={row} label="">
           <div class="flex justify-end gap-2">
+            <.button id={"edit-#{row.source.id}"} navigate={~p"/sources/#{row.source}/edit"}>
+              Edit
+            </.button>
             <.button
               :if={row.source.enabled}
               id={"run-#{row.source.id}"}

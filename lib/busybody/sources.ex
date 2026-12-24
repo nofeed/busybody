@@ -57,6 +57,9 @@ defmodule Busybody.Sources do
     %{name: "MalwareBazaar", connector: "malware_bazaar", provider: "abuse.ch", confidence: 90}
   ]
 
+  # abuse.ch sources are presets: they are edited, for their Auth-Key, but not added again.
+  @addable ["taxii", "generic_list"]
+
   @first_retry_minutes 5
   @max_retry_minutes 1_440
 
@@ -148,6 +151,44 @@ defmodule Busybody.Sources do
     do: :needs_auth_key
 
   defp status(_source, %FetchRun{status: :failed, error: error}), do: {:failed, error}
+
+  @doc "The connectors of the sources an admin can add."
+  @spec addable() :: [String.t()]
+  def addable, do: @addable
+
+  @doc "Adds a source, turned off. See `Busybody.Sources.Source.changeset/2` for `params`."
+  @spec create(Scope.t(), String.t(), map()) :: {:ok, Source.t()} | {:error, Ecto.Changeset.t()}
+  def create(%Scope{user: %User{role: :admin}} = scope, connector, params)
+      when connector in @addable do
+    Repo.transact(fn ->
+      with {:ok, source} <-
+             %Source{connector: connector} |> Source.changeset(params) |> Repo.insert() do
+        Audit.log!(scope, "source.create", source.name, %{kind: connector})
+        {:ok, source}
+      end
+    end)
+  end
+
+  @doc """
+  Changes a source. It is read again here, so a form opened before another change can't write an
+  old URL or collection back without clearing the cursor. A new feed saved over another one
+  since is `:stale`.
+  """
+  @spec update(Scope.t(), integer(), map()) ::
+          {:ok, Source.t()} | {:error, Ecto.Changeset.t() | :not_found | :stale}
+  def update(%Scope{user: %User{role: :admin}} = scope, id, params) do
+    Repo.transact(fn ->
+      with %Source{} = source <- Repo.get(Source, id) || {:error, :not_found},
+           changeset = Source.changeset(source, params),
+           {:ok, source} <- Repo.update(changeset) do
+        fields = changeset.changes |> Map.keys() |> Enum.sort()
+        Audit.log!(scope, "source.update", source.name, %{fields: fields})
+        {:ok, source}
+      end
+    end)
+  rescue
+    Ecto.StaleEntryError -> {:error, :stale}
+  end
 
   @doc "Turns a source on. One with terms stays off until an admin accepts them."
   @spec enable(Scope.t(), integer()) :: :ok | {:error, :not_found | :terms_not_accepted}

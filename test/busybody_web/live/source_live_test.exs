@@ -3,7 +3,7 @@ defmodule BusybodyWeb.SourceLiveTest do
   use Oban.Testing, repo: Busybody.Repo
 
   import Busybody.AccountsFixtures
-  import Ecto.Query
+  import Ecto.Query, only: [from: 2]
   import Busybody.SourcesFixtures
   import Phoenix.LiveViewTest, only: [live: 2, render_click: 3, has_element?: 3]
   import PhoenixTest
@@ -34,8 +34,10 @@ defmodule BusybodyWeb.SourceLiveTest do
     analyst = user_fixture(%{role: :analyst})
     source = source_fixture(%{enabled: true})
 
-    assert {:error, {:redirect, %{to: "/"}}} =
-             conn |> log_in_user(analyst) |> live(~p"/sources")
+    conn = log_in_user(conn, analyst)
+    assert {:error, {:redirect, %{to: "/"}}} = live(conn, ~p"/sources")
+    assert {:error, {:redirect, %{to: "/"}}} = live(conn, ~p"/sources/new/taxii")
+    assert {:error, {:redirect, %{to: "/"}}} = live(conn, ~p"/sources/#{source}/edit")
 
     scope = Scope.for_user(analyst)
     assert_raise FunctionClauseError, fn -> Sources.disable(scope, source.id) end
@@ -146,6 +148,51 @@ defmodule BusybodyWeb.SourceLiveTest do
 
       assert [%{details: %{"terms" => "https://abuse.ch/terms-of-use/"}} | _] =
                Repo.all(from e in Event, order_by: e.id)
+    end
+
+    test "adds a list, which starts turned off", %{conn: conn} do
+      conn
+      |> visit(~p"/sources")
+      |> click_link("Add list")
+      |> fill_in("Name", with: "")
+      |> fill_in("Address of the list", with: "")
+      |> click_button("Save")
+      |> assert_has("#source-form", "can't be blank")
+      |> assert_has("#source-form", "Address of the list: required")
+      |> fill_in("Name", with: "Our list")
+      |> fill_in("Confidence (0–100)", with: "70")
+      |> fill_in("Address of the list", with: "https://lists.example/ours.txt")
+      |> select("Type of indicator", option: "domain")
+      |> click_button("Save")
+      |> assert_path(~p"/sources")
+      |> assert_has("#flash-info", "Our list is saved.")
+
+      assert [%Source{name: "Our list", enabled: false, interval_minutes: 60} = source] =
+               Repo.all(Source)
+
+      assert source.config == %{"url" => "https://lists.example/ours.txt", "type" => "domain"}
+    end
+
+    test "sets the Auth-Key of an abuse.ch source without ever showing it", %{conn: conn} do
+      source = source_fixture(%{name: "URLhaus", connector: "urlhaus"})
+
+      conn
+      |> visit(~p"/sources")
+      |> click_link("#edit-#{source.id}", "Edit")
+      |> fill_in("Auth-Key (not set)", with: "k3y")
+      |> click_button("Save")
+      |> click_link("#edit-#{source.id}", "Edit")
+      |> assert_has("label", "Auth-Key (set)")
+      |> refute_has("#source-form input[value='k3y']")
+
+      assert %Source{secrets: %{"auth_key" => "k3y"}} = Sources.get(source.id)
+    end
+
+    test "refuses to add a kind that is a preset, and a source that is gone", %{conn: conn} do
+      assert {:error, {:live_redirect, %{to: "/sources"}}} =
+               live(conn, ~p"/sources/new/threatfox")
+
+      assert {:error, {:live_redirect, %{to: "/sources"}}} = live(conn, ~p"/sources/0/edit")
     end
 
     # Nobody can click these: the buttons are not shown.
