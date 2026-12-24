@@ -38,6 +38,7 @@ defmodule BusybodyWeb.SourceLiveTest do
     assert {:error, {:redirect, %{to: "/"}}} = live(conn, ~p"/sources")
     assert {:error, {:redirect, %{to: "/"}}} = live(conn, ~p"/sources/new/taxii")
     assert {:error, {:redirect, %{to: "/"}}} = live(conn, ~p"/sources/#{source}/edit")
+    assert {:error, {:redirect, %{to: "/"}}} = live(conn, ~p"/sources/#{source}")
 
     scope = Scope.for_user(analyst)
     assert_raise FunctionClauseError, fn -> Sources.disable(scope, source.id) end
@@ -193,6 +194,66 @@ defmodule BusybodyWeb.SourceLiveTest do
                live(conn, ~p"/sources/new/threatfox")
 
       assert {:error, {:live_redirect, %{to: "/sources"}}} = live(conn, ~p"/sources/0/edit")
+    end
+
+    test "shows the last 20 runs of a source: what each found, and why one failed", %{conn: conn} do
+      source =
+        source_fixture(%{
+          name: "Feed",
+          connector: "taxii",
+          config: %{"url" => "https://taxii.example/api1/", "page_limit" => 500}
+        })
+
+      start = DateTime.add(DateTime.utc_now(), -1, :day)
+      oldest = run(source, %{started_at: start})
+
+      for minutes <- 1..18, do: run(source, %{started_at: DateTime.add(start, minutes, :minute)})
+
+      found =
+        run(source, %{
+          started_at: DateTime.add(start, 30, :minute),
+          new: 7,
+          updated: 2,
+          unchanged: 40,
+          rejected: 3,
+          skipped: 4,
+          rejections: %{"not_public" => 2, "invalid" => 1},
+          by_type: %{"indicator" => %{"skipped" => 4}, "malware" => %{"rejected" => 1}}
+        })
+
+      failed =
+        run(source, %{
+          started_at: DateTime.add(start, 40, :minute),
+          status: :failed,
+          error: %{
+            "reason" => "taxii",
+            "detail" =>
+              "more objects share one added date (2026-12-20T00:00:00Z) than fit in a page. " <>
+                "Raise this source's page limit."
+          }
+        })
+
+      conn
+      |> visit(~p"/sources")
+      |> click_link("Feed")
+      |> assert_path(~p"/sources/#{source}")
+      |> assert_has("section", count: 20)
+      |> refute_has("#run-#{oldest.id}")
+      |> assert_has("#run-#{found.id} dd", "7")
+      |> assert_has("#run-#{found.id}-rejections li", "invalid: 1")
+      |> assert_has("#run-#{found.id}-rejections li", "not_public: 2")
+      |> assert_has("#run-#{found.id}-types li", "indicator, skipped: 4")
+      |> assert_has("#run-#{found.id}-types li", "malware, rejected: 1")
+      |> assert_has("#run-#{failed.id}", "Failed")
+      |> assert_has("#run-#{failed.id} p", "Raise this source's page limit. Page limit: 500.")
+    end
+
+    test "a source that has not run, and one that is gone", %{conn: conn} do
+      conn
+      |> visit(~p"/sources/#{source_fixture()}")
+      |> assert_has("#no-runs")
+
+      assert {:error, {:live_redirect, %{to: "/sources"}}} = live(conn, ~p"/sources/0")
     end
 
     # Nobody can click these: the buttons are not shown.
