@@ -49,6 +49,8 @@ defmodule BusybodyWeb.SourceComponents do
 
   def failure(%{"reason" => "internal_address"}), do: "refused: internal address"
   def failure(%{"reason" => "too_large"}), do: "the feed is too large"
+  def failure(%{"reason" => "compressed_reply"}), do: "the server sent a compressed reply"
+  def failure(%{"reason" => "compressed_file"}), do: "compressed files aren't supported"
   def failure(%{"reason" => "interrupted"}), do: "the run was cut short"
   def failure(%{"reason" => "rate_limited"}), do: "rate limited: try again later"
   def failure(%{"reason" => "missing_key"}), do: "the credentials are not set"
