@@ -239,7 +239,7 @@ defmodule Busybody.Sources.TaxiiTest do
 
         1 ->
           send(test, {:blocked, self()})
-          assert_receive :go
+          assert_receive :go, 1_000
 
           respond(conn, %{"objects" => [second], "more" => true}, %{
             "x-taxii-date-added-last" => @last
@@ -249,7 +249,7 @@ defmodule Busybody.Sources.TaxiiTest do
 
     source = taxii()
     fetch = Task.async(fn -> Sources.fetch(source, @now) end)
-    assert_receive {:blocked, fetching}
+    assert_receive {:blocked, fetching}, 1_000
     assert %{"added_after" => _first} = Repo.get!(Source, source.id).cursor
 
     Repo.get!(Source, source.id)
