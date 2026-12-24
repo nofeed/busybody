@@ -2,6 +2,7 @@ defmodule Busybody.SourcesTest do
   use Busybody.DataCase, async: false
   use Oban.Testing, repo: Busybody.Repo
 
+  import Busybody.AccountsFixtures, only: [user_scope_fixture: 0]
   import Busybody.SecretsFixtures
   import Busybody.SourcesFixtures
 
@@ -243,9 +244,19 @@ defmodule Busybody.SourcesTest do
       assert {:ok, %{conflict?: false}} = Sources.enqueue_fetch(source)
     end
 
+    test "a fetch queued before its source was disabled is cancelled without a request" do
+      source = source_fixture(%{enabled: true})
+      assert {:ok, job} = Sources.enqueue_fetch(source)
+      assert :ok = Sources.disable(user_scope_fixture(), source.id)
+
+      Req.Test.stub(HTTP, fn _conn -> flunk("sent a request") end)
+      assert {:cancel, :source_disabled} = perform_job(FetchWorker, job.args)
+      refute Repo.exists?(from r in FetchRun, where: r.source_id == ^source.id)
+    end
+
     test "the job fetches the source, and copes with one that is gone" do
       respond("8.8.8.8")
-      source = list("ipv4")
+      source = Repo.update!(Ecto.Changeset.change(list("ipv4"), enabled: true))
       assert :ok = perform_job(FetchWorker, %{source_id: source.id})
       assert observable("8.8.8.8")
       assert {:cancel, :source_deleted} = perform_job(FetchWorker, %{source_id: 0})

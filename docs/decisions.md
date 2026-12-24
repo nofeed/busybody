@@ -11,6 +11,31 @@ Choices the phase 1 spec left open. Newest first.
   Auth-Key, and never added again.
 - **"Test connection" is for TAXII only.** For the other sources, "Run now" is the test.
 - **A source's page shows its last 20 runs**, newest first, with no paging.
+- **"New today (UTC)"** on the Sources page counts from midnight UTC, and says so.
+- **"Not run yet"** is the status of an enabled source that has never run.
+- **A missing secret** reads "Needs an Auth-Key" for abuse.ch and "Needs credentials" for TAXII.
+- **Disabling a source cancels its queued fetch.** A job whose source is disabled when it starts is
+  cancelled and records no run. A fetch already running may finish.
+- **Plain http is an opt-in of the list connector**, a yes/no setting in its config, off when
+  absent. Presets show it, off; TAXII never has it. `HTTP.request/1` takes http only when the
+  connector passes an explicit option, so `HTTP.attach/1`, and deniro with it, stays HTTPS-only.
+  Saving an http URL without the opt-in fails. The address check and pinning are the same over
+  http. Changing only the opt-in keeps the cursor.
+- **http and a secret never go together.** `Source.changeset/2` refuses the opt-in with a stored or
+  new secret, for every connector, and a request for a source with both is refused too. The opt-in
+  is never cleared silently.
+- **Nothing is unpacked.** This replaces the 1a spec's streaming unpacker. Feed requests send
+  `accept-encoding: identity`, and a reply with any other `Content-Encoding` is refused ("the server
+  sent a compressed reply"). A list whose body starts with the gzip or zip signature is refused
+  ("compressed files aren't supported"), even when the signature is split between chunks. The 50 MB
+  limit on the wire is the only cap. Unpacking comes when a list we want needs it.
+- **medallion runs behind TLS, in containers, in a separate CI job.** `test/medallion` comes from
+  deniro, with its pinned medallion commit, and a TLS proxy in the same compose file. Its tests are
+  tagged `:medallion` and excluded by default, so `devenv test` needs no Docker; the job runs on
+  every pull request and on main, with actions pinned to a commit and images to a digest. Only in
+  that test, Mimic makes `Normalise.normalise/2` give no tags for `127.0.0.1`: the lookup, pinning
+  and certificate check stay real, and the same URL without the stub is refused. The test CA is
+  trusted through `:req_options`. Nothing in `lib/` or `config/` changes for it.
 
 ## 2026-12-23 (Nicholas)
 
