@@ -27,7 +27,8 @@ defmodule Busybody.Sources.Connectors.GenericList do
         label: "Type of indicator",
         secret: false,
         options: Enum.map(Normalise.types(), &Atom.to_string/1)
-      }
+      },
+      %{key: "allow_http", label: "Allow plain http", secret: false, boolean: true}
     ]
   end
 
@@ -35,10 +36,11 @@ defmodule Busybody.Sources.Connectors.GenericList do
   def terms_url, do: nil
 
   @impl true
-  def fetch(%{config: %{"url" => url, "type" => type}}, _cursor, _now) do
+  def fetch(%{config: %{"url" => url, "type" => type} = config}, _cursor, _now) do
     type = Enum.find(Normalise.types(), &(Atom.to_string(&1) == type))
+    schemes = if config["allow_http"] == true, do: ["https", "http"], else: ["https"]
 
-    with {:ok, chunks} <- HTTP.request(url: url),
+    with {:ok, chunks} <- HTTP.request(url: url, schemes: schemes),
          do: {:ok, chunks |> lines() |> Stream.map(&{type, &1}) |> Connector.items(nil)}
   end
 

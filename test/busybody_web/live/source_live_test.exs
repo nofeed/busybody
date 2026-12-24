@@ -186,6 +186,30 @@ defmodule BusybodyWeb.SourceLiveTest do
       assert source.config == %{"url" => "https://lists.example/ours.txt", "type" => "domain"}
     end
 
+    test "saves a plain http list only once plain http is allowed", %{conn: conn} do
+      conn
+      |> visit(~p"/sources/new/generic_list")
+      |> assert_has("#allow_http-warning")
+      |> refute_has("#source_allow_http[checked]")
+      |> fill_in("Name", with: "Our list")
+      |> fill_in("Confidence (0–100)", with: "70")
+      |> fill_in("Address of the list", with: "http://lists.example/ours.txt")
+      |> select("Type of indicator", option: "domain")
+      |> click_button("Save")
+      |> assert_has("#source-form", "plain http is not allowed for this source")
+      |> check("Allow plain http")
+      |> click_button("Save")
+      |> assert_path(~p"/sources")
+
+      assert [%Source{config: %{"allow_http" => true}} = source] = Repo.all(Source)
+
+      conn
+      |> visit(~p"/sources/#{source.id}/edit")
+      |> assert_has("#source_allow_http[checked]")
+      |> visit(~p"/sources/new/taxii")
+      |> refute_has("#source_allow_http")
+    end
+
     test "sets the Auth-Key of an abuse.ch source without ever showing it", %{conn: conn} do
       source = source_fixture(%{name: "URLhaus", connector: "urlhaus"})
 

@@ -93,6 +93,21 @@ defmodule BusybodyWeb.SourceLive.Form do
     """
   end
 
+  defp setting(%{field: %{key: "allow_http"}} = assigns) do
+    ~H"""
+    <.input
+      id={"source_#{@field.key}"}
+      name={"source[#{@field.key}]"}
+      type="checkbox"
+      value={@value}
+      label={@field.label}
+    />
+    <p id={"#{@field.key}-warning"} class="-mt-2 mb-3 text-sm text-amber-800">
+      Anyone between this server and the source can read and change what is sent over plain http.
+    </p>
+    """
+  end
+
   defp setting(assigns) do
     assigns = assign(assigns, type: if(assigns.field[:integer], do: "number", else: "text"))
 

@@ -17,16 +17,19 @@ defmodule Busybody.Sources.HTTP do
   Makes a request and returns the body as it arrives. Reading it raises
   `Busybody.Sources.TooLargeError` when it does not end in time.
 
-  Nothing is retried here: the scheduler decides when to try again.
+  Nothing is retried here: the scheduler decides when to try again. Besides the options of
+  `Req.new/1` it takes `:schemes`, by default only `"https"`.
   """
   @spec request(keyword()) :: {:ok, Enumerable.t(binary())} | {:error, Connector.reason()}
   def request(options) do
+    {schemes, options} = Keyword.pop(options, :schemes, ["https"])
+
     [retry: false, redirect: false, receive_timeout: 60_000, user_agent: "busybody"]
     |> Keyword.merge(req_options())
     |> Keyword.merge(options)
     |> Keyword.put(:into, :self)
     |> Req.new()
-    |> attach()
+    |> attach(schemes)
     |> Req.request()
     |> result()
   end
@@ -41,11 +44,13 @@ defmodule Busybody.Sources.HTTP do
   `Busybody.Sources.RefusedError`.
   """
   @spec attach(Req.Request.t()) :: Req.Request.t()
-  def attach(%Req.Request{} = request),
-    do: Req.Request.append_request_steps(request, busybody_pin: &pin/1)
+  def attach(%Req.Request{} = request), do: attach(request, ["https"])
 
-  defp pin(%Req.Request{url: url} = request) do
-    case resolve(url) do
+  defp attach(request, schemes),
+    do: Req.Request.append_request_steps(request, busybody_pin: &pin(&1, schemes))
+
+  defp pin(%Req.Request{url: url} = request, schemes) do
+    case resolve(url, schemes) do
       {:ok, address, host} ->
         connect = request.options |> Map.get(:connect_options, []) |> Keyword.put(:hostname, host)
 
@@ -60,17 +65,19 @@ defmodule Busybody.Sources.HTTP do
     end
   end
 
-  defp resolve(%URI{scheme: "https", host: host}) when host not in [nil, ""] do
-    with {:ok, type, address} <- lookup(String.to_charlist(host)),
+  defp resolve(%URI{scheme: scheme, host: host}, schemes) when host not in [nil, ""] do
+    with true <- scheme in schemes,
+         {:ok, type, address} <- lookup(String.to_charlist(host)),
          {:ok, _type, _address, []} <- Normalise.normalise(type, address) do
       {:ok, address, host}
     else
+      false -> {:error, :not_https}
       {:ok, _type, _address, _tags} -> {:error, :internal_address}
       {:error, reason} -> {:error, {:unreachable, List.to_string(:inet.format_error(reason))}}
     end
   end
 
-  defp resolve(%URI{}), do: {:error, :not_https}
+  defp resolve(%URI{}, _schemes), do: {:error, :not_https}
 
   defp lookup(host) do
     with {:error, _no_ipv4} <- lookup(host, :inet, :ipv4), do: lookup(host, :inet6, :ipv6)

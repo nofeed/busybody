@@ -71,6 +71,64 @@ defmodule Busybody.Sources.SourceTest do
       assert Source.changeset(list, form(list, %{"type" => "domain"})).valid?
     end
 
+    test "a plain http URL needs the opt-in, which TAXII does not have" do
+      list =
+        source_fixture(%{
+          config: %{"url" => "https://lists.example/a.txt", "type" => "ipv4"},
+          cursor: %{"position" => 1}
+        })
+
+      http = form(list, %{"url" => "HTTP://lists.example/a.txt", "allow_http" => "false"})
+
+      assert {"Address of the list: plain http is not allowed for this source", _} =
+               Source.changeset(list, http).errors[:config]
+
+      changeset = Source.changeset(list, %{http | "allow_http" => "true"})
+      assert changeset.valid?
+      assert Ecto.Changeset.get_field(changeset, :config)["allow_http"] == true
+
+      refute Source.changeset(list, form(list, %{"allow_http" => "maybe"})).valid?
+
+      taxii = taxii(%{secrets: nil})
+      http = form(taxii, %{"url" => "http://taxii.example/api1/", "allow_http" => "true"})
+
+      assert {"API root or discovery URL: plain http is not allowed for this source", _} =
+               Source.changeset(taxii, http).errors[:config]
+    end
+
+    test "changing only the http opt-in keeps the cursor, and off is the same as absent" do
+      list =
+        source_fixture(%{
+          config: %{"url" => "https://lists.example/a.txt", "type" => "ipv4"},
+          cursor: %{"position" => 1}
+        })
+
+      assert Source.changeset(list, form(list, %{"allow_http" => "false"})).changes[:config] ==
+               nil
+
+      on = list |> Source.changeset(form(list, %{"allow_http" => "true"})) |> Repo.update!()
+      assert %Source{cursor: %{"position" => 1}, config: %{"allow_http" => true}} = on
+
+      off = on |> Source.changeset(form(on, %{"allow_http" => "false"})) |> Repo.update!()
+      assert off.config == list.config
+      assert off.cursor == %{"position" => 1}
+    end
+
+    test "the http opt-in is refused, not cleared, for a source with a secret" do
+      for secrets <- [%{"key" => "k"}, %{}] do
+        list =
+          source_fixture(%{
+            config: %{"url" => "https://lists.example/a.txt", "type" => "ipv4"},
+            secrets: secrets
+          })
+
+        changeset = Source.changeset(list, form(list, %{"allow_http" => "true"}))
+
+        assert {"A source with a secret can't allow plain http", _} = changeset.errors[:config]
+        assert Ecto.Changeset.get_field(changeset, :config)["allow_http"] == true
+      end
+    end
+
     test "needs a URL, a name, an interval and a confidence from 0 to 100" do
       source = taxii()
       changeset = Source.changeset(source, form(source, %{"url" => ""}))
