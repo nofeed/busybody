@@ -148,6 +148,23 @@ defmodule BusybodyWeb.SourceLiveTest do
              ]
     end
 
+    test "shows what abuse.ch says of commercial use before its terms are accepted", %{
+      conn: conn
+    } do
+      blog = "https://abuse.ch/blog/creating-sustainability-for-abuse-ch-and-its-community/"
+
+      for connector <- ["threatfox", "urlhaus", "malware_bazaar"] do
+        source = source_fixture(%{connector: connector})
+
+        conn
+        |> visit(~p"/sources")
+        |> click_button("#terms-#{source.id}", "Accept terms…")
+        |> assert_has("#terms-notice", "are sent to a paid version")
+        |> assert_has("#terms-notice a[href='#{blog}']")
+        |> assert_has("#accept-terms")
+      end
+    end
+
     test "accepts the terms of a source before it can be turned on", %{conn: conn} do
       source = source_fixture(%{name: "ThreatFox", connector: "threatfox", enabled: false})
 
