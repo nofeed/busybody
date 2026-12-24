@@ -39,12 +39,66 @@ defmodule Busybody.Sources.Source do
   end
 
   @doc """
+  Changes a source from the Sources page. `params` holds its name, interval and confidence, and
+  the connector's settings and secrets under their keys in `config_schema/0`.
+
+  Secrets are write-only: an empty one keeps the stored value. A URL on another host drops the
+  stored secrets, so a key is never sent to a server it was not entered for.
+  """
+  @spec changeset(t(), %{optional(String.t()) => term()}) :: Ecto.Changeset.t()
+  def changeset(%__MODULE__{} = source, params) do
+    {secrets, settings} =
+      Enum.split_with(Connector.module(source.connector).config_schema(), & &1.secret)
+
+    source
+    |> config_changeset(filled(settings, params))
+    |> cast(params, [:name, :interval_minutes, :confidence])
+    |> validate_required([:name, :interval_minutes, :confidence])
+    |> validate_number(:interval_minutes, greater_than: 0)
+    |> validate_number(:confidence, greater_than_or_equal_to: 0, less_than_or_equal_to: 100)
+    |> unique_constraint(:name)
+    |> require_url(settings)
+    |> put_secrets(source, filled(secrets, params))
+  end
+
+  defp filled(fields, params),
+    do:
+      for(%{key: key} <- fields, params[key] not in [nil, ""], into: %{}, do: {key, params[key]})
+
+  defp require_url(changeset, settings) do
+    case Enum.find(settings, &(&1.key == "url")) do
+      %{label: label} ->
+        if get_field(changeset, :config)["url"],
+          do: changeset,
+          else: add_error(changeset, :config, "#{label}: required")
+
+      nil ->
+        changeset
+    end
+  end
+
+  defp put_secrets(changeset, source, new) do
+    moved? = host(get_field(changeset, :config)["url"]) != host(source.config["url"])
+
+    cond do
+      moved? -> put_change(changeset, :secrets, if(new == %{}, do: nil, else: new))
+      new == %{} -> changeset
+      true -> put_change(changeset, :secrets, Map.merge(source.secrets || %{}, new))
+    end
+  end
+
+  defp host(nil), do: nil
+
+  defp host(url),
+    do: url |> URI.parse() |> Map.fetch!(:host) |> then(&(&1 && String.downcase(&1)))
+
+  @doc """
   Changes the settings of a source. The API root is found by a connection test, never set here:
   one in `config` is ignored, and the stored one stays while the URL does. A new URL or collection
   is a new feed: the cursor goes, and `feed_version` goes up, so a fetch of the old feed stops.
   Saving it raises `Ecto.StaleEntryError` if the feed changed since the
-  source was read. A setting with an `:integer` range in the connector's `config_schema/0` is
-  a whole number in it, or absent.
+  source was read. A setting with an `:integer` range or `:options` in the connector's
+  `config_schema/0` is a whole number in that range or one of those values, or absent.
   """
   @spec config_changeset(t(), %{optional(String.t()) => term()}) :: Ecto.Changeset.t()
   def config_changeset(%__MODULE__{} = source, config) do
@@ -57,13 +111,13 @@ defmodule Busybody.Sources.Source do
         do: change(source, config: config),
         else: new_feed(source, config)
 
-    Enum.reduce(Connector.module(source.connector).config_schema(), changeset, &check_integer/2)
+    Enum.reduce(Connector.module(source.connector).config_schema(), changeset, &check_setting/2)
   end
 
   defp new_feed(source, config),
     do: source |> change(config: config, cursor: nil) |> optimistic_lock(:feed_version)
 
-  defp check_integer(%{key: key, label: label, integer: first..last//_}, changeset) do
+  defp check_setting(%{key: key, label: label, integer: first..last//_}, changeset) do
     config = get_field(changeset, :config)
 
     case whole(config[key]) do
@@ -78,7 +132,13 @@ defmodule Busybody.Sources.Source do
     end
   end
 
-  defp check_integer(_field, changeset), do: changeset
+  defp check_setting(%{key: key, label: label, options: options}, changeset) do
+    if get_field(changeset, :config)[key] in [nil | options],
+      do: changeset,
+      else: add_error(changeset, :config, "#{label}: one of #{Enum.join(options, ", ")}")
+  end
+
+  defp check_setting(_field, changeset), do: changeset
 
   defp whole(value) when value in [nil, ""], do: nil
   defp whole(value) when is_integer(value), do: value
