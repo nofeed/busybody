@@ -3,7 +3,6 @@ defmodule BusybodyWeb.SourceLive.Index do
 
   use BusybodyWeb, :live_view
 
-  import BusybodyWeb.IndicatorComponents, only: [count: 2]
   import BusybodyWeb.SourceComponents
 
   alias Busybody.Sources
@@ -59,7 +58,12 @@ defmodule BusybodyWeb.SourceLive.Index do
 
       <.table id="sources" rows={@streams.sources}>
         <:col :let={row} label="Source">
-          <span class="font-semibold">{row.source.name}</span>
+          <.link
+            navigate={~p"/sources/#{row.source}"}
+            class="font-semibold text-blue-700 hover:underline"
+          >
+            {row.source.name}
+          </.link>
         </:col>
         <:col :let={row} label="Kind">{kind(row.source)}</:col>
         <:col :let={row} label="Every">{every(row.source.interval_minutes)}</:col>
@@ -209,12 +213,6 @@ defmodule BusybodyWeb.SourceLive.Index do
 
   defp terms_pending?(%Source{} = source),
     do: !source.terms_accepted_at and Connector.module(source.connector).terms_url() != nil
-
-  defp kind(%Source{connector: connector}), do: Connector.module(connector).kind()
-
-  defp every(minutes) when rem(minutes, 1_440) == 0, do: count(div(minutes, 1_440), "day")
-  defp every(minutes) when rem(minutes, 60) == 0, do: count(div(minutes, 60), "hour")
-  defp every(minutes), do: count(minutes, "minute")
 
   defp status_kind(:working), do: :good
   defp status_kind(status) when status in [:running, :disabled, :not_run], do: :unknown

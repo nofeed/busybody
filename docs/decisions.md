@@ -10,6 +10,7 @@ Choices the phase 1 spec left open. Newest first.
 - **Admins add TAXII servers and lists.** abuse.ch sources are presets: they are edited, for their
   Auth-Key, and never added again.
 - **"Test connection" is for TAXII only.** For the other sources, "Run now" is the test.
+- **A source's page shows its last 20 runs**, newest first, with no paging.
 
 ## 2026-12-23 (Nicholas)
 
