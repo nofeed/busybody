@@ -64,7 +64,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
       pages =
         Deniro.stream_objects(client, collection,
           added_after: cursor["added_after"],
-          limit: config["page_limit"] || @page_limit
+          limit: page_limit(config)
         )
 
       {:ok, items(pages, cursor)}
@@ -72,6 +72,10 @@ defmodule Busybody.Sources.Connectors.Taxii do
   end
 
   def fetch(%Source{}, _cursor, _now), do: {:error, {:taxii, "no collection id is set"}}
+
+  @doc "How many objects a source asks for in one page."
+  @spec page_limit(map()) :: pos_integer()
+  def page_limit(config), do: config["page_limit"] || @page_limit
 
   @typedoc """
   Why a connection test failed: a reason, or a server that names no default API root but lists

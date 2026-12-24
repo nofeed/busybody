@@ -78,6 +78,7 @@ defmodule BusybodyWeb.Router do
       live "/users", UserLive.Index
       live "/sources", SourceLive.Index
       live "/sources/new/:kind", SourceLive.Form, :new
+      live "/sources/:id", SourceLive.Show
       live "/sources/:id/edit", SourceLive.Form, :edit
     end
 

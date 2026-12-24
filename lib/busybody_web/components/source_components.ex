@@ -3,8 +3,34 @@ defmodule BusybodyWeb.SourceComponents do
 
   use BusybodyWeb, :html
 
+  import BusybodyWeb.IndicatorComponents, only: [count: 2]
+
   alias Busybody.Sources
-  alias Busybody.Sources.Source
+  alias Busybody.Sources.{Connector, Source}
+  alias Busybody.Sources.Connectors.Taxii
+
+  @doc "What kind of feed a source reads."
+  @spec kind(Source.t()) :: String.t()
+  def kind(%Source{connector: connector}), do: Connector.module(connector).kind()
+
+  @doc "How often a source is fetched, such as \"1 hour\"."
+  @spec every(pos_integer()) :: String.t()
+  def every(minutes) when rem(minutes, 1_440) == 0, do: count(div(minutes, 1_440), "day")
+  def every(minutes) when rem(minutes, 60) == 0, do: count(div(minutes, 60), "hour")
+  def every(minutes), do: count(minutes, "minute")
+
+  @doc """
+  Why a run of `source` failed. A TAXII page too small for the objects of one added date shows
+  the source's page limit beside it.
+  """
+  @spec run_failure(Source.t(), map()) :: String.t()
+  def run_failure(
+        %Source{} = source,
+        %{"reason" => "taxii", "detail" => "more objects share one added date" <> _} = error
+      ),
+      do: failure(error) <> " Page limit: #{Taxii.page_limit(source.config)}."
+
+  def run_failure(%Source{}, error), do: failure(error)
 
   @doc "Why a fetch or a connection test failed, from the error it stored. Server text is cut."
   @spec failure(map()) :: String.t()

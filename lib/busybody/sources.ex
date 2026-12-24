@@ -60,6 +60,8 @@ defmodule Busybody.Sources do
   # abuse.ch sources are presets: they are edited, for their Auth-Key, but not added again.
   @addable ["taxii", "generic_list"]
 
+  @recent_runs 20
+
   @first_retry_minutes 5
   @max_retry_minutes 1_440
 
@@ -151,6 +153,17 @@ defmodule Busybody.Sources do
     do: :needs_auth_key
 
   defp status(_source, %FetchRun{status: :failed, error: error}), do: {:failed, error}
+
+  @doc "The last #{@recent_runs} runs of a source, newest first."
+  @spec recent_runs(Scope.t(), Source.t()) :: [FetchRun.t()]
+  def recent_runs(%Scope{user: %User{role: :admin}}, %Source{id: id}) do
+    Repo.all(
+      from r in FetchRun,
+        where: r.source_id == ^id,
+        order_by: [desc: r.started_at, desc: r.id],
+        limit: @recent_runs
+    )
+  end
 
   @doc "The connectors of the sources an admin can add."
   @spec addable() :: [String.t()]
