@@ -6,8 +6,11 @@ defmodule BusybodyWeb.SourceLive.Form do
 
   use BusybodyWeb, :live_view
 
+  import BusybodyWeb.SourceComponents, only: [connection_test: 1]
+
   alias Busybody.Sources
   alias Busybody.Sources.{Connector, Source}
+  alias Busybody.Sources.Connectors.Taxii
 
   @impl true
   def render(assigns) do
@@ -35,6 +38,17 @@ defmodule BusybodyWeb.SourceLive.Form do
           set?={is_map_key(@source.secrets || %{}, field.key)}
         />
         <.error :for={msg <- @config_errors}>{msg}</.error>
+        <div :if={@source.connector == "taxii"} class="mt-6">
+          <.button
+            type="button"
+            id="test-connection"
+            phx-click="test"
+            phx-disable-with="Testing…"
+          >
+            Test connection
+          </.button>
+          <.connection_test :if={@test} result={@test} url={@params["url"]} />
+        </div>
         <div class="mt-6 flex gap-3">
           <.button id="save-source" variant="primary" phx-disable-with="Saving…">Save</.button>
           <.button id="cancel-source" navigate={~p"/sources"}>Cancel</.button>
@@ -115,10 +129,16 @@ defmodule BusybodyWeb.SourceLive.Form do
   end
 
   @impl true
-  def handle_event("validate", %{"source" => params}, socket) do
-    changeset = Source.changeset(socket.assigns.source, params)
-    {:noreply, show(socket, params, Map.put(changeset, :action, :validate))}
-  end
+  def handle_event("validate", %{"source" => params}, socket),
+    do: {:noreply, change(socket, params)}
+
+  def handle_event("test", _params, socket), do: {:noreply, test(socket)}
+
+  def handle_event("use_url", %{"url" => url}, socket),
+    do: {:noreply, socket |> change(%{"url" => url}) |> test()}
+
+  def handle_event("use_collection", %{"id" => id}, socket),
+    do: {:noreply, change(socket, %{"collection_id" => id})}
 
   def handle_event("save", %{"source" => params}, socket) do
     case save(socket.assigns.current_scope, socket.assigns.source, params) do
@@ -146,11 +166,27 @@ defmodule BusybodyWeb.SourceLive.Form do
 
   defp save(scope, %Source{id: id}, params), do: Sources.update(scope, id, params)
 
+  # The form as it is now, with its secrets, unsaved. A URL on another host has none stored.
+  defp test(socket) do
+    source =
+      socket.assigns.source
+      |> Source.changeset(socket.assigns.params)
+      |> Ecto.Changeset.apply_changes()
+
+    assign(socket, test: Taxii.test_connection(source))
+  end
+
+  defp change(socket, params) do
+    params = Map.merge(socket.assigns.params, params)
+    changeset = Source.changeset(socket.assigns.source, params)
+    show(socket, params, Map.put(changeset, :action, :validate))
+  end
+
   defp start(socket, %Source{} = source) do
     settings = Connector.module(source.connector).config_schema()
 
     socket
-    |> assign(source: source, settings: settings)
+    |> assign(source: source, settings: settings, test: nil)
     |> show(source.config, Ecto.Changeset.change(source))
   end
 
