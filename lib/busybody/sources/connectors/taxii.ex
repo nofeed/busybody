@@ -56,7 +56,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
   end
 
   @impl true
-  def terms_url, do: nil
+  def terms, do: nil
 
   @impl true
   def fetch(%Source{config: %{"collection_id" => collection} = config} = source, cursor, _now) do

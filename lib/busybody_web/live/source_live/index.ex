@@ -32,15 +32,10 @@ defmodule BusybodyWeb.SourceLive.Index do
       >
         <h2 class="text-lg font-semibold">Terms of {@terms.name}</h2>
         <p class="mt-1 text-gray-700">
-          Read them before you turn this source on:
-          <a
-            href={@terms.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-blue-700 underline"
-          >
-            {@terms.url}
-          </a>
+          Read them before you turn this source on: <.outside url={@terms.url} />
+        </p>
+        <p id="terms-notice" class="mt-3 text-gray-700">
+          {@terms.notice} <.outside url={@terms.notice_url} />
         </p>
         <div class="mt-4 flex gap-3">
           <.button
@@ -149,6 +144,14 @@ defmodule BusybodyWeb.SourceLive.Index do
     """
   end
 
+  attr :url, :string, required: true
+
+  defp outside(assigns) do
+    ~H"""
+    <a href={@url} target="_blank" rel="noopener noreferrer" class="text-blue-700 underline">{@url}</a>
+    """
+  end
+
   @impl true
   def mount(_params, _session, socket) do
     {:ok,
@@ -180,8 +183,8 @@ defmodule BusybodyWeb.SourceLive.Index do
   def handle_event("show_terms", %{"id" => id}, socket) do
     case Sources.get(String.to_integer(id)) do
       %Source{} = source ->
-        url = Connector.module(source.connector).terms_url()
-        {:noreply, assign(socket, terms: %{id: source.id, name: source.name, url: url})}
+        terms = Connector.module(source.connector).terms()
+        {:noreply, assign(socket, terms: Map.merge(terms, %{id: source.id, name: source.name}))}
 
       nil ->
         done({:error, :not_found}, socket, nil)
@@ -212,7 +215,7 @@ defmodule BusybodyWeb.SourceLive.Index do
   defp error_text(:already_queued), do: "A fetch of this source is already queued or running."
 
   defp terms_pending?(%Source{} = source),
-    do: !source.terms_accepted_at and Connector.module(source.connector).terms_url() != nil
+    do: !source.terms_accepted_at and Connector.module(source.connector).terms() != nil
 
   defp status_kind(:working), do: :good
   defp status_kind(status) when status in [:running, :disabled, :not_run], do: :unknown

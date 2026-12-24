@@ -35,7 +35,7 @@ defmodule Busybody.Sources.Connectors.GenericList do
   end
 
   @impl true
-  def terms_url, do: nil
+  def terms, do: nil
 
   @impl true
   def fetch(%{config: %{"url" => url, "type" => type} = config}, _cursor, _now) do

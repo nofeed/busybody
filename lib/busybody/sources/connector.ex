@@ -37,6 +37,9 @@ defmodule Busybody.Sources.Connector do
           optional(:boolean) => true
         }
 
+  @typedoc "Where the terms of a feed are, and what an admin must know before accepting them."
+  @type terms :: %{url: String.t(), notice: String.t(), notice_url: String.t()}
+
   @typedoc """
   What a fetch streams. `{:cursor, cursor}` is saved with the records before it, in the
   transaction that stores the last of them. `{:rejected, reason, stix_type}` stands for a record
@@ -60,7 +63,7 @@ defmodule Busybody.Sources.Connector do
   @callback config_schema() :: [field()]
   @callback default_interval() :: minutes :: pos_integer()
   @doc "Terms that an admin must accept before the source can be enabled."
-  @callback terms_url() :: String.t() | nil
+  @callback terms() :: terms() | nil
 
   @connectors %{
     "generic_list" => GenericList,
