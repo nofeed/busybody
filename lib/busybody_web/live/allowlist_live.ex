@@ -3,6 +3,7 @@ defmodule BusybodyWeb.AllowlistLive do
 
   use BusybodyWeb, :live_view
 
+  import BusybodyWeb.BlocklistComponents, only: [refusal_text: 1]
   import BusybodyWeb.IndicatorComponents
 
   alias Busybody.Accounts.Scope
@@ -111,8 +112,10 @@ defmodule BusybodyWeb.AllowlistLive do
         {:noreply, put_flash(socket, :error, "Give it a name, so others know why it is here.")}
 
       {matches, name} ->
-        :ok = Allowlist.add(socket.assigns.current_scope, matches, name)
-        {:noreply, socket |> clear_flash() |> load()}
+        case Allowlist.add(socket.assigns.current_scope, matches, name) do
+          :ok -> {:noreply, socket |> clear_flash() |> load()}
+          {:error, refusal} -> {:noreply, put_flash(socket, :error, refusal_text(refusal))}
+        end
     end
   end
 

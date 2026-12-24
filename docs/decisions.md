@@ -2,6 +2,29 @@
 
 Choices the phase 1 spec left open. Newest first.
 
+## 2026-12-25 (Nicholas)
+
+- **A network written as one of its hosts is refused**, such as `1.2.3.4/24`, for includes, excludes
+  and the "Never block" list, IPv4 and IPv6: "Enter 1.2.3.4 or 1.2.3.0/24." One such value refuses
+  the whole submission, and nothing is written. Entries stored before this can't be repaired,
+  because the original text wasn't kept.
+- **Search shows such a value as two rows**, the network and the host. For "these N values" the host
+  is ticked and the network isn't. Ticking the network is a clear choice, so it may be saved.
+- **Two readers of pasted text.** Blocklist and "Never block" fields hold lists of values: split on
+  spaces, commas and lines, then `Defang.refang/1` and `Normalise.classify/1`. Search reads the whole
+  text with `Defang.extract/2`, plus the list reader on lines where every token is a value by itself,
+  adding only tokens that overlap no match of defang. So `evil.zz` and `dc01.internal` are found
+  alone or in a list, and "see foo.bar" in a sentence is not. After 1a, defang could return
+  standalone domains with an unknown top-level domain itself.
+- **Reading a paste stops after 5 seconds:** "This text took too long to read. Paste a smaller part."
+  It runs beside the page. A new search or a closed page stops it, and the text is never logged. Each
+  group shows its first 1,000 rows with the full total; "these N values" means all of them.
+- **The page of Spamhaus DROP shows its credit**, and the date and copyright lines of the list. The
+  plain-text feeds don't change.
+- **A run says why it rejected values**, with counts and no values. A run that read records and
+  rejected every one has failed: "no record could be read".
+- **DROP stays a text file** until Spamhaus announces when the text files end.
+
 ## 2026-12-24 (Nicholas)
 
 - **The source form** shows the connector's settings and secrets, plus name, interval and

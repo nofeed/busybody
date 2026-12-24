@@ -150,6 +150,27 @@ defmodule Busybody.BlocklistsTest do
       assert values(blocklist) == []
     end
 
+    test "refuses a network written as one of its hosts, and the values with it", %{scope: scope} do
+      {blocklist, _} = blocklist_fixture(scope)
+
+      for kind <- [:include, :exclude],
+          {pasted, network} <- [
+            {"45.1.2[.]3/20", "45.1.0.0/20"},
+            {"2a00:1450::1/64", "2a00:1450::/64"}
+          ] do
+        assert put(scope, blocklist, kind, "8.8.8.8 #{pasted}") ==
+                 {:error, {:host_bits, String.replace(pasted, "[.]", "."), network}}
+      end
+
+      assert put(scope, blocklist, :include, "45.1.0.0/20 45.1.2.3/20") ==
+               {:error, {:host_bits, "45.1.2.3/20", "45.1.0.0/20"}}
+
+      assert Blocklists.get!(scope, blocklist.id).entries == []
+      refute Enum.any?(actions(), fn {action, _} -> action =~ ~r/include|exclude/ end)
+
+      assert put(scope, blocklist, :include, "45.1.0.0/20 45.1.2.3/32") == :ok
+    end
+
     test "an exclude keeps out the value and every network that overlaps it", %{scope: scope} do
       for value <- ["8.8.8.8", "8.8.0.0/16", "9.9.0.0/16", "9.9.9.9", "1.1.1.1"],
           do: ingest(value)
