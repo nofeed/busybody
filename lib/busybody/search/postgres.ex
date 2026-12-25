@@ -78,6 +78,7 @@ defmodule Busybody.Search.Postgres do
       from o in Observable,
         join: s in fragment("SELECT unnest(?::text[]) AS value", ^values),
         on: fragment("? >> ?::inet", o.ip, s.value),
+        where: o.type in [:ipv4_cidr, :ipv6_cidr],
         order_by: [desc: o.score, asc: o.id],
         select: {o, s.value}
     )
@@ -114,7 +115,7 @@ defmodule Busybody.Search.Postgres do
     |> Map.new()
   end
 
-  # A range for the B-tree index, since the GiST index behind `<<` gets about 100 times slower as
+  # A range for the B-tree index: `<<` needs a GiST index, which gets about 100 times slower as
   # addresses are added. The offset keeps this one index search for each network: a reused plan,
   # which can't know how many networks there are, would compare every address with every network.
   defp addresses_inside(networks) do
