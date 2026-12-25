@@ -129,6 +129,23 @@ defmodule Busybody.Sources.SourceTest do
       end
     end
 
+    test "refuses a URL that is not http or https" do
+      for source <- [taxii(), source_fixture(%{config: %{"type" => "ipv4"}})],
+          url <- [
+            "lists.example/a.txt",
+            "ftp://lists.example/a.txt",
+            "file:///etc/passwd",
+            "//a.b"
+          ] do
+        changeset = Source.changeset(source, form(source, %{"url" => url}))
+        assert {message, _} = changeset.errors[:config]
+        assert message =~ "must start with https://"
+      end
+
+      source = taxii()
+      assert Source.changeset(source, form(source, %{"url" => "HTTPS://a.example/"})).valid?
+    end
+
     test "needs a URL, a name, an interval and a confidence from 0 to 100" do
       source = taxii()
       changeset = Source.changeset(source, form(source, %{"url" => ""}))
