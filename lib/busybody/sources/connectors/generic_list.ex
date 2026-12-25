@@ -15,9 +15,9 @@ defmodule Busybody.Sources.Connectors.GenericList do
   @compressed [
     <<0x1F, 0x8B>>,
     <<"PK", 3, 4>>,
-    "BZh",
     <<0xFD, "7zXZ", 0>>,
     <<0x28, 0xB5, 0x2F, 0xFD>>
+    | for(level <- ?1..?9, do: <<"BZh", level>>)
   ]
 
   @impl true

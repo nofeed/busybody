@@ -51,6 +51,10 @@ defmodule BusybodyWeb.SourceLiveTest do
 
     test "sees how each source is doing", %{conn: conn} do
       working = source_fixture(%{name: "Working", enabled: true, interval_minutes: 60})
+
+      unwanted = source_fixture(%{enabled: true})
+      run(unwanted, %{rejected: 2, rejections: %{"of an address that is not public" => 2}})
+
       run(working, %{new: 5, started_at: DateTime.add(DateTime.utc_now(), -1, :day)})
       run(working, %{new: 3})
 
@@ -82,6 +86,10 @@ defmodule BusybodyWeb.SourceLiveTest do
       |> assert_has("#source-#{working.id} td", "3", exact: true)
       |> refute_has("#source-#{working.id} td", "8", exact: true)
       |> assert_has("#status-#{working.id}", "Working")
+      |> assert_has(
+        "#status-#{unwanted.id}",
+        "Nothing stored. Rejected: 2 of an address that is not public"
+      )
       |> assert_has("#status-#{limited.id}", "Rate limited, retry")
       |> assert_has("#status-#{refused.id}", "Failed: 401, check the credentials")
       |> assert_has(
@@ -271,7 +279,7 @@ defmodule BusybodyWeb.SourceLiveTest do
       start = DateTime.add(DateTime.utc_now(), -1, :day)
       oldest = run(source, %{started_at: start})
 
-      for minutes <- 1..17, do: run(source, %{started_at: DateTime.add(start, minutes, :minute)})
+      for minutes <- 1..16, do: run(source, %{started_at: DateTime.add(start, minutes, :minute)})
 
       found =
         run(source, %{
@@ -306,11 +314,21 @@ defmodule BusybodyWeb.SourceLiveTest do
           error: %{"reason" => "no_record_read"}
         })
 
+      unwanted =
+        run(source, %{
+          started_at: DateTime.add(start, 50, :minute),
+          rejected: 2,
+          rejections: %{"of an address that is not public" => 2}
+        })
+
       conn
       |> visit(~p"/sources")
       |> click_link("Feed")
       |> assert_path(~p"/sources/#{source}")
       |> assert_has("section", count: 20)
+      |> assert_has("#run-#{unwanted.id}", "Done")
+      |> assert_has("#run-#{unwanted.id} p", "Nothing was stored")
+      |> refute_has("#run-#{found.id} p", "Nothing was stored")
       |> assert_has("#run-#{unread.id} p", "no record could be read")
       |> assert_has("#run-#{unread.id}-rejections li", "whose value is not valid: 1")
       |> refute_has("#run-#{oldest.id}")

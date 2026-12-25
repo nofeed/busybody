@@ -24,4 +24,9 @@ defmodule Busybody.Sources.FetchRun do
 
     belongs_to :source, Source
   end
+
+  @doc "Whether the run, or its counts, had records and every one was rejected."
+  @spec all_rejected?(t() | Busybody.Intel.counts()) :: boolean()
+  def all_rejected?(run),
+    do: run.rejected > 0 and run.new + run.updated + run.unchanged + run.skipped == 0
 end

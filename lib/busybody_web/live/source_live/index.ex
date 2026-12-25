@@ -221,10 +221,19 @@ defmodule BusybodyWeb.SourceLive.Index do
     do: !source.terms_accepted_at and Connector.module(source.connector).terms() != nil
 
   defp status_kind(:working), do: :good
+  defp status_kind({:nothing_stored, _rejections}), do: :unknown
   defp status_kind(status) when status in [:running, :disabled, :not_run], do: :unknown
   defp status_kind(_status), do: :malicious
 
   defp status_text(:working), do: "Working"
+
+  defp status_text({:nothing_stored, rejections}) do
+    reasons =
+      Enum.map_join(rejections, ", ", fn {reason, count} -> "#{count} #{excerpt(reason)}" end)
+
+    "Nothing stored. Rejected: " <> reasons
+  end
+
   defp status_text(:running), do: "Running"
   defp status_text(:disabled), do: "Disabled"
   defp status_text(:not_run), do: "Not run yet"

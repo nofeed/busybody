@@ -100,6 +100,7 @@ defmodule Busybody.Sources do
           | :not_run
           | :running
           | :working
+          | {:nothing_stored, rejections :: %{String.t() => pos_integer()}}
           | :needs_auth_key
           | :needs_credentials
           | {:rate_limited, until :: DateTime.t()}
@@ -147,7 +148,10 @@ defmodule Busybody.Sources do
   defp status(%Source{enabled: false}, _run), do: :disabled
   defp status(_source, nil), do: :not_run
   defp status(_source, %FetchRun{status: :running}), do: :running
-  defp status(_source, %FetchRun{status: :ok}), do: :working
+
+  defp status(_source, %FetchRun{status: :ok} = run),
+    do: if(FetchRun.all_rejected?(run), do: {:nothing_stored, run.rejections}, else: :working)
+
   defp status(_source, %FetchRun{status: :rate_limited, retry_at: at}), do: {:rate_limited, at}
 
   defp status(source, %FetchRun{status: :failed, error: %{"reason" => "missing_key"}}),
@@ -343,7 +347,7 @@ defmodule Busybody.Sources do
   defp reports({:error, reason}), do: [{:rejected, reason, nil}]
 
   defp finish_run(source, run, {:ok, counts}) do
-    if all_rejected?(counts) do
+    if FetchRun.all_rejected?(counts) and not Intel.any_readable?(counts.rejections) do
       fail_run(source, run, :no_record_read, counts)
     else
       plan(source, failures: 0)
@@ -352,10 +356,6 @@ defmodule Busybody.Sources do
   end
 
   defp finish_run(source, run, {:error, reason}), do: fail_run(source, run, reason, %{})
-
-  defp all_rejected?(counts),
-    do:
-      counts.rejected > 0 and counts.new + counts.updated + counts.unchanged + counts.skipped == 0
 
   defp fail_run(source, run, reason, counts) do
     retry_at = DateTime.add(DateTime.utc_now(), retry_seconds(reason, source.failures))

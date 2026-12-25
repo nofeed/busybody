@@ -13,6 +13,10 @@ defmodule Busybody.Intel do
   @max_description 500
   @day_seconds 86_400
 
+  @host_bits "of a network written as one of its hosts"
+  @not_public "of an address that is not public"
+  @too_large "of a network too large for this source"
+
   @typedoc """
   One entry of a feed. What it leaves out comes from the source. Hashes of one file share a
   `sample`, and must follow each other: they are linked, and scored together.
@@ -87,6 +91,11 @@ defmodule Busybody.Intel do
       if feed == :same, do: {:cont, counts}, else: {:halt, counts}
     end)
   end
+
+  @doc "Whether some of the rejected records could be read, and only their value was not wanted."
+  @spec any_readable?(rejections :: %{String.t() => pos_integer()}) :: boolean()
+  def any_readable?(rejections),
+    do: Enum.any?([@host_bits, @not_public, @too_large], &is_map_key(rejections, &1))
 
   defp add(:rejections, a, b), do: sum(a, b)
   defp add(:by_type, a, b), do: Map.merge(a, b, fn _type, a, b -> sum(a, b) end)
@@ -355,9 +364,9 @@ defmodule Busybody.Intel do
       {:ok,
        Map.merge(entry, %{type: type, value: value, tags: tags, stix_id: Stix.id(type, value)})}
     else
-      [:host_bits] -> {:error, "of a network written as one of its hosts"}
-      [_ | _] -> {:error, "of an address that is not public"}
-      {:error, :too_large} -> {:error, "of a network too large for this source"}
+      [:host_bits] -> {:error, @host_bits}
+      [_ | _] -> {:error, @not_public}
+      {:error, :too_large} -> {:error, @too_large}
       {:nul, true} -> {:error, "with a NUL character"}
       _invalid -> {:error, "whose value is not valid"}
     end
