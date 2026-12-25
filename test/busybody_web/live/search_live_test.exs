@@ -9,7 +9,7 @@ defmodule BusybodyWeb.SearchLiveTest do
   import Busybody.SourcesFixtures
   import Phoenix.LiveViewTest
 
-  alias Busybody.{Extractor, Intel, Search}
+  alias Busybody.{Allowlist, Blocklists, Extractor, Intel, Repo, Search}
   alias Busybody.Intel.Normalise
 
   test "needs a signed-in user", %{conn: conn} do
@@ -117,6 +117,191 @@ defmodule BusybodyWeb.SearchLiveTest do
         assert has_element?(view, "#known-rows tr", "inside 8[.]8[.]8[.]0/24")
         assert has_element?(view, "#known-rows tr", "contains 2a00[:]1450[:][:]1")
       end
+    end
+
+    defp save(view, name) do
+      view |> form("#save-form", list: %{name: name}) |> render_submit()
+      render_async(view, 10_000)
+    end
+
+    defp tick(view, row, ticked?) do
+      params = if ticked?, do: %{"value" => "on"}, else: %{}
+      view |> element(row <> " input[type=checkbox]") |> render_click(params)
+    end
+
+    defp saved_values(scope, name) do
+      %{id: id} = Enum.find(Blocklists.list(scope), &(&1.name == name))
+      blocklist = Blocklists.get!(scope, "#{id}")
+      assert %{types: [], verdicts: []} = blocklist
+      blocklist.entries |> Enum.map(& &1.value) |> Enum.sort()
+    end
+
+    test "saves the pasted values that are ticked, and shows the token once", %{
+      conn: conn,
+      scope: scope
+    } do
+      Intel.ingest(
+        source_fixture(),
+        [%{type: :ipv4_cidr, value: "9.9.0.0/16", raw: %{}}],
+        DateTime.utc_now()
+      )
+
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "8.8.8.0/24 other.com 10.0.0.1 and 9.9.9.9\nran setup.sh from 1.2.3.4/24")
+
+      assert has_element?(view, "#covered-rows tr", "9[.]9[.]9[.]9")
+      assert has_element?(view, "#covered-rows tr", "9[.]9[.]0[.]0/16")
+      assert has_element?(view, "#save-form button", "Save 4 values")
+
+      # Only related to what was pasted.
+      for value <- ["8[.]8[.]8[.]8", "9[.]9[.]0[.]0/16"] do
+        assert has_element?(view, "#known-rows tr", value)
+      end
+
+      refute has_element?(view, "#known-rows input")
+      refute has_element?(view, "#internal-rows input")
+
+      for {row, ticked?} <- [
+            {"#missing-ipv4_cidr-8\\.8\\.8\\.0\\/24", true},
+            {"#missing-ipv4-1\\.2\\.3\\.4", true},
+            {"#missing-ipv4_cidr-1\\.2\\.3\\.0\\/24", false},
+            {"#missing-domain-setup\\.sh", false}
+          ],
+          do: assert(has_element?(view, row <> " input[checked]") == ticked?)
+
+      save(view, "First")
+      assert saved_values(scope, "First") == ["1.2.3.4", "8.8.8.0/24", "9.9.9.9", "other.com"]
+      assert has_element?(view, "#saved a", "First")
+      assert has_element?(view, "#saved #token-url", "/feeds/first.txt?token=bb_feed_")
+
+      tick(view, "#missing-ipv4_cidr-1\\.2\\.3\\.0\\/24", true)
+      tick(view, "#missing-domain-setup\\.sh", true)
+      tick(view, "#missing-ipv4-1\\.2\\.3\\.4", false)
+      tick(view, "#missing-domain-other\\.com", false)
+      save(view, "Second")
+      assert saved_values(scope, "Second") == ["1.2.3.0/24", "8.8.8.0/24", "9.9.9.9", "setup.sh"]
+
+      {:ok, view, _html} = live(conn, ~p"/")
+      refute has_element?(view, "#new-token")
+    end
+
+    test "leaves out what may not be blocked, and says why", %{conn: conn, scope: scope} do
+      :ok = Allowlist.add(scope, Extractor.extract("ours.example"), "Our office")
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "www.ours.example 45.0.0.0/8 8.8.8.8")
+
+      assert has_element?(view, "#save-form button", "Save 1 value")
+      assert has_element?(view, "#left-out h3", "2 values left out")
+      assert has_element?(view, "#left-out li", "www[.]ours[.]example is never blocked")
+      assert has_element?(view, "#left-out li", "45[.]0[.]0[.]0/8 is too large")
+      refute has_element?(view, "#missing-rows input")
+
+      # The rules may change while the page is open.
+      :ok = Allowlist.add(scope, Extractor.extract("8.8.8.8"), "Our office")
+      save(view, "Late")
+      assert has_element?(view, "#flash-error", "8[.]8[.]8[.]8 is never blocked")
+      assert Blocklists.list(scope) == []
+      refute has_element?(view, "#saved")
+    end
+
+    test "counts and saves all that the filters show, not only the rows on the page", %{
+      conn: conn,
+      scope: scope
+    } do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "8.8.8.8 " <> Enum.map_join(1..1_001, " ", &"v#{&1}.example.com"))
+      assert has_element?(view, "#save-form button", "Save 1002 values")
+
+      view
+      |> form("#search-filters")
+      |> render_change(%{types: ["Domain"], verdicts: ["malicious", "missing"]})
+
+      assert has_element?(view, "#save-form button", "Save 1001 values")
+      save(view, "Domains")
+      assert length(saved_values(scope, "Domains")) == 1_001
+
+      view |> form("#search-filters") |> render_change(%{types: ["IPv4"], verdicts: ["missing"]})
+      assert has_element?(view, "#save-form button[disabled]", "Save 0 values")
+    end
+
+    test "saves nothing that a page makes up, and says what is wrong with a name", %{
+      conn: conn,
+      scope: scope
+    } do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "8.8.8.8")
+
+      for place <- ["1", "-1", "x", "evil.com"],
+          do: render_click(view, "tick", %{"place" => place, "value" => "evil.com"})
+
+      assert has_element?(view, "#save-form button", "Save 1 value")
+      save(view, "Mine")
+      assert saved_values(scope, "Mine") == ["8.8.8.8"]
+
+      save(view, "Mine")
+      assert has_element?(view, "#save-form", "has already been taken")
+      assert has_element?(view, "#save-form input[value=Mine]")
+      assert length(Blocklists.list(scope)) == 1
+
+      tick(view, "#known-rows", false)
+      render_submit(view, "save_values", %{"list" => %{"name" => "Empty"}})
+      assert has_element?(view, "#flash-error", "Tick at least one value")
+      assert length(Blocklists.list(scope)) == 1
+    end
+
+    @tag :property_db
+    property "a network written as one of its hosts is saved only when ticked", %{
+      conn: conn,
+      scope: scope
+    } do
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      check all ip <- ipv4_tuple(:public),
+                prefix <- integer(16..31),
+                {network, ^prefix} = zero_host({ip, prefix}),
+                network != ip,
+                host = ip |> :inet.ntoa() |> to_string(),
+                raw <- defanged("#{host}/#{prefix}"),
+                tick? <- boolean(),
+                name <- string(?a..?z, length: 20),
+                max_runs: runs(:db) do
+        network = cidr_text({network, prefix})
+        search(view, "seen on #{raw} today")
+
+        # The host may be public in a network that isn't wholly so, which can't be saved.
+        box = ~s(tr[id="missing-ipv4_cidr-#{network}"] input)
+
+        if tick? and has_element?(view, box),
+          do: view |> element(box) |> render_click(%{"value" => "on"})
+
+        ticked? = tick? and has_element?(view, box)
+
+        save(view, name)
+
+        assert saved_values(scope, name) ==
+                 Enum.sort([host | if(ticked?, do: [network], else: [])])
+      end
+    end
+
+    test "a save that fails logs nothing else of the text", %{conn: conn, scope: scope} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "private words secret.example.com broken.example.com")
+      tick(view, "#missing-domain-secret\\.example\\.com", false)
+
+      Repo.query!(
+        "ALTER TABLE blocklist_entries ADD CONSTRAINT unbroken CHECK (value NOT LIKE 'broken%')"
+      )
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          save(view, "Broken")
+          assert has_element?(view, "#flash-error", "the blocklist was not saved")
+          assert has_element?(view, "#save-form button:not([disabled])")
+        end)
+
+      refute log =~ "private words"
+      refute log =~ "secret.example"
+      assert Blocklists.list(scope) == []
     end
 
     test "highlights every value in the pasted text, defanged", %{conn: conn} do
@@ -349,7 +534,7 @@ defmodule BusybodyWeb.SearchLiveTest do
 
       stub(Search, :lookup, fn
         [], _now ->
-          %{known: [], missing: []}
+          %{known: [], covered: [], missing: []}
 
         _matches, _now ->
           send(test, {:task, self()})

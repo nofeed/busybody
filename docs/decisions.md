@@ -41,6 +41,8 @@ Choices the phase 1 spec left open. Newest first.
   "Never block" list, or a false positive.
 - **"These N values" counts only what was pasted.** A pasted address known only through a network gets
   its own row. Related values that weren't pasted can't be ticked.
+- **A tick stays when the filters change** (implementation), but only values that the filters show are
+  counted and saved. An address inside a known network is filtered by the verdict of that network.
 - **"These N values"** leaves out values on the "Never block" list and networks larger than the
   bounds, and names them with the reason before saving. N is counted on the server from the search
   result, and the ticked values are identified by their place in it. Every value is checked again

@@ -191,6 +191,21 @@ defmodule Busybody.BlocklistsTest do
       assert Blocklists.count(blocklist, @now) == 20_000
     end
 
+    test "a list made with values is not made when one is refused", %{scope: scope} do
+      list = %{name: "A", slug: "a", types: [], verdicts: []}
+      values = Extractor.extract("8.8.8.8 45.0.0.0/8")
+      before = actions()
+
+      assert Blocklists.create_with(scope, list, values) == {:error, {:too_large, "45.0.0.0/8"}}
+      assert Blocklists.list(scope) == []
+      assert actions() == before
+
+      assert {:ok, blocklist, token} = Blocklists.create_with(scope, list, [hd(values)])
+      assert {:ok, _blocklist} = Blocklists.authenticate("a", token)
+      assert values(blocklist) == ["8.8.8.8"]
+      assert {:error, %Ecto.Changeset{}} = Blocklists.create_with(scope, list, [hd(values)])
+    end
+
     test "says which includes are not served, and why", %{scope: scope} do
       {blocklist, _} = blocklist_fixture(scope, %{types: [:ipv4_cidr], min_score: 0})
       wide = source_fixture(%{confidence: 90, min_ipv4_prefix: 12})

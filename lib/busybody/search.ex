@@ -19,7 +19,9 @@ defmodule Busybody.Search do
         }
   @typedoc "A searched value that no source reports, alone or as part of a network."
   @type missing :: %{match: Extractor.match(), known_ips: non_neg_integer()}
-  @type result :: %{known: [known()], missing: [missing()]}
+  @typedoc "A searched value that no source reports, and the known network around it."
+  @type covered :: %{match: Extractor.match(), network: Observable.t()}
+  @type result :: %{known: [known()], covered: [covered()], missing: [missing()]}
 
   @callback lookup([Extractor.match()], now :: DateTime.t()) :: result()
 

@@ -8,10 +8,12 @@ defmodule BusybodyWeb.SearchLive do
 
   use BusybodyWeb, :live_view
 
+  import BusybodyWeb.BlocklistComponents, only: [new_token: 1, refusal_text: 1]
   import BusybodyWeb.IndicatorComponents
   import BusybodyWeb.SourceComponents, only: [excerpt: 1]
 
-  alias Busybody.{Extractor, Search}
+  alias Busybody.{Blocklists, Extractor, Search}
+  alias Busybody.Blocklists.Blocklist
   alias Busybody.Intel.Normalise
 
   @max_paste 1_000_000
@@ -53,6 +55,16 @@ defmodule BusybodyWeb.SearchLive do
 
       <p :if={@summary} id="search-summary" class="mt-2 text-gray-600">{@summary}</p>
 
+      <div :if={@saved} id="saved" class="mt-8">
+        <p class="mb-3">
+          Saved as <.link
+            navigate={~p"/blocklists/#{@saved.blocklist}"}
+            class="text-blue-700 hover:underline"
+          >{@saved.blocklist.name}</.link>.
+        </p>
+        <.new_token blocklist={@saved.blocklist} token={@saved.token} />
+      </div>
+
       <section :if={@highlights.count > 0} id="pasted" class="mt-8">
         <.section_title count={@highlights.count}>In your text</.section_title>
         <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-gray-200 bg-white p-3 font-mono text-sm"><%= for {before, value} <- @highlights.places do %>{before}<mark class="rounded bg-amber-200">{value}</mark><% end %>{@highlights.rest}</pre>
@@ -76,14 +88,75 @@ defmodule BusybodyWeb.SearchLive do
             navigate={~p"/blocklists/new?#{@blocklist_filter}"}
             class="text-blue-700 hover:underline"
           >
-            Save as blocklist…
+            Save this filter as blocklist…
           </.link>
         </form>
 
         <div class="min-w-0 space-y-10">
+          <section
+            :if={@type_options != []}
+            id="save-values"
+            class="rounded-xl border border-gray-200 bg-white p-5"
+          >
+            <h2 class="text-lg font-semibold">Save as blocklist</h2>
+            <p class="mt-1 text-gray-600">
+              Makes a list of the ticked values and nothing else, also of those beyond the first rows shown.
+            </p>
+            <.form
+              for={@save_form}
+              id="save-form"
+              phx-change="name_list"
+              phx-submit="save_values"
+              class="mt-3 flex flex-wrap items-start gap-3"
+            >
+              <div class="grow">
+                <.input
+                  field={@save_form[:name]}
+                  aria-label="Name of the blocklist"
+                  placeholder="Name"
+                  autocomplete="off"
+                  required
+                />
+                <.error :for={error <- translate_errors(@save_form.errors, :slug)}>
+                  Address made from the name: {error}
+                </.error>
+              </div>
+              <.button variant="primary" disabled={@saving? or @chosen == 0}>
+                {if @saving?, do: "Saving…", else: "Save #{count(@chosen, "value")}"}
+              </.button>
+            </.form>
+            <div :if={@left_out.count > 0} id="left-out" class="mt-3">
+              <h3 class="font-semibold">{count(@left_out.count, "value")} left out</h3>
+              <.cut count={@left_out.count} />
+              <ul class="mt-1 max-h-48 space-y-1 overflow-y-auto text-sm text-gray-700">
+                <li :for={refusal <- @left_out.refusals}>{refusal_text(refusal)}</li>
+              </ul>
+            </div>
+          </section>
+
           <section :if={@counts.known > 0} id="known">
             <.section_title count={@counts.known}>Known</.section_title>
             <.known_table id="known-rows" rows={@streams.known} />
+          </section>
+
+          <section :if={@counts.covered > 0} id="covered">
+            <.section_title count={@counts.covered}>Inside a known network</.section_title>
+            <p class="mb-3 text-gray-600">No source has reported these alone.</p>
+            <.table id="covered-rows" rows={@streams.covered}>
+              <:col :let={row}><.tick row={row} /></:col>
+              <:col :let={row} label="Indicator">
+                <.indicator_value of={row.match} />
+              </:col>
+              <:col :let={row} label="Network">
+                <.link
+                  navigate={~p"/indicators/#{row.network.id}"}
+                  class="font-mono text-blue-700 hover:underline"
+                >{display_value(row.network)}</.link>
+              </:col>
+              <:col :let={row} label="Verdict of the network">
+                <.verdict_badge verdict={row.network.verdict} score={row.network.score} />
+              </:col>
+            </.table>
           </section>
 
           <section :if={@counts.missing > 0} id="missing">
@@ -92,7 +165,11 @@ defmodule BusybodyWeb.SearchLive do
             <.missing_table id="missing-rows" rows={@streams.missing} />
           </section>
 
-          <details :if={@counts.unsure_known + @counts.unsure_missing > 0} id="unsure">
+          <details
+            :if={@counts.unsure_known + @counts.unsure_missing > 0}
+            id="unsure"
+            phx-mounted={JS.ignore_attributes("open")}
+          >
             <summary class="cursor-pointer text-xl font-semibold">
               Maybe not indicators
               <span class="font-normal text-gray-500">
@@ -146,6 +223,7 @@ defmodule BusybodyWeb.SearchLive do
   defp known_table(assigns) do
     ~H"""
     <.table id={@id} rows={@rows}>
+      <:col :let={row}><.tick row={row} /></:col>
       <:col :let={row} label="Indicator">
         <.link
           navigate={~p"/indicators/#{row.observable.id}"}
@@ -183,6 +261,7 @@ defmodule BusybodyWeb.SearchLive do
   defp missing_table(assigns) do
     ~H"""
     <.table id={@id} rows={@rows}>
+      <:col :let={row}><.tick row={row} /></:col>
       <:col :let={row} label="Indicator">
         <.indicator_value of={row.match} />
       </:col>
@@ -190,6 +269,23 @@ defmodule BusybodyWeb.SearchLive do
         {type_label(row.match.type)}{known_ips(row.known_ips)}
       </:col>
     </.table>
+    """
+  end
+
+  attr :row, :map, required: true
+
+  defp tick(assigns) do
+    ~H"""
+    <input
+      :if={@row.place}
+      id={"tick-#{@row.place}"}
+      type="checkbox"
+      checked={@row.ticked}
+      phx-click="tick"
+      phx-value-place={@row.place}
+      aria-label="Save this value"
+      class="size-4 accent-blue-700"
+    />
     """
   end
 
@@ -223,8 +319,10 @@ defmodule BusybodyWeb.SearchLive do
      |> stream_configure(:unsure_known, dom_id: &"known-#{&1.observable.id}")
      |> stream_configure(:missing, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
      |> stream_configure(:unsure_missing, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
+     |> stream_configure(:covered, dom_id: &"covered-#{&1.match.type}-#{&1.match.value}")
      |> stream_configure(:internal, dom_id: &"internal-#{&1.type}-#{&1.value}")
      |> assign(form: to_form(%{"paste" => ""}, as: "search"))
+     |> assign(save_form: empty_form(%{"name" => ""}, "list"), saving?: false, saved: nil)
      |> clear(nil)}
   end
 
@@ -248,14 +346,61 @@ defmodule BusybodyWeb.SearchLive do
     {:noreply, load(socket, checked)}
   end
 
+  # A browser sends the value of a checkbox only when it is ticked.
+  def handle_event("tick", %{"place" => place} = params, socket) do
+    change = if is_map_key(params, "value"), do: &MapSet.put/2, else: &MapSet.delete/2
+    {:noreply, socket |> update(:ticked, &change.(&1, place)) |> count_chosen()}
+  end
+
+  def handle_event("name_list", %{"list" => params}, socket),
+    do: {:noreply, assign(socket, save_form: to_form(params, as: "list"))}
+
+  def handle_event("save_values", %{"list" => %{"name" => name} = params}, socket) do
+    scope = socket.assigns.current_scope
+    list = %{name: name, slug: Blocklist.slug(name), types: [], verdicts: []}
+
+    case chosen(socket) do
+      [] ->
+        {:noreply, put_flash(socket, :error, "Tick at least one value.")}
+
+      values ->
+        {:noreply,
+         socket
+         |> clear_flash()
+         |> assign(save_form: to_form(params, as: "list"), saving?: true)
+         |> start_async(:save, fn -> Blocklists.create_with(scope, list, values) end)}
+    end
+  end
+
   @impl true
-  def handle_async(:read, {:ok, {:ok, highlights, matches, found}}, socket) do
-    summary = summary(socket.assigns.form.params["paste"], matches)
-    {:noreply, show(socket, summary, highlights, matches, found)}
+  def handle_async(:read, {:ok, {:ok, result}}, socket) do
+    summary = summary(socket.assigns.form.params["paste"], result.matches)
+    {:noreply, show(socket, summary, result)}
   end
 
   def handle_async(:read, {:ok, {:error, reason}}, socket), do: {:noreply, fail(socket, reason)}
   def handle_async(:read, {:exit, _reason}, socket), do: {:noreply, fail(socket, :crashed)}
+
+  def handle_async(:save, result, socket),
+    do: {:noreply, socket |> assign(saving?: false) |> saved(result)}
+
+  defp saved(socket, {:ok, {:ok, blocklist, token}}) do
+    assign(socket,
+      saved: %{blocklist: blocklist, token: token},
+      save_form: empty_form(%{"name" => ""}, "list")
+    )
+  end
+
+  defp saved(socket, {:ok, {:error, %Ecto.Changeset{errors: errors}}}) do
+    params = socket.assigns.save_form.params
+    assign(socket, save_form: to_form(params, as: "list", errors: errors, action: :insert))
+  end
+
+  defp saved(socket, {:ok, {:error, refusal}}),
+    do: put_flash(socket, :error, refusal_text(refusal))
+
+  defp saved(socket, {:exit, _reason}),
+    do: put_flash(socket, :error, "Something went wrong, and the blocklist was not saved.")
 
   # Runs in a task. Were the page to crash on the lookup, its last message, and so the values
   # that the text holds, would be logged.
@@ -263,8 +408,20 @@ defmodule BusybodyWeb.SearchLive do
     with {:ok, matches} <- Extractor.Defang.extract(text, @read_timeout) do
       highlights = highlight(text, matches)
       # The surest finding of a value counts.
-      matches = matches |> Enum.sort_by(&unsure?/1) |> Enum.uniq_by(&{&1.type, &1.value})
-      {:ok, highlights, matches, matches |> Enum.reject(&internal?/1) |> lookup()}
+      matches =
+        matches
+        |> Enum.sort_by(&{unsure?(&1), :host_bits in &1.tags})
+        |> Enum.uniq_by(&{&1.type, &1.value})
+
+      public = Enum.reject(matches, &internal?/1)
+
+      {:ok,
+       %{
+         highlights: highlights,
+         matches: matches,
+         found: lookup(public),
+         refusals: Blocklists.refusals(public)
+       }}
     end
   end
 
@@ -299,17 +456,40 @@ defmodule BusybodyWeb.SearchLive do
   defp failure(:crashed), do: "Something went wrong, and this text could not be looked up."
 
   defp clear(socket, summary),
-    do: show(socket, summary, highlight("", []), [], lookup([]))
+    do:
+      show(socket, summary, %{
+        highlights: highlight("", []),
+        matches: [],
+        found: lookup([]),
+        refusals: %{}
+      })
 
-  defp show(socket, summary, highlights, matches, found) do
-    {internal, public} = Enum.split_with(matches, &internal?/1)
+  defp show(socket, summary, result) do
+    {internal, public} = Enum.split_with(result.matches, &internal?/1)
+
+    # The page names a value by its place, so a value that it sends is never saved.
+    places =
+      for {match, place} <- Enum.with_index(public),
+          not is_map_key(result.refusals, {match.type, match.value}),
+          into: %{},
+          do: {{match.type, match.value}, Integer.to_string(place)}
+
+    ticked =
+      for match <- public,
+          not unsure?(match) and :host_bits not in match.tags,
+          place = places[{match.type, match.value}],
+          into: MapSet.new(),
+          do: place
 
     socket
     |> assign(
       summary: summary,
-      highlights: highlights,
+      highlights: result.highlights,
       internal_count: length(internal),
-      found: found
+      found: result.found,
+      refusals: result.refusals,
+      places: places,
+      ticked: ticked
     )
     |> assign(unsure: for(m <- public, unsure?(m), into: MapSet.new(), do: {m.type, m.value}))
     |> stream(:internal, Enum.take(internal, @max_rows), reset: true)
@@ -323,9 +503,9 @@ defmodule BusybodyWeb.SearchLive do
       :ambiguous in match.tags or (match.type in [:domain | @hashes] and match.confidence == :low)
 
   defp load(socket, checked) do
-    %{known: known, missing: missing} = socket.assigns.found
-    type_options = type_options(known, missing)
-    verdict_options = verdict_options(known, missing)
+    %{known: known, covered: covered, missing: missing} = socket.assigns.found
+    type_options = type_options(known, covered ++ missing)
+    verdict_options = verdict_options(known, covered, missing)
 
     {types, verdicts} =
       case checked do
@@ -336,6 +516,11 @@ defmodule BusybodyWeb.SearchLive do
     known =
       Enum.filter(known, fn %{observable: observable} ->
         type_label(observable.type) in types and to_string(observable.verdict) in verdicts
+      end)
+
+    covered =
+      Enum.filter(covered, fn %{match: match, network: network} ->
+        type_label(match.type) in types and to_string(network.verdict) in verdicts
       end)
 
     missing =
@@ -351,21 +536,49 @@ defmodule BusybodyWeb.SearchLive do
 
     groups = %{
       known: known,
+      covered: covered,
       missing: missing,
       unsure_known: unsure_known,
       unsure_missing: unsure_missing
     }
 
+    pasted = for {_group, rows} <- groups, row <- rows, key = pasted(row), do: key
+    refusals = for key <- pasted, refusal = socket.assigns.refusals[key], do: refusal
+
     socket
+    |> assign(shown: pasted)
+    |> assign(left_out: %{count: length(refusals), refusals: Enum.take(refusals, @max_rows)})
+    |> count_chosen()
     |> assign(type_options: type_options, verdict_options: verdict_options)
     |> assign(types: types, verdicts: verdicts)
     |> assign(blocklist_filter: blocklist_filter(types, verdicts))
     |> assign(counts: Map.new(groups, fn {group, rows} -> {group, length(rows)} end))
     |> then(
       &Enum.reduce(groups, &1, fn {group, rows}, socket ->
-        stream(socket, group, Enum.take(rows, @max_rows), reset: true)
+        stream(socket, group, rows |> Enum.take(@max_rows) |> tickable(socket), reset: true)
       end)
     )
+  end
+
+  # The value of a row, if it was pasted. The others are only related to one that was.
+  defp pasted(%{match: match}), do: {match.type, match.value}
+
+  defp pasted(%{observable: observable, relation: :exact}),
+    do: {observable.type, observable.value}
+
+  defp pasted(%{relation: _related}), do: nil
+
+  defp tickable(rows, %{assigns: %{places: places, ticked: ticked}}) do
+    for row <- rows do
+      place = places[pasted(row)]
+      Map.merge(row, %{place: place, ticked: place in ticked})
+    end
+  end
+
+  defp count_chosen(socket), do: assign(socket, chosen: length(chosen(socket)))
+
+  defp chosen(%{assigns: %{shown: shown, places: places, ticked: ticked}}) do
+    for {type, value} = key <- shown, places[key] in ticked, do: %{type: type, value: value}
   end
 
   # The verdicts decide, so the lowest score is 0. Values that are not in our data have no verdict.
@@ -375,14 +588,16 @@ defmodule BusybodyWeb.SearchLive do
     if types != [] and verdicts != [], do: %{types: types, verdicts: verdicts, min_score: 0}
   end
 
-  defp type_options(known, missing) do
-    (Enum.map(known, & &1.observable.type) ++ Enum.map(missing, & &1.match.type))
+  defp type_options(known, others) do
+    (Enum.map(known, & &1.observable.type) ++ Enum.map(others, & &1.match.type))
     |> count_types()
     |> Enum.map(fn {label, count} -> {label, label, count} end)
   end
 
-  defp verdict_options(known, missing) do
-    counts = Enum.frequencies_by(known, & &1.observable.verdict)
+  defp verdict_options(known, covered, missing) do
+    counts =
+      (Enum.map(known, & &1.observable) ++ Enum.map(covered, & &1.network))
+      |> Enum.frequencies_by(& &1.verdict)
 
     known =
       for verdict <- @verdicts,
