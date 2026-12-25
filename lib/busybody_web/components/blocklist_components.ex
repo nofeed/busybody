@@ -5,6 +5,8 @@ defmodule BusybodyWeb.BlocklistComponents do
 
   import BusybodyWeb.IndicatorComponents
 
+  alias Busybody.Extractor
+
   @doc "The filter in one line, such as \"IPv4, CIDR · malicious · score 70+ · not expired\"."
   def filter_summary(blocklist) do
     types = blocklist.types |> Enum.map(&type_label/1) |> Enum.uniq() |> Enum.join(", ")
@@ -37,7 +39,7 @@ defmodule BusybodyWeb.BlocklistComponents do
     do: "#{value} is never blocked, because of “#{name}” on the “Never block” list."
 
   def refusal_text({:host_bits, pasted, network}) do
-    [host, _prefix] = String.split(pasted, "/")
+    {:ok, _type, host, _tags} = Extractor.classify_host(pasted)
     "#{pasted} is one host in #{network}. Enter #{host} or #{network}."
   end
 

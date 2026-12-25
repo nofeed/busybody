@@ -17,6 +17,22 @@ defmodule Busybody.Extractor.DefangTest do
              [{:domain, "evil.zz", 16}, {:ipv4, "8.8.8.8", 26}, {:domain, "dc01.internal", 34}]
   end
 
+  test "on a line of values, a value wins over what defang finds inside it" do
+    for zz <- ["evil.com.zz", "evil[.]com[.]zz"] do
+      assert found(zz) == [{:domain, "evil.com.zz", 0}]
+
+      assert found("#{zz} evil.com") ==
+               [{:domain, "evil.com.zz", 0}, {:domain, "evil.com", byte_size(zz) + 1}]
+    end
+
+    for url <- ["http://evil.zz/a.com", "hxxp://evil[.]zz/a.com"],
+        do: assert(found(url) == [{:url, "http://evil.zz/a.com", 0}])
+  end
+
+  test "a URL with a comma is not cut into the values around the comma" do
+    assert found("http://evil.com/a,8.8.8.8") == [{:url, "http://evil.com/a,8.8.8.8", 0}]
+  end
+
   test "a network written as one of its hosts comes with the host" do
     assert found("on 1.2.3[.]4/24") == [{:ipv4_cidr, "1.2.3.0/24", 3}, {:ipv4, "1.2.3.4", 3}]
     assert found("1.2.3.0/24") == [{:ipv4_cidr, "1.2.3.0/24", 0}]
@@ -50,11 +66,17 @@ defmodule Busybody.Extractor.DefangTest do
     end
   end
 
-  # defang can find a part of a value, as `http://a.com/` in `http://a.com/!`, and that part counts.
+  # The list reader splits at commas.
   @tag :property
-  property "a line that is a value never gives nothing" do
-    check all {_type, raw} <- observable(), raw <- defanged(raw), max_runs: runs(:pure) do
-      assert Extractor.extract(raw) == [] or Extractor.Defang.extract("noise\n#{raw}\n") != []
+  property "a line that is one value gives exactly that value" do
+    check all {_type, raw} <- observable(),
+              raw <- defanged(String.replace(raw, ",", "")),
+              max_runs: runs(:pure) do
+      for value <- Extractor.extract(raw) do
+        assert [match | host] = Extractor.Defang.extract("noise\n#{raw}\n")
+        assert {match.type, match.value, match.raw} == {value.type, value.value, raw}
+        assert length(host) == if(:host_bits in value.tags, do: 1, else: 0)
+      end
     end
   end
 end

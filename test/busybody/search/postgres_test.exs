@@ -64,6 +64,26 @@ defmodule Busybody.Search.PostgresTest do
     assert length(known) == 100
   end
 
+  test "looks up thousands of networks among many addresses in time" do
+    Repo.query!("""
+    INSERT INTO observables (type, value, ip, score, verdict, first_seen, last_seen, expires_at, inserted_at, updated_at)
+    SELECT 'ipv4', host(ip), ip, n % 101, 'unknown', now(), now(), now(), now(), now()
+    FROM (SELECT n, '20.0.0.0'::inet + n::bigint * 199 AS ip FROM generate_series(1, 50000) n) a
+    """)
+
+    Repo.query!("ANALYZE observables")
+    # What a connection does after a few searches.
+    Repo.query!("SET LOCAL plan_cache_mode = force_generic_plan")
+
+    for count <- [500, 8_000] do
+      networks = for n <- 1..count, do: "20.#{div(n, 256)}.#{rem(n, 256)}.0/24"
+      matches = networks |> Enum.join(" ") |> Extractor.extract()
+      {time, %{known: known}} = :timer.tc(fn -> Search.lookup(matches, @now) end, :millisecond)
+      assert length(known) == 100
+      assert time < 3_000
+    end
+  end
+
   test "scores as of now, not as of the last report" do
     ingest(source_fixture(%{confidence: 80}), ipv4: "8.8.8.8")
     [match] = Extractor.extract("8.8.8.8")

@@ -83,28 +83,58 @@ defmodule Busybody.Search.Postgres do
     )
   end
 
+  # Materialized: with the limit in the same query, PostgreSQL reads every stored address.
   defp inside(networks) do
-    Repo.all(
-      from [o, s] in addresses_inside(networks),
-        order_by: [desc: o.score, asc: o.id],
+    found =
+      from [n, o] in addresses_inside(networks),
+        select: %{id: o.id, score: o.score, value: n.value}
+
+    best =
+      from f in "found",
+        order_by: [desc: f.score, asc: f.id],
         limit: @max_inside,
-        select: {o, s.value}
+        select: %{id: f.id, value: f.value}
+
+    from(b in subquery(best),
+      join: o in Observable,
+      on: o.id == b.id,
+      order_by: [desc: o.score, asc: o.id],
+      select: {o, b.value}
     )
+    |> with_cte("found", as: ^found, materialized: true)
+    |> Repo.all()
   end
 
   defp count_inside(networks) do
     Repo.all(
-      from [o, s] in addresses_inside(networks),
-        group_by: s.value,
-        select: {s.value, count(o.id)}
+      from [n, o] in addresses_inside(networks),
+        group_by: n.value,
+        select: {n.value, count(o.id)}
     )
     |> Map.new()
   end
 
+  # A range for the B-tree index, since the GiST index behind `<<` gets about 100 times slower as
+  # addresses are added. The offset keeps this one index search for each network: a reused plan,
+  # which can't know how many networks there are, would compare every address with every network.
   defp addresses_inside(networks) do
-    from o in Observable,
-      join: s in fragment("SELECT unnest(?::text[]) AS value", ^networks),
-      on: fragment("? << ?::inet", o.ip, s.value),
-      where: o.type in [:ipv4, :ipv6]
+    inside =
+      from o in Observable,
+        where: o.type in [:ipv4, :ipv6],
+        where: o.ip > parent_as(:network).first and o.ip <= parent_as(:network).last,
+        offset: 0,
+        select: %{id: o.id, score: o.score}
+
+    from n in fragment(
+           """
+           SELECT value, value::inet AS first,
+                  set_masklen(broadcast(value::inet), CASE family(value::inet) WHEN 4 THEN 32 ELSE 128 END) AS last
+           FROM unnest(?::text[]) AS value
+           """,
+           ^networks
+         ),
+         as: :network,
+         inner_lateral_join: o in subquery(inside),
+         on: true
   end
 end
