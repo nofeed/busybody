@@ -59,7 +59,7 @@ defmodule BusybodyWeb.AllowlistLive do
       <.table :if={!@empty?} id="allowlist" rows={@streams.entries}>
         <:col :let={entry} label="Name">{entry.name}</:col>
         <:col :let={entry} label="Value">
-          <span class="inline-block min-w-48 break-all font-mono">{entry.value}</span>
+          <.indicator_value of={entry} />
         </:col>
         <:col :let={entry} label="Type">{type_label(entry.type)}</:col>
         <:col :let={entry} label="">

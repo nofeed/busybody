@@ -5,6 +5,8 @@ defmodule BusybodyWeb.IndicatorComponents do
 
   import BusybodyWeb.CoreComponents
 
+  alias Busybody.Intel.Normalise
+
   @type_labels %{
     ipv4: "IPv4",
     ipv6: "IPv6",
@@ -21,9 +23,37 @@ defmodule BusybodyWeb.IndicatorComponents do
 
   def type_label(type), do: Map.fetch!(@type_labels, type)
 
-  @doc "The value to show. A malicious URL must not become a link when somebody copies the text."
-  def display_value(%{type: :url, value: "http" <> rest}), do: "hxxp" <> rest
-  def display_value(%{value: value}), do: value
+  @doc "The value to show: defanged, so that no program turns it into a link."
+  def display_value(%{type: type, value: value}), do: Defang.defang(type, value)
+
+  def display_value(value) when is_binary(value) do
+    {:ok, type, _normal, _tags} = Normalise.classify(value)
+    Defang.defang(type, value)
+  end
+
+  attr :of, :map, required: true, doc: "anything with a type and a value"
+
+  def indicator_value(assigns) do
+    ~H"""
+    <span class="inline-block min-w-48 break-all font-mono">{display_value(@of)}</span>
+    <.copy_value of={@of} />
+    """
+  end
+
+  attr :of, :map, required: true, doc: "anything with a type and a value"
+
+  @doc "Copies the plain value."
+  def copy_value(assigns) do
+    ~H"""
+    <button
+      id={"copy-#{@of.type}-#{@of.value}"}
+      type="button"
+      phx-hook="Copy"
+      data-copy={@of.value}
+      class="cursor-pointer text-sm text-blue-700 hover:underline"
+    >Copy</button>
+    """
+  end
 
   def verdict_label(:malicious), do: "Malicious"
   def verdict_label(:suspicious), do: "Suspicious"

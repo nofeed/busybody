@@ -124,7 +124,7 @@ defmodule BusybodyWeb.SearchLive do
             </p>
             <.table id="internal-rows" rows={@streams.internal}>
               <:col :let={match} label="Indicator">
-                <span class="inline-block min-w-48 break-all font-mono">{display_value(match)}</span>
+                <.indicator_value of={match} />
               </:col>
               <:col :let={match} label="Type">{type_label(match.type)}</:col>
             </.table>
@@ -146,6 +146,7 @@ defmodule BusybodyWeb.SearchLive do
           navigate={~p"/indicators/#{row.observable.id}"}
           class="inline-block min-w-48 break-all font-mono text-blue-700 hover:underline"
         >{display_value(row.observable)}</.link>
+        <.copy_value of={row.observable} />
         <div class="text-sm text-gray-500">{note(row)}</div>
       </:col>
       <:col :let={row} label="Verdict">
@@ -178,7 +179,7 @@ defmodule BusybodyWeb.SearchLive do
     ~H"""
     <.table id={@id} rows={@rows}>
       <:col :let={row} label="Indicator">
-        <span class="inline-block min-w-48 break-all font-mono">{display_value(row.match)}</span>
+        <.indicator_value of={row.match} />
       </:col>
       <:col :let={row} label="Type">
         {type_label(row.match.type)}{known_ips(row.known_ips)}
@@ -391,8 +392,8 @@ defmodule BusybodyWeb.SearchLive do
   defp partial([]), do: ""
 
   defp relation(:exact), do: ""
-  defp relation({:contains, value}), do: " · contains #{value}"
-  defp relation({:inside, value}), do: " · inside #{value}"
+  defp relation({:contains, value}), do: " · contains #{display_value(value)}"
+  defp relation({:inside, value}), do: " · inside #{display_value(value)}"
 
   defp known_ips(0), do: ""
   defp known_ips(count), do: " · #{count(count, "known IP")} inside"
