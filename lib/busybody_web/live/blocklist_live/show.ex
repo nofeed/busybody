@@ -182,6 +182,9 @@ defmodule BusybodyWeb.BlocklistLive.Show do
           placeholder={if @live_action == :new, do: "Made from the name if you leave it empty"}
           class="font-mono"
         />
+        <p class="mt-6 text-gray-600">
+          Choose no type and no verdict for a list of only the values you add.
+        </p>
         <div class="my-6 grid gap-6 sm:grid-cols-2">
           <.checkbox_group
             title="Types"

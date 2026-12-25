@@ -11,7 +11,7 @@ defmodule Busybody.Blocklists.Contents do
 
   alias Busybody.Allowlist
   alias Busybody.Blocklists.{Blocklist, Entry}
-  alias Busybody.Intel.{FalsePositive, Observable, SourceReport, TLP}
+  alias Busybody.Intel.{FalsePositive, Normalise, Observable, SourceReport, TLP}
 
   @doc "Selects the type, value, score, last_seen, expires_at and updated_at, each value once."
   @spec query(Blocklist.t(), DateTime.t()) :: Ecto.Query.t()
@@ -65,11 +65,22 @@ defmodule Busybody.Blocklists.Contents do
   end
 
   defp included(blocklist) do
+    min = Normalise.min_prefixes()
+
     from e in Entry,
       as: :item,
       left_join: o in Observable,
       on: o.type == e.type and o.value == e.value,
       where: e.blocklist_id == ^blocklist.id and e.kind == :include,
+      where:
+        is_nil(e.ip) or
+          fragment(
+            "masklen(?) >= CASE family(?) WHEN 4 THEN ?::int ELSE ?::int END",
+            e.ip,
+            e.ip,
+            ^min.ipv4,
+            ^min.ipv6
+          ),
       select: %{
         type: e.type,
         value: e.value,

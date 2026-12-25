@@ -108,13 +108,14 @@ defmodule Busybody.Blocklists do
   Puts values on a blocklist, or keeps them off it, whatever its filter says.
 
   Refuses to include private and reserved addresses, because blocking them would break the network,
-  and values on the allowlist. One refused value refuses them all.
+  networks larger than `Busybody.Intel.Normalise.min_prefixes/0`, and values on the allowlist. One
+  refused value refuses them all.
   """
   @spec put_entries(Scope.t(), Blocklist.t(), :include | :exclude, [
           %{:type => Normalise.type(), :value => String.t(), optional(atom()) => term()}
         ]) ::
           :ok
-          | {:error, {:not_public, value :: String.t()}}
+          | {:error, {:invalid | :not_public | :too_large, value :: String.t()}}
           | {:error, {:allowlisted, value :: String.t(), name :: String.t()}}
           | {:error, {:host_bits, pasted :: String.t(), network :: String.t()}}
   def put_entries(%Scope{} = scope, %Blocklist{} = blocklist, kind, values) do
@@ -126,11 +127,17 @@ defmodule Busybody.Blocklists do
   defp check_entries(:exclude, _values), do: :ok
 
   defp check_entries(:include, values) do
+    bound = Normalise.min_prefixes().ipv4
+
     Enum.find_value(values, :ok, fn %{type: type, value: value} ->
-      case {Normalise.normalise(type, value), Allowlist.covering(type, value)} do
-        {{:ok, _type, _value, []}, nil} -> nil
-        {{:ok, _type, _value, []}, entry} -> {:error, {:allowlisted, value, entry.name}}
-        {{:ok, _type, _value, _tags}, _entry} -> {:error, {:not_public, value}}
+      with {:ok, _type, _value, []} <- Normalise.normalise(type, value),
+           :ok <- Normalise.check_size(type, value, bound),
+           nil <- Allowlist.covering(type, value) do
+        nil
+      else
+        {:ok, _type, _value, _tags} -> {:error, {:not_public, value}}
+        {:error, reason} -> {:error, {reason, value}}
+        %Allowlist.Entry{name: name} -> {:error, {:allowlisted, value, name}}
       end
     end)
   end
