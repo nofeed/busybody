@@ -20,6 +20,9 @@ Choices the phase 1 spec left open. Newest first.
   an unknown top-level domain.
 - **Every value is shown defanged** (implementation), also in titles and messages, with a Copy button
   that gives the plain value. Descriptions and labels are shown as the source wrote them.
+- **Search highlights the pasted text on the server** (implementation), from the byte positions of the
+  matches, so no script handles the text. `Defang.Match.char_range/2` is for highlighting in the
+  browser, and isn't used. Highlighted values are shown defanged; after 1,000 the text is cut.
 - **What search looks up** (implementation). Private, loopback, link-local, documentation, multicast
   and reserved values are "internal, not looked up", URLs with such a host too. A network that only
   overlaps such a range is looked up. Domains that may be file names, and hashes the text doesn't call
