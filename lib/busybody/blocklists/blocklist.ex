@@ -50,6 +50,18 @@ defmodule Busybody.Blocklists.Blocklist do
     |> unique_constraint(:slug)
   end
 
+  @doc "The address of a blocklist, made from its name."
+  @spec slug(String.t()) :: String.t()
+  def slug(name) do
+    name
+    |> String.normalize(:nfd)
+    |> String.downcase()
+    |> String.replace(~r/[^a-z0-9\s-]/u, "")
+    |> String.replace(~r/[\s-]+/, "-")
+    |> String.trim("-")
+    |> String.slice(0, 63)
+  end
+
   defp validate_filter(changeset) do
     case {get_field(changeset, :types), get_field(changeset, :verdicts)} do
       {[], [_ | _]} -> add_error(changeset, :types, "choose at least one")

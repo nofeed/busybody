@@ -59,6 +59,20 @@ defmodule Busybody.Blocklists do
     |> with_token(token)
   end
 
+  @doc "Makes a blocklist that includes `values`, or nothing when one of them is refused."
+  @spec create_with(Scope.t(), map(), [value(), ...]) ::
+          {:ok, Blocklist.t(), token :: String.t()} | {:error, Ecto.Changeset.t() | refusal()}
+  def create_with(%Scope{} = scope, attrs, values) do
+    result =
+      Repo.transact(fn ->
+        with {:ok, blocklist, token} <- create(scope, attrs),
+             :ok <- put_entries(scope, blocklist, :include, values),
+             do: {:ok, {blocklist, token}}
+      end)
+
+    with {:ok, {blocklist, token}} <- result, do: {:ok, blocklist, token}
+  end
+
   @spec update(Scope.t(), Blocklist.t(), map()) ::
           {:ok, Blocklist.t()} | {:error, Ecto.Changeset.t()}
   def update(%Scope{} = scope, %Blocklist{} = blocklist, attrs),

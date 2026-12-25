@@ -39,26 +39,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
         </:actions>
       </.header>
 
-      <section
-        :if={@token}
-        id="new-token"
-        class="mb-8 rounded-xl border border-blue-200 bg-blue-50 p-6"
-      >
-        <h2 class="text-lg font-semibold">Copy this address now</h2>
-        <p class="mt-1 text-gray-700">
-          It holds the secret token of the blocklist, which is not shown again. Give it to your firewall.
-        </p>
-        <div class="mt-4 flex flex-wrap items-center gap-3">
-          <code id="token-url" class="break-all rounded bg-white px-3 py-2 font-mono text-sm">{feed_url(
-            @blocklist,
-            :txt,
-            %{token: @token}
-          )}</code>
-          <.copy_button id="copy-token-url" text={feed_url(@blocklist, :txt, %{token: @token})}>
-            Copy URL
-          </.copy_button>
-        </div>
-      </section>
+      <.new_token :if={@token} blocklist={@blocklist} token={@token} />
 
       <div class="grid gap-6 lg:grid-cols-2">
         <section class="rounded-xl border border-gray-200 bg-white p-6">
@@ -336,7 +317,8 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   end
 
   defp save(socket, :new, params) do
-    params = Map.update(params, "slug", "", &if(&1 == "", do: slug(params["name"]), else: &1))
+    params =
+      Map.update(params, "slug", "", &if(&1 == "", do: Blocklist.slug(params["name"]), else: &1))
 
     case Blocklists.create(socket.assigns.current_scope, params) do
       {:ok, blocklist, token} ->
@@ -358,16 +340,6 @@ defmodule BusybodyWeb.BlocklistLive.Show do
     socket
     |> put_flash(:error, "Somebody else has deleted this blocklist.")
     |> push_navigate(to: ~p"/blocklists")
-  end
-
-  defp slug(name) do
-    name
-    |> String.normalize(:nfd)
-    |> String.downcase()
-    |> String.replace(~r/[^a-z0-9\s-]/u, "")
-    |> String.replace(~r/[\s-]+/, "-")
-    |> String.trim("-")
-    |> String.slice(0, 63)
   end
 
   defp split_labels(%{"labels" => labels} = params),

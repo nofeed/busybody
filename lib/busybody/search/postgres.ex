@@ -12,7 +12,7 @@ defmodule Busybody.Search.Postgres do
   @max_inside 100
 
   @impl true
-  def lookup([], _now), do: %{known: [], missing: []}
+  def lookup([], _now), do: %{known: [], covered: [], missing: []}
 
   def lookup(matches, now) do
     networks =
@@ -23,9 +23,11 @@ defmodule Busybody.Search.Postgres do
     exact = exact(matches)
     around = around(addresses ++ networks)
     known_ips = count_inside(networks)
+    known = known(matches, exact, around, inside(networks), known_ips, now)
 
     %{
-      known: known(matches, exact, around, inside(networks), known_ips, now),
+      known: known,
+      covered: covered(matches, exact, around, known),
       missing: missing(matches, exact, around, known_ips)
     }
   end
@@ -50,6 +52,17 @@ defmodule Busybody.Search.Postgres do
         known_ips: Map.get(known_ips, observable.value, 0)
       }
     end)
+  end
+
+  # `around` has the networks with the highest scores first.
+  defp covered(matches, exact, around, known) do
+    networks = Map.new(known, &{&1.observable.id, &1.observable})
+    around = around |> Enum.reverse() |> Map.new(fn {network, value} -> {value, network.id} end)
+
+    for %{type: type, value: value} = match <- matches,
+        not is_map_key(exact, {type, value}),
+        id = around[value],
+        do: %{match: match, network: Map.fetch!(networks, id)}
   end
 
   defp missing(matches, exact, around, known_ips) do
