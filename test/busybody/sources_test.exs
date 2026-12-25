@@ -110,6 +110,41 @@ defmodule Busybody.SourcesTest do
     for ip <- ["8.8.8.8", "9.9.9.9", "1.1.1.1"], do: assert(observable(ip))
   end
 
+  describe "the comments above the first value of a list" do
+    defp header(text) do
+      source = list("ipv4")
+      respond(text)
+      Sources.fetch(source, @now)
+      Sources.get(source.id).cursor
+    end
+
+    test "are kept, and those after it are not" do
+      assert header(
+               "; List 2026/12/18 - (c) 2026 Owner\r\n\n## Expires: soon\n8.8.8.8 ; a\n; EOF"
+             ) ==
+               %{"header" => ["List 2026/12/18 - (c) 2026 Owner", "Expires: soon"]}
+
+      assert header("8.8.8.8\n; EOF\n") == %{"header" => []}
+    end
+
+    test "are cut, and dropped when PostgreSQL can't store them" do
+      lines = ["caf\xE9", "nul\0", String.duplicate("é", 300)] ++ Enum.map(1..20, &"line #{&1}")
+      %{"header" => header} = header(Enum.map_join(lines, "\n", &"# #{&1}") <> "\n8.8.8.8\n")
+
+      assert header == [String.duplicate("é", 200) | Enum.map(1..9, &"line #{&1}")]
+    end
+
+    test "stay as they were when a later fetch breaks off" do
+      source = list("ipv4")
+      respond("; first\n8.8.8.8\n")
+      Sources.fetch(source, @now)
+
+      Req.Test.stub(HTTP, &Req.Test.transport_error(&1, :closed))
+      assert %{status: :failed} = Sources.fetch(Sources.get(source.id), @now)
+      assert Sources.get(source.id).cursor == %{"header" => ["first"]}
+    end
+  end
+
   test "a list with a broken line keeps the others" do
     respond("8.8.8.8\n\xFF\xFE\n9.9.9.9 # caf\xE9\n")
     assert %{status: :ok, new: 2, rejected: 1} = Sources.fetch(list("ipv4"), @now)

@@ -20,6 +20,22 @@ defmodule BusybodyWeb.SourceLive.Show do
         </:actions>
       </.header>
 
+      <section
+        :if={Source.host(@source.config["url"]) == "www.spamhaus.org"}
+        id="credit"
+        class="mb-4 rounded-xl border border-gray-200 bg-white p-5"
+      >
+        <p>
+          This list is from <a
+            href="https://www.spamhaus.org/blocklists/do-not-route-or-peer/"
+            class="text-blue-700 hover:underline"
+          >The Spamhaus Project</a>.
+        </p>
+        <p :for={line <- (@source.cursor || %{})["header"] || []} class="mt-1 text-sm text-gray-600">
+          {line}
+        </p>
+      </section>
+
       <p :if={@runs == []} id="no-runs" class="text-gray-600">It has not run yet.</p>
 
       <section
