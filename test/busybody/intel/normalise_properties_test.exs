@@ -14,6 +14,7 @@ defmodule Busybody.Intel.NormalisePropertiesTest do
     check all {type, raw} <- observable(), max_runs: runs(:pure) do
       with {:ok, type, normal, tags} <- Normalise.normalise(type, raw) do
         assert Normalise.normalise(type, normal) == {:ok, type, normal, tags -- [:host_bits]}
+        refute normal =~ ~r/\s/u
       end
     end
   end

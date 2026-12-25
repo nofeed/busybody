@@ -93,6 +93,8 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       |> form("#search-form", search: %{paste: "8.8.8.8 9.9.9.9 other.com"})
       |> render_submit()
 
+      render_async(search, 5_000)
+
       {:ok, view, _html} =
         search |> element("#save-as-blocklist") |> render_click() |> follow_redirect(conn)
 
