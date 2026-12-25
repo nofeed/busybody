@@ -14,12 +14,12 @@ defmodule Busybody.Extractor.Simple do
     |> String.replace_invalid()
     |> String.split(~r/[\s,]+/u, trim: true)
     |> Enum.flat_map(&match/1)
-    |> Enum.uniq_by(&{&1.type, &1.value})
+    |> Enum.uniq_by(&{&1.type, &1.value, &1.tags})
   end
 
   defp match(raw) do
     case raw |> refang() |> Normalise.classify() do
-      {:ok, type, value, _tags} -> [%{type: type, value: value, raw: raw}]
+      {:ok, type, value, tags} -> [%{type: type, value: value, raw: raw, tags: tags}]
       {:error, :invalid} -> []
     end
   end

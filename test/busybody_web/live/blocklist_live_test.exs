@@ -131,6 +131,15 @@ defmodule BusybodyWeb.BlocklistLiveTest do
 
       add.("192.168.1.1", "include")
       assert has_element?(view, "#flash-error", "192.168.1.1 is private")
+
+      add.("1.2.3[.]4/24", "include")
+
+      assert has_element?(
+               view,
+               "#flash-error",
+               "1.2.3.4/24 is one host in 1.2.3.0/24. Enter 1.2.3.4 or 1.2.3.0/24."
+             )
+
       add.("hello", "include")
       assert has_element?(view, "#flash-error", "No indicator found")
 
