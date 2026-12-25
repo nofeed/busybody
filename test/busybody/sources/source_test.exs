@@ -135,6 +135,9 @@ defmodule Busybody.Sources.SourceTest do
             "lists.example/a.txt",
             "ftp://lists.example/a.txt",
             "file:///etc/passwd",
+            "https:evil.com",
+            "https://",
+            "https:///a.txt",
             "//a.b"
           ] do
         changeset = Source.changeset(source, form(source, %{"url" => url}))

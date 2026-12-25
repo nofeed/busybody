@@ -32,6 +32,9 @@ defmodule BusybodyWeb.SourceLive.Show do
           <span class="font-semibold">{run_status(run)}</span>
         </div>
         <p :if={run.error} class="mt-2 text-red-700">{run_failure(@source, run.error)}</p>
+        <p :if={run.status == :ok and FetchRun.all_rejected?(run)} class="mt-2 text-gray-700">
+          Nothing was stored: every record was rejected.
+        </p>
         <dl class="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-6">
           <div :for={{label, count} <- counts(run)}>
             <dt class="text-sm text-gray-600">{label}</dt>

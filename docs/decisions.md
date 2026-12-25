@@ -32,8 +32,12 @@ Choices the phase 1 spec left open. Newest first.
   group shows its first 1,000 rows with the full total; "these N values" means all of them.
 - **The page of Spamhaus DROP shows its credit**, and the date and copyright lines of the list. The
   plain-text feeds don't change.
-- **A run says why it rejected values**, with counts and no values. A run that read records and
-  rejected every one has failed: "no record could be read". It is retried like any failed run.
+- **A run says why it rejected values**, with counts and no values. A run that read no
+  record has failed, and is retried: every one was not valid, of an unknown shape, rejected by stix, or
+  had a NUL character. If some could be read and none was wanted (not public, one host's network, too
+  large), the run is fine, and the Sources page says that nothing was stored, and why.
+- **An include is at most a /16 in IPv4 and a /32 in IPv6**, also when typed by hand. A stored entry
+  that is larger is never served.
 - **"These N values"** leaves out values on the "Never block" list and networks larger than the
   bounds, and names them with the reason before saving. N is counted on the server from the search
   result, and the ticked values are identified by their place in it. Every value is checked again

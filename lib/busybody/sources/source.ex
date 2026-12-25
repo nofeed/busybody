@@ -81,8 +81,8 @@ defmodule Busybody.Sources.Source do
       !config["url"] ->
         add_error(changeset, :config, "#{field.label}: required")
 
-      scheme not in ["https", "http"] ->
-        add_error(changeset, :config, "#{field.label}: must start with https://")
+      scheme not in ["https", "http"] or host(config["url"]) in [nil, ""] ->
+        add_error(changeset, :config, "#{field.label}: must start with https:// and a host")
 
       scheme == "http" and !config["allow_http"] ->
         add_error(changeset, :config, "#{field.label}: plain http is not allowed for this source")
