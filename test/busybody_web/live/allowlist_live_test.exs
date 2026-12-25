@@ -27,6 +27,19 @@ defmodule BusybodyWeb.AllowlistLiveTest do
       assert has_element?(view, "#no-entries")
     end
 
+    test "takes domains with an unknown top-level domain", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/allowlist")
+
+      for text <- ["evil.zz dc01.internal", "evil[.]zz dc01[.]internal"] do
+        add(view, text, "Our office")
+        assert has_element?(view, "#allowlist tr", "evil.zz")
+        assert has_element?(view, "#allowlist tr", "dc01.internal")
+
+        for _ <- 1..2, do: view |> element("#allowlist tr:first-child button") |> render_click()
+        assert has_element?(view, "#no-entries")
+      end
+    end
+
     test "says what is wrong", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/allowlist")
       add(view, "nothing here", "Our office")
@@ -34,6 +47,8 @@ defmodule BusybodyWeb.AllowlistLiveTest do
       add(view, "45.9.148.1", " ")
       assert has_element?(view, "#flash-error", "Give it a name")
       add(view, "1.2.3.4/24", "Our office")
+      assert has_element?(view, "#flash-error", "Enter 1.2.3.4 or 1.2.3.0/24.")
+      add(view, "::ffff:1.2.3.4/120", "Our office")
       assert has_element?(view, "#flash-error", "Enter 1.2.3.4 or 1.2.3.0/24.")
       assert has_element?(view, "#no-entries")
     end

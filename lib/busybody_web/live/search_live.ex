@@ -54,7 +54,7 @@ defmodule BusybodyWeb.SearchLive do
       <p :if={@summary} id="search-summary" class="mt-2 text-gray-600">{@summary}</p>
 
       <div
-        :if={@matches != [] or @internal_count > 0}
+        :if={@type_options != [] or @internal_count > 0}
         class="mt-8 grid gap-8 lg:grid-cols-[14rem_1fr]"
       >
         <form id="search-filters" phx-change="filter" class="space-y-6">
@@ -110,7 +110,7 @@ defmodule BusybodyWeb.SearchLive do
           </details>
 
           <p
-            :if={@counts |> Map.values() |> Enum.sum() == 0 and @matches != []}
+            :if={@counts |> Map.values() |> Enum.sum() == 0 and @type_options != []}
             id="all-hidden"
             class="text-gray-600"
           >
@@ -239,7 +239,7 @@ defmodule BusybodyWeb.SearchLive do
 
   def handle_event("filter", params, socket) do
     checked = {Map.get(params, "types", []), Map.get(params, "verdicts", [])}
-    {:noreply, load(socket, lookup(socket.assigns.matches), checked)}
+    {:noreply, load(socket, checked)}
   end
 
   @impl true
@@ -273,9 +273,10 @@ defmodule BusybodyWeb.SearchLive do
     {internal, public} = Enum.split_with(matches, &internal?/1)
 
     socket
-    |> assign(summary: summary, matches: public, internal_count: length(internal))
+    |> assign(summary: summary, internal_count: length(internal), found: found)
+    |> assign(unsure: for(m <- public, unsure?(m), into: MapSet.new(), do: {m.type, m.value}))
     |> stream(:internal, Enum.take(internal, @max_rows), reset: true)
-    |> load(found, :all)
+    |> load(:all)
   end
 
   defp internal?(match), do: Normalise.internal?(match.tags)
@@ -283,7 +284,8 @@ defmodule BusybodyWeb.SearchLive do
   defp unsure?(match),
     do: :ambiguous in match.tags or (match.type in @hashes and match.confidence == :low)
 
-  defp load(socket, %{known: known, missing: missing}, checked) do
+  defp load(socket, checked) do
+    %{known: known, missing: missing} = socket.assigns.found
     type_options = type_options(known, missing)
     verdict_options = verdict_options(known, missing)
 
@@ -301,14 +303,11 @@ defmodule BusybodyWeb.SearchLive do
     missing =
       Enum.filter(missing, &(type_label(&1.match.type) in types and "missing" in verdicts))
 
-    unsure =
-      for match <- socket.assigns.matches,
-          unsure?(match),
-          into: MapSet.new(),
-          do: {match.type, match.value}
-
     {unsure_known, known} =
-      Enum.split_with(known, &({&1.observable.type, &1.observable.value} in unsure))
+      Enum.split_with(
+        known,
+        &({&1.observable.type, &1.observable.value} in socket.assigns.unsure)
+      )
 
     {unsure_missing, missing} = Enum.split_with(missing, &unsure?(&1.match))
 

@@ -13,9 +13,11 @@ Choices the phase 1 spec left open. Newest first.
 - **Two readers of pasted text.** Blocklist and "Never block" fields hold lists of values: split on
   spaces, commas and lines, then `Defang.refang/1` and `Normalise.classify/1`. Search reads the whole
   text with `Defang.extract/2`, plus the list reader on lines where every token is a value by itself,
-  adding only tokens that overlap no match of defang. So `evil.zz` and `dc01.internal` are found
-  alone or in a list, and "see foo.zz" in a sentence is not. After 1a, defang could return
-  standalone domains with an unknown top-level domain itself.
+  where a whole token wins over what defang finds inside it: `evil.com.zz` is not `evil.com`. So
+  `evil.zz` and `dc01.internal` are found alone or in a list, and "see foo.zz" in a sentence is not.
+  After 1a, defang could return standalone domains with an unknown top-level domain itself. In running
+  text it still finds `evil.com` inside `evil.com.zz`, and `a.com` in the path of a URL whose host has
+  an unknown top-level domain.
 - **What search looks up** (implementation). Private, loopback, link-local, documentation, multicast
   and reserved values are "internal, not looked up", URLs with such a host too. A network that only
   overlaps such a range is looked up. Domains that may be file names, and hashes the text doesn't call
