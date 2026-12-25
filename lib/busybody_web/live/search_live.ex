@@ -415,24 +415,25 @@ defmodule BusybodyWeb.SearchLive do
   # Runs in a task. Were the page to crash on the lookup, its last message, and so the values
   # that the text holds, would be logged.
   defp read(text) do
-    with {:ok, matches} <- Extractor.Defang.extract(text, @read_timeout) do
-      highlights = highlight(text, matches)
-      # The surest finding of a value counts.
-      matches =
-        matches
-        |> Enum.sort_by(&{unsure?(&1), :host_bits in &1.tags})
-        |> Enum.uniq_by(&{&1.type, &1.value})
+    with {:ok, matches} <- Extractor.Defang.extract(text, @read_timeout),
+         do: PrivateTask.run("Looking up a pasted text", fn -> result(text, matches) end)
+  end
 
-      public = Enum.reject(matches, &internal?/1)
+  defp result(text, found) do
+    # The surest finding of a value counts.
+    matches =
+      found
+      |> Enum.sort_by(&{unsure?(&1), :host_bits in &1.tags})
+      |> Enum.uniq_by(&{&1.type, &1.value})
 
-      {:ok,
-       %{
-         highlights: highlights,
-         matches: matches,
-         found: lookup(public),
-         refusals: Blocklists.refusals(public)
-       }}
-    end
+    public = Enum.reject(matches, &internal?/1)
+
+    %{
+      highlights: highlight(text, found),
+      matches: matches,
+      found: lookup(public),
+      refusals: Blocklists.refusals(public)
+    }
   end
 
   # The text up to the last value shown, or all of it when every value is.

@@ -303,7 +303,7 @@ defmodule BusybodyWeb.SearchLiveTest do
           assert has_element?(view, "#save-form button:not([disabled])")
         end)
 
-      assert log =~ "Saving a blocklist raised Postgrex.Error"
+      assert log =~ "Saving a blocklist raised Postgrex.Error, check_violation"
       refute log =~ "private words"
       refute log =~ "example.com"
       assert Blocklists.list(scope) == []
@@ -535,30 +535,28 @@ defmodule BusybodyWeb.SearchLiveTest do
       {:ok, view, _html} = live(conn, ~p"/")
       allow(Search, self(), view.pid)
 
-      test = self()
-
-      stub(Search, :lookup, fn
-        [], _now ->
-          %{known: [], covered: [], missing: []}
-
-        _matches, _now ->
-          send(test, {:task, self()})
-          raise DBConnection.ConnectionError, "the database is down"
-      end)
-
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          search(view, "private words secret.example.com")
-          # The page hears of the crash before the task logs it.
-          assert_receive {:task, task}
-          ref = Process.monitor(task)
-          assert_receive {:DOWN, ^ref, :process, ^task, _reason}
+      for {fail, logged} <- [
+            {fn -> raise DBConnection.ConnectionError, "no database for secret.example.com" end,
+             "DBConnection.ConnectionError"},
+            {fn -> Repo.query!("SELECT 'secret.example.com'::inet") end,
+             "Postgrex.Error, invalid_text_representation"}
+          ] do
+        stub(Search, :lookup, fn
+          [], _now -> %{known: [], covered: [], missing: []}
+          _matches, _now -> fail.()
         end)
 
-      assert has_element?(view, "#flash-error", "could not be looked up")
-      assert log =~ "the database is down"
-      refute log =~ "private words"
-      refute log =~ "secret"
+        log =
+          ExUnit.CaptureLog.capture_log(fn ->
+            search(view, "private words secret.example.com")
+          end)
+
+        assert has_element?(view, "#flash-error", "could not be looked up")
+        refute has_element?(view, "#search-filters")
+        assert log =~ "Looking up a pasted text raised #{logged}"
+        refute log =~ "private words"
+        refute log =~ "secret"
+      end
     end
 
     test "a new search stops the one before", %{conn: conn} do
