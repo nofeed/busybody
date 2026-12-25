@@ -53,6 +53,11 @@ defmodule BusybodyWeb.SearchLive do
 
       <p :if={@summary} id="search-summary" class="mt-2 text-gray-600">{@summary}</p>
 
+      <section :if={@highlights.count > 0} id="pasted" class="mt-8">
+        <.section_title count={@highlights.count}>In your text</.section_title>
+        <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-gray-200 bg-white p-3 font-mono text-sm"><%= for {before, value} <- @highlights.places do %>{before}<mark class="rounded bg-amber-200">{value}</mark><% end %>{@highlights.rest}</pre>
+      </section>
+
       <div
         :if={@type_options != [] or @internal_count > 0}
         class="mt-8 grid gap-8 lg:grid-cols-[14rem_1fr]"
@@ -220,7 +225,7 @@ defmodule BusybodyWeb.SearchLive do
      |> stream_configure(:unsure_missing, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
      |> stream_configure(:internal, dom_id: &"internal-#{&1.type}-#{&1.value}")
      |> assign(form: to_form(%{"paste" => ""}, as: "search"))
-     |> show(nil, [], lookup([]))}
+     |> clear(nil)}
   end
 
   @impl true
@@ -232,7 +237,7 @@ defmodule BusybodyWeb.SearchLive do
        socket
        |> clear_flash()
        |> assign(form: to_form(%{"paste" => text}, as: "search"))
-       |> show("Looking up…", [], lookup([]))
+       |> clear("Looking up…")
        |> cancel_async(:read)
        |> start_async(:read, fn -> read(text) end)}
     end
@@ -244,9 +249,9 @@ defmodule BusybodyWeb.SearchLive do
   end
 
   @impl true
-  def handle_async(:read, {:ok, {:ok, matches, found}}, socket) do
+  def handle_async(:read, {:ok, {:ok, highlights, matches, found}}, socket) do
     summary = summary(socket.assigns.form.params["paste"], matches)
-    {:noreply, show(socket, summary, matches, found)}
+    {:noreply, show(socket, summary, highlights, matches, found)}
   end
 
   def handle_async(:read, {:ok, {:error, reason}}, socket), do: {:noreply, fail(socket, reason)}
@@ -256,25 +261,56 @@ defmodule BusybodyWeb.SearchLive do
   # that the text holds, would be logged.
   defp read(text) do
     with {:ok, matches} <- Extractor.Defang.extract(text, @read_timeout) do
+      highlights = highlight(text, matches)
       # The surest finding of a value counts.
       matches = matches |> Enum.sort_by(&unsure?/1) |> Enum.uniq_by(&{&1.type, &1.value})
-      {:ok, matches, matches |> Enum.reject(&internal?/1) |> lookup()}
+      {:ok, highlights, matches, matches |> Enum.reject(&internal?/1) |> lookup()}
     end
+  end
+
+  # The text up to the last value shown, or all of it when every value is.
+  defp highlight(text, matches) do
+    # A network written as one of its hosts gives two matches in one place.
+    places = Enum.uniq_by(matches, & &1.start)
+
+    {shown, position} =
+      places
+      |> Enum.take(@max_rows)
+      |> Enum.map_reduce(0, fn match, position ->
+        before = binary_part(text, position, match.start - position)
+        value = display_value(%{type: match.type, value: match.raw})
+        {{before, value}, match.start + match.length}
+      end)
+
+    count = length(places)
+
+    rest =
+      if count > @max_rows, do: "…", else: binary_part(text, position, byte_size(text) - position)
+
+    %{count: count, places: shown, rest: rest}
   end
 
   defp lookup(matches), do: Search.lookup(matches, DateTime.utc_now())
 
   defp fail(socket, reason),
-    do: socket |> show(nil, [], lookup([])) |> put_flash(:error, failure(reason))
+    do: socket |> clear(nil) |> put_flash(:error, failure(reason))
 
   defp failure(:timeout), do: "This text took too long to read. Paste a smaller part."
   defp failure(:crashed), do: "Something went wrong, and this text could not be looked up."
 
-  defp show(socket, summary, matches, found) do
+  defp clear(socket, summary),
+    do: show(socket, summary, highlight("", []), [], lookup([]))
+
+  defp show(socket, summary, highlights, matches, found) do
     {internal, public} = Enum.split_with(matches, &internal?/1)
 
     socket
-    |> assign(summary: summary, internal_count: length(internal), found: found)
+    |> assign(
+      summary: summary,
+      highlights: highlights,
+      internal_count: length(internal),
+      found: found
+    )
     |> assign(unsure: for(m <- public, unsure?(m), into: MapSet.new(), do: {m.type, m.value}))
     |> stream(:internal, Enum.take(internal, @max_rows), reset: true)
     |> load(:all)

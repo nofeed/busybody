@@ -93,6 +93,27 @@ defmodule Busybody.Sources.TaxiiTest do
   @last "2026-12-22T11:00:00.123456Z"
 
   @tag :capture_log
+  test "stores networks from patterns, unless they are too large" do
+    serve([
+      page([
+        indicator(
+          "6bd7a6c4-e9a6-4bd7-8a3b-1b3c2f2d0b01",
+          "[ipv4-addr:value ISSUBSET '45.9.148.0/24' OR ipv6-addr:value ISSUBSET '2a00:1450::/32']"
+        ),
+        indicator(
+          "6bd7a6c4-e9a6-4bd7-8a3b-1b3c2f2d0b02",
+          "[ipv4-addr:value ISSUBSET '45.0.0.0/8']"
+        )
+      ])
+    ])
+
+    assert %{status: :ok, new: 2, rejected: 1, skipped: 0} = Sources.fetch(taxii(), @now)
+
+    assert Repo.all(from o in Observable, order_by: o.type, select: {o.type, o.value}) ==
+             [{:ipv4_cidr, "45.9.148.0/24"}, {:ipv6_cidr, "2a00:1450::/32"}]
+  end
+
+  @tag :capture_log
   test "maps indicators and observables, and keeps what it cannot map" do
     serve([
       page(

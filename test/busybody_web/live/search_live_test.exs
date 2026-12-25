@@ -119,6 +119,51 @@ defmodule BusybodyWeb.SearchLiveTest do
       end
     end
 
+    test "highlights every value in the pasted text, defanged", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      refute has_element?(view, "#pasted")
+
+      search(view, "🚨 <b>evil.com</b>, evil[.]com\nand 45.1.2.3/20 from 10.0.0.1 été")
+
+      pasted = view |> element("#pasted pre") |> render() |> LazyHTML.from_fragment()
+
+      assert LazyHTML.text(pasted) ==
+               "🚨 <b>evil[.]com</b>, evil[.]com\nand 45[.]1[.]2[.]3/20 from 10[.]0[.]0[.]1 été"
+
+      assert pasted |> LazyHTML.query("mark") |> Enum.map(&LazyHTML.text/1) ==
+               ["evil[.]com", "evil[.]com", "45[.]1[.]2[.]3/20", "10[.]0[.]0[.]1"]
+
+      search(view, "nothing here")
+      refute has_element?(view, "#pasted")
+    end
+
+    test "highlights names under unknown top-level domains where the text has them", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      search(
+        view,
+        "é see evil[.]zz and foo.zz now\nevil.com.zz,  8.8.8.8\nat http://evil.com.zz/a."
+      )
+
+      pasted = view |> element("#pasted pre") |> render() |> LazyHTML.from_fragment()
+
+      assert LazyHTML.text(pasted) ==
+               "é see evil[.]zz and foo.zz now\nevil[.]com[.]zz,  8[.]8[.]8[.]8\n" <>
+                 "at hxxp://evil[.]com[.]zz/a."
+
+      assert pasted |> LazyHTML.query("mark") |> Enum.map(&LazyHTML.text/1) ==
+               ["evil[.]zz", "evil[.]com[.]zz", "8[.]8[.]8[.]8", "hxxp://evil[.]com[.]zz/a"]
+    end
+
+    test "highlights the first 1,000 values, and counts all", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, Enum.map_join(1..1_001, " ", &"v#{&1}.example.com"))
+
+      assert has_element?(view, "#pasted", "Showing the first 1000 of 1001.")
+      assert has_element?(view, "#pasted mark", "v1000[.]example[.]com")
+      refute has_element?(view, "#pasted", "v1001")
+    end
+
     test "filters by type and verdict", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, "8.8.8.8 evil.com other.com")
