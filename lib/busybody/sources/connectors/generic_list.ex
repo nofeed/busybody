@@ -2,7 +2,7 @@ defmodule Busybody.Sources.Connectors.GenericList do
   @moduledoc """
   A text file with one indicator per line. `#` and `;` start a comment.
 
-  The file is read as it downloads. A gzip or zip file is refused, not read as lines of junk.
+  The file is read as it downloads. A compressed file is refused, not read as lines of junk.
   """
 
   @behaviour Busybody.Sources.Connector
@@ -11,8 +11,14 @@ defmodule Busybody.Sources.Connectors.GenericList do
   alias Busybody.Sources.{Connector, HTTP, RefusedError}
 
   @max_line 4_096
-  # How a gzip and a zip file start.
-  @compressed [<<0x1F, 0x8B>>, <<"PK", 3, 4>>]
+  # How gzip, zip, bzip2, xz and zstd files start.
+  @compressed [
+    <<0x1F, 0x8B>>,
+    <<"PK", 3, 4>>,
+    "BZh",
+    <<0xFD, "7zXZ", 0>>,
+    <<0x28, 0xB5, 0x2F, 0xFD>>
+  ]
 
   @impl true
   def kind, do: "List"
@@ -61,6 +67,7 @@ defmodule Busybody.Sources.Connectors.GenericList do
         {lines, [rest]} = (rest <> chunk) |> String.split("\n") |> Enum.split(-1)
         {lines, binary_slice(rest, 0, @max_line)}
     end)
+    |> Stream.reject(&(String.trim(&1) == ""))
     |> Stream.with_index(fn line, index ->
       if index == 0 and String.starts_with?(line, @compressed),
         do: raise(RefusedError, reason: :compressed_file),
