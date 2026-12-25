@@ -12,12 +12,10 @@ Choices the phase 1 spec left open. Newest first.
   is ticked and the network isn't. Ticking the network is a clear choice, so it may be saved.
 - **Two readers of pasted text.** Blocklist and "Never block" fields hold lists of values: split on
   spaces, commas and lines, then `Defang.refang/1` and `Normalise.classify/1`. Search reads the whole
-  text with `Defang.extract/2`, plus the list reader on lines where every token is a value by itself,
-  where a whole token wins over what defang finds inside it: `evil.com.zz` is not `evil.com`. So
-  `evil.zz` and `dc01.internal` are found alone or in a list, and "see foo.zz" in a sentence is not.
-  After 1a, defang could return standalone domains with an unknown top-level domain itself. In running
-  text it still finds `evil.com` inside `evil.com.zz`, and `a.com` in the path of a URL whose host has
-  an unknown top-level domain.
+  text with `Defang.extract/2` and `lists: true`, which reads a line where every word is a value as a
+  list, so `evil.zz` and `dc01.internal` are found alone or in a list, and "see foo.zz" in a sentence
+  is not. In running text `evil.com.zz` still gives `evil.com`, with low confidence, which goes under
+  "Maybe not indicators".
 - **Every value is shown defanged** (implementation), also in titles and messages, with a Copy button
   that gives the plain value. Descriptions and labels are shown as the source wrote them.
 - **Search highlights the pasted text on the server** (implementation), from the byte positions of the

@@ -137,6 +137,24 @@ defmodule BusybodyWeb.SearchLiveTest do
       refute has_element?(view, "#pasted")
     end
 
+    test "highlights names under unknown top-level domains where the text has them", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      search(
+        view,
+        "é see evil[.]zz and foo.zz now\nevil.com.zz,  8.8.8.8\nat http://evil.com.zz/a."
+      )
+
+      pasted = view |> element("#pasted pre") |> render() |> LazyHTML.from_fragment()
+
+      assert LazyHTML.text(pasted) ==
+               "é see evil[.]zz and foo.zz now\nevil[.]com[.]zz,  8[.]8[.]8[.]8\n" <>
+                 "at hxxp://evil[.]com[.]zz/a."
+
+      assert pasted |> LazyHTML.query("mark") |> Enum.map(&LazyHTML.text/1) ==
+               ["evil[.]zz", "evil[.]com[.]zz", "8[.]8[.]8[.]8", "hxxp://evil[.]com[.]zz/a"]
+    end
+
     test "highlights the first 1,000 values, and counts all", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, Enum.map_join(1..1_001, " ", &"v#{&1}.example.com"))
@@ -267,6 +285,17 @@ defmodule BusybodyWeb.SearchLiveTest do
       assert has_element?(view, "#missing-rows tr", labelled)
       refute has_element?(view, "#unsure tr", labelled)
       refute has_element?(view, "#missing-rows tr", bare)
+    end
+
+    test "keeps a domain cut from a longer name apart", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "see evil.com.zz now")
+      assert has_element?(view, "#unsure-known-rows tr", "evil[.]com")
+      refute has_element?(view, "#known")
+
+      search(view, "see evil.com.zz now, and evil.com")
+      assert has_element?(view, "#known-rows tr", "evil[.]com")
+      refute has_element?(view, "#unsure")
     end
 
     test "looks up a network written as one of its hosts, and the host", %{conn: conn} do
