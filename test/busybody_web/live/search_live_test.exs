@@ -242,6 +242,17 @@ defmodule BusybodyWeb.SearchLiveTest do
       refute has_element?(view, "#missing-rows tr", bare)
     end
 
+    test "keeps a domain cut from a longer name apart", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "see evil.com.zz now")
+      assert has_element?(view, "#unsure-known-rows tr", "evil[.]com")
+      refute has_element?(view, "#known")
+
+      search(view, "see evil.com.zz now, and evil.com")
+      assert has_element?(view, "#known-rows tr", "evil[.]com")
+      refute has_element?(view, "#unsure")
+    end
+
     test "looks up a network written as one of its hosts, and the host", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, "8.8.8[.]8/24 and 10.1.2.3/8")
