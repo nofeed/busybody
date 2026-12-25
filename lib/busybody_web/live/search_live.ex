@@ -319,7 +319,8 @@ defmodule BusybodyWeb.SearchLive do
   defp internal?(match), do: Normalise.internal?(match.tags)
 
   defp unsure?(match),
-    do: :ambiguous in match.tags or (match.type in @hashes and match.confidence == :low)
+    do:
+      :ambiguous in match.tags or (match.type in [:domain | @hashes] and match.confidence == :low)
 
   defp load(socket, checked) do
     %{known: known, missing: missing} = socket.assigns.found
