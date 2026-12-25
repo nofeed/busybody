@@ -50,6 +50,15 @@ defmodule BusybodyWeb.IndicatorLiveTest do
              )
     end
 
+    test "shows the value defanged, also in the title, and copies the plain one", %{conn: conn} do
+      observable = ingest(source_fixture(), %{})
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+
+      assert has_element?(view, "#indicator-value", "8[.]8[.]8[.]8")
+      assert has_element?(view, ~s(button[data-copy="8.8.8.8"]), "Copy")
+      assert page_title(view) =~ "8[.]8[.]8[.]8"
+    end
+
     test "cuts what a source says to 200 characters", %{conn: conn} do
       ingest(source_fixture(), %{description: String.duplicate("d", 201)})
       observable = ingest(source_fixture(), %{labels: [String.duplicate("l", 201)]})
@@ -118,6 +127,7 @@ defmodule BusybodyWeb.IndicatorLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
       assert has_element?(view, "#allowed-by", "Our office")
+      assert has_element?(view, "#allowed-by", "8[.]8[.]8[.]8")
       refute has_element?(view, "#add-to-blocklist")
     end
   end
