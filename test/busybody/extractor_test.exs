@@ -3,8 +3,11 @@ defmodule Busybody.ExtractorTest do
 
   alias Busybody.Extractor
 
+  defp extract(text),
+    do: text |> Extractor.extract() |> Enum.map(&Map.take(&1, [:type, :value, :raw]))
+
   test "reads values separated by lines, spaces and commas, once each" do
-    assert Extractor.extract("8.8.8.8, evil.com\n\n 8.8.8.8\tnonsense") == [
+    assert extract("8.8.8.8, evil.com\n\n 8.8.8.8\tnonsense") == [
              %{type: :ipv4, value: "8.8.8.8", raw: "8.8.8.8"},
              %{type: :domain, value: "evil.com", raw: "evil.com"}
            ]
@@ -20,13 +23,13 @@ defmodule Busybody.ExtractorTest do
         {"bad[at]evil[.]com", :email, "bad@evil.com"}
       ] do
     test "refangs #{raw}" do
-      assert Extractor.extract(unquote(raw)) == [
+      assert extract(unquote(raw)) == [
                %{type: unquote(type), value: unquote(value), raw: unquote(raw)}
              ]
     end
   end
 
   test "finds nothing in empty text" do
-    assert Extractor.extract(" \n,") == []
+    assert extract(" \n,") == []
   end
 end

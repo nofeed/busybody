@@ -61,6 +61,17 @@ defmodule Busybody.AllowlistTest do
              {:error, {:allowlisted, "8.8.8.0/24", "Our office"}}
   end
 
+  test "refuses a network written as one of its hosts, and the values with it", %{scope: scope} do
+    assert allow(scope, "8.8.8.8 45.1.2.3/20") ==
+             {:error, {:host_bits, "45.1.2.3/20", "45.1.0.0/20"}}
+
+    assert allow(scope, "2a00:1450::1/64") ==
+             {:error, {:host_bits, "2a00:1450::1/64", "2a00:1450::/64"}}
+
+    assert Allowlist.list_added() == []
+    refute Repo.exists?(from e in Event, where: e.action == "allowlist.add")
+  end
+
   test "ships with public resolvers and large services, and can be installed again" do
     :ok = Allowlist.install_presets()
     first = Allowlist.count_presets()

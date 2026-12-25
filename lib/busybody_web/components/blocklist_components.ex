@@ -36,6 +36,11 @@ defmodule BusybodyWeb.BlocklistComponents do
   def refusal_text({:allowlisted, value, name}),
     do: "#{value} is never blocked, because of “#{name}” on the “Never block” list."
 
+  def refusal_text({:host_bits, pasted, network}) do
+    [host, _prefix] = String.split(pasted, "/")
+    "#{pasted} is one host in #{network}. Enter #{host} or #{network}."
+  end
+
   attr :pulls, :list, required: true
   attr :id, :string, required: true
 

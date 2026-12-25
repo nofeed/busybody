@@ -33,6 +33,8 @@ defmodule BusybodyWeb.AllowlistLiveTest do
       assert has_element?(view, "#flash-error", "No indicator found")
       add(view, "45.9.148.1", " ")
       assert has_element?(view, "#flash-error", "Give it a name")
+      add(view, "1.2.3.4/24", "Our office")
+      assert has_element?(view, "#flash-error", "Enter 1.2.3.4 or 1.2.3.0/24.")
       assert has_element?(view, "#no-entries")
     end
 

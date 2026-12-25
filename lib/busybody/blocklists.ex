@@ -7,6 +7,7 @@ defmodule Busybody.Blocklists do
   alias Busybody.Allowlist
   alias Busybody.Audit
   alias Busybody.Blocklists.{Blocklist, Contents, Entry, Pull}
+  alias Busybody.Extractor
   alias Busybody.Intel
   alias Busybody.Intel.{Normalise, Observable}
   alias Busybody.Repo
@@ -107,7 +108,7 @@ defmodule Busybody.Blocklists do
   Puts values on a blocklist, or keeps them off it, whatever its filter says.
 
   Refuses to include private and reserved addresses, because blocking them would break the network,
-  and values on the allowlist.
+  and values on the allowlist. One refused value refuses them all.
   """
   @spec put_entries(Scope.t(), Blocklist.t(), :include | :exclude, [
           %{:type => Normalise.type(), :value => String.t(), optional(atom()) => term()}
@@ -115,8 +116,11 @@ defmodule Busybody.Blocklists do
           :ok
           | {:error, {:not_public, value :: String.t()}}
           | {:error, {:allowlisted, value :: String.t(), name :: String.t()}}
+          | {:error, {:host_bits, pasted :: String.t(), network :: String.t()}}
   def put_entries(%Scope{} = scope, %Blocklist{} = blocklist, kind, values) do
-    with :ok <- check_entries(kind, values), do: insert_entries(scope, blocklist, kind, values)
+    with :ok <- Extractor.check_host_bits(values),
+         :ok <- check_entries(kind, values),
+         do: insert_entries(scope, blocklist, kind, values)
   end
 
   defp check_entries(:exclude, _values), do: :ok
