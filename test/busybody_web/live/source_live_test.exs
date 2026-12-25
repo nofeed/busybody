@@ -271,7 +271,7 @@ defmodule BusybodyWeb.SourceLiveTest do
       start = DateTime.add(DateTime.utc_now(), -1, :day)
       oldest = run(source, %{started_at: start})
 
-      for minutes <- 1..18, do: run(source, %{started_at: DateTime.add(start, minutes, :minute)})
+      for minutes <- 1..17, do: run(source, %{started_at: DateTime.add(start, minutes, :minute)})
 
       found =
         run(source, %{
@@ -281,7 +281,7 @@ defmodule BusybodyWeb.SourceLiveTest do
           unchanged: 40,
           rejected: 3,
           skipped: 4,
-          rejections: %{"not_public" => 2, "invalid" => 1},
+          rejections: %{"of an address that is not public" => 2, "of an unknown shape" => 1},
           by_type: %{"indicator" => %{"skipped" => 4}, "malware" => %{"rejected" => 1}}
         })
 
@@ -297,15 +297,26 @@ defmodule BusybodyWeb.SourceLiveTest do
           }
         })
 
+      unread =
+        run(source, %{
+          started_at: DateTime.add(start, 20, :minute),
+          status: :failed,
+          rejected: 1,
+          rejections: %{"whose value is not valid" => 1},
+          error: %{"reason" => "no_record_read"}
+        })
+
       conn
       |> visit(~p"/sources")
       |> click_link("Feed")
       |> assert_path(~p"/sources/#{source}")
       |> assert_has("section", count: 20)
+      |> assert_has("#run-#{unread.id} p", "no record could be read")
+      |> assert_has("#run-#{unread.id}-rejections li", "whose value is not valid: 1")
       |> refute_has("#run-#{oldest.id}")
       |> assert_has("#run-#{found.id} dd", "7")
-      |> assert_has("#run-#{found.id}-rejections li", "invalid: 1")
-      |> assert_has("#run-#{found.id}-rejections li", "not_public: 2")
+      |> assert_has("#run-#{found.id}-rejections li", "of an unknown shape: 1")
+      |> assert_has("#run-#{found.id}-rejections li", "of an address that is not public: 2")
       |> assert_has("#run-#{found.id}-types li", "indicator, skipped: 4")
       |> assert_has("#run-#{found.id}-types li", "malware, rejected: 1")
       |> assert_has("#run-#{failed.id}", "Failed")
@@ -336,6 +347,12 @@ defmodule BusybodyWeb.SourceLiveTest do
 
       render_click(view, "disable", %{"id" => "#{gone.id}"})
       assert has_element?(view, "#flash-error", "That source is gone")
+
+      render_click(view, "show_terms", %{"id" => "#{off.id}"})
+      render_click(view, "accept_terms", %{"id" => "#{off.id}"})
+      render_click(view, "accept_terms", %{"id" => "#{terms.id}"})
+      assert %Source{terms_accepted_at: nil} = Sources.get(off.id)
+      assert %Source{terms_accepted_at: nil} = Sources.get(terms.id)
 
       assert %Source{enabled: false} = Sources.get(terms.id)
       refute_enqueued(worker: FetchWorker)

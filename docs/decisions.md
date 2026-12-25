@@ -31,7 +31,19 @@ Choices the phase 1 spec left open. Newest first.
 - **The page of Spamhaus DROP shows its credit**, and the date and copyright lines of the list. The
   plain-text feeds don't change.
 - **A run says why it rejected values**, with counts and no values. A run that read records and
-  rejected every one has failed: "no record could be read".
+  rejected every one has failed: "no record could be read". It is retried like any failed run.
+- **"These N values"** leaves out values on the "Never block" list and networks larger than the
+  bounds, and names them with the reason before saving. N is counted on the server from the search
+  result, and the ticked values are identified by their place in it. Every value is checked again
+  when it is saved. The other list fields still refuse the whole submission.
+- **The list is made on the search page**, which shows its token once. Values and token never go
+  through an address.
+- **A blocklist may have no filter:** no types and no verdicts together. It serves exactly its added
+  values, minus "Never block". Types without verdicts, or the reverse, stay an error.
+- **"Maybe not indicators" are shown unticked**, as a network written as one of its hosts is. Domains
+  with low confidence belong there too: `see evil.com.zz now` gives `evil.com`, unsure.
+- **A bare `::` in a sentence is not read as an address**, because it is more likely code. On a line
+  of its own it is, and is marked reserved.
 - **DROP stays a text file** until Spamhaus announces when the text files end.
 
 ## 2026-12-24 (Nicholas)

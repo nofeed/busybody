@@ -20,6 +20,7 @@ defmodule Busybody.Sources.Connector do
           | :too_large
           | :compressed_reply
           | :compressed_file
+          | :no_record_read
           | {:http_status, pos_integer()}
           | {:rate_limited, retry_after_seconds :: pos_integer() | nil}
           | {:unreachable, String.t()}
