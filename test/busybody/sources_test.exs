@@ -477,18 +477,15 @@ defmodule Busybody.SourcesTest do
       end
     end
 
-    test "a run that rejects every record it reads" do
+    test "a run that can read no record" do
       source = list("ipv4")
-      respond("10.0.0.1\nnope\n")
+      respond("nope\nneither\n")
 
       assert %{
                status: :failed,
                error: %{"reason" => "no_record_read"},
                rejected: 2,
-               rejections: %{
-                 "of an address that is not public" => 1,
-                 "whose value is not valid" => 1
-               }
+               rejections: %{"whose value is not valid" => 2}
              } = Sources.fetch(source, @now)
 
       assert %{failures: 1} = source = Sources.get(source.id)
@@ -500,6 +497,28 @@ defmodule Busybody.SourcesTest do
       assert %{status: :ok, new: 1} = Sources.fetch(source, @now)
       respond("8.8.8.8\nnope\n")
       assert %{status: :ok, unchanged: 1, rejected: 1} = Sources.fetch(source, @now)
+    end
+
+    test "but not a run that reads records and wants none" do
+      for {type, value, reason} <- [
+            {"ipv4", "10.0.0.1", "of an address that is not public"},
+            {"ipv4_cidr", "45.1.2.3/20", "of a network written as one of its hosts"},
+            {"ipv4_cidr", "45.0.0.0/8", "of a network too large for this source"}
+          ] do
+        source = list(type)
+        respond("#{value}\nnope\n")
+
+        assert %{status: :ok, new: 0, rejected: 2, retry_at: nil, rejections: rejections} =
+                 Sources.fetch(source, @now)
+
+        assert rejections == %{reason => 1, "whose value is not valid" => 1}
+        assert %{failures: 0} = Sources.get(source.id)
+      end
+    end
+
+    test "but a list may start with a name like a bzip2 file" do
+      respond("BZhosting.example\n")
+      assert %{status: :ok, new: 1} = Sources.fetch(list("domain"), @now)
     end
 
     test "but a list may mention the signature further on" do
