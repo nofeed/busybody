@@ -44,8 +44,11 @@ Choices the phase 1 spec left open. Newest first.
 - **A tick stays when the filters change** (implementation), but only values that the filters show are
   counted and saved, and the page says how many ticked values they hide. An address inside a known
   network is filtered by the verdict of that network.
-- **A save that crashes logs only the module of the exception**, as reading a paste does, because the
-  error may name a value.
+- **Reading, looking up or saving a paste that crashes logs only the module of the exception**, and the
+  error code if it comes from PostgreSQL. Never the message or the detail, which may name a value.
+- **Our PostgreSQL container sets `log_error_verbosity = terse`** (step 11a), and the README recommends
+  it. `log_parameter_max_length_on_error` stays 0, and statement and duration logging stay off. We
+  don't promise that no value is ever logged: the main message of an error can still quote one.
 - **"These N values"** leaves out values on the "Never block" list and networks larger than the
   bounds, and names them with the reason before saving. N is counted on the server from the search
   result, and the ticked values are identified by their place in it. Every value is checked again
