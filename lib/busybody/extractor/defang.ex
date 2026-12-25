@@ -3,11 +3,13 @@ defmodule Busybody.Extractor.Defang do
   Finds indicators anywhere in a text, such as a pasted alert, with their positions.
 
   defang finds no domain with an unknown top-level domain, such as `dc01.internal`, in running
-  text. On a line that holds nothing but values, every value counts.
+  text. On a line that holds nothing but values, each value counts whole: `evil.com.zz` is not
+  `evil.com`.
   """
 
   require Logger
 
+  alias Busybody.Extractor
   alias Busybody.Extractor.Simple
   alias Busybody.Intel.Normalise
 
@@ -42,8 +44,10 @@ defmodule Busybody.Extractor.Defang do
   @spec extract(String.t()) :: [Defang.Match.t()]
   def extract(text) do
     found = Defang.extract(text, types: Normalise.types())
+    # A URL may hold commas, which the list reader splits at.
+    listed = text |> listed(found) |> apart(Enum.filter(found, &(&1.raw =~ ~r/[\s,]/u)))
 
-    (found ++ apart(listed(text, found), found))
+    (listed ++ apart(found, listed))
     |> Enum.sort_by(& &1.start)
     |> Enum.flat_map(&with_host/1)
   end
@@ -83,22 +87,22 @@ defmodule Busybody.Extractor.Defang do
     )
   end
 
-  # Both lists are in order, and nothing in one list overlaps its neighbours.
-  defp apart([value | _] = values, [match | matches])
-       when match.start + match.length <= value.start,
-       do: apart(values, matches)
+  # The matches that overlap none of the others. Both lists are in order, and nothing in one list
+  # overlaps its neighbours.
+  defp apart([match | _] = matches, [other | others])
+       when other.start + other.length <= match.start,
+       do: apart(matches, others)
 
-  defp apart([value | values], [match | _] = matches)
-       when match.start < value.start + value.length,
-       do: apart(values, matches)
+  defp apart([match | matches], [other | _] = others)
+       when other.start < match.start + match.length,
+       do: apart(matches, others)
 
-  defp apart([value | values], matches), do: [value | apart(values, matches)]
-  defp apart([], _matches), do: []
+  defp apart([match | matches], others), do: [match | apart(matches, others)]
+  defp apart([], _others), do: []
 
   defp with_host(%Defang.Match{} = match) do
     if :host_bits in match.tags do
-      [host, _prefix] = match.raw |> Defang.refang() |> String.split("/")
-      {:ok, type, value, tags} = Normalise.classify(host)
+      {:ok, type, value, tags} = Extractor.classify_host(match.raw)
       [match, %{match | type: type, value: value, tags: tags}]
     else
       [match]

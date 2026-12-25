@@ -21,6 +21,12 @@ defmodule Busybody.Extractor do
   @spec extract(String.t()) :: [match()]
   defdelegate extract(text), to: @implementation
 
+  @doc "Classifies the host in a network written as one of its hosts, such as `1.2.3.4/24`."
+  def classify_host(network) do
+    [host, _prefix] = network |> Defang.refang() |> String.split("/")
+    Normalise.classify(host)
+  end
+
   @doc "Refuses a network written as one of its hosts, such as `1.2.3.4/24`: it may mean the host."
   @spec check_host_bits([%{optional(:tags) => [Normalise.tag()], optional(atom()) => term()}]) ::
           :ok | {:error, {:host_bits, pasted :: String.t(), network :: String.t()}}

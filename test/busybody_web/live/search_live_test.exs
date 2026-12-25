@@ -106,6 +106,21 @@ defmodule BusybodyWeb.SearchLiveTest do
       assert has_element?(view, "#search-filters", "IPv4")
     end
 
+    test "filters without looking anything up again", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "8.8.8.8 evil.com")
+
+      allow(Search, self(), view.pid)
+      reject(&Search.lookup/2)
+
+      view
+      |> element("#search-filters")
+      |> render_change(%{types: ["Domain"], verdicts: ["suspicious"]})
+
+      assert has_element?(view, "#known-rows tr", "evil.com")
+      refute has_element?(view, "#known-rows tr", "8.8.8.8")
+    end
+
     test "says when the text holds no indicator", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, "hello")
@@ -140,6 +155,25 @@ defmodule BusybodyWeb.SearchLiveTest do
           do: assert(has_element?(view, "#missing-rows tr", value))
 
       refute has_element?(view, "#missing-rows tr", "foo.zz")
+    end
+
+    test "shows the whole value of a line, not a part of it", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      for paste <- [
+            "evil.com.zz\nhttp://evil.zz/a.com",
+            "evil[.]com[.]zz\nhxxp://evil[.]zz/a.com"
+          ] do
+        search(view, paste)
+        assert has_element?(view, "#search-summary", "Found 2 indicators: 1 Domain, 1 URL.")
+        assert has_element?(view, "#missing-rows tr", "evil.com.zz")
+        assert has_element?(view, "#missing-rows tr", "hxxp://evil.zz/a.com")
+        refute has_element?(view, "#known")
+      end
+
+      search(view, "evil.com.zz evil.com")
+      assert has_element?(view, "#missing-rows tr", "evil.com.zz")
+      assert has_element?(view, "#known-rows tr", "evil.com")
     end
 
     test "never looks up internal addresses", %{conn: conn} do
@@ -221,13 +255,25 @@ defmodule BusybodyWeb.SearchLiveTest do
       {:ok, view, _html} = live(conn, ~p"/")
       allow(Search, self(), view.pid)
 
+      test = self()
+
       stub(Search, :lookup, fn
-        [], _now -> %{known: [], missing: []}
-        _matches, _now -> raise DBConnection.ConnectionError, "the database is down"
+        [], _now ->
+          %{known: [], missing: []}
+
+        _matches, _now ->
+          send(test, {:task, self()})
+          raise DBConnection.ConnectionError, "the database is down"
       end)
 
       log =
-        ExUnit.CaptureLog.capture_log(fn -> search(view, "private words secret.example.com") end)
+        ExUnit.CaptureLog.capture_log(fn ->
+          search(view, "private words secret.example.com")
+          # The page hears of the crash before the task logs it.
+          assert_receive {:task, task}
+          ref = Process.monitor(task)
+          assert_receive {:DOWN, ^ref, :process, ^task, _reason}
+        end)
 
       assert has_element?(view, "#flash-error", "could not be looked up")
       assert log =~ "the database is down"
