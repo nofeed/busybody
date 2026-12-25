@@ -64,6 +64,80 @@ defmodule BusybodyWeb.FeedPropertiesTest do
     end
   end
 
+  property "a list without a filter serves exactly the values added by hand, minus the never-blocked",
+           context do
+    check all {never_block, candidates} <- feed_case(), max_runs: runs(:db) do
+      rolled_back(fn ->
+        {blocklist, token} = blocklist_fixture(context.scope, %{types: [], verdicts: []})
+        context = %{context | blocklist: blocklist, token: token}
+        source = source_fixture(%{confidence: 90, min_ipv4_prefix: 12})
+
+        added =
+          for {candidate, n} <- Enum.with_index(candidates),
+              {key, _live, true} <-
+                store(context, source, {candidate, {true, false, rem(n, 2) == 0}}),
+              uniq: true,
+              do: key
+
+        never_block = Enum.map(never_block, &allow(context.scope, &1))
+        expected = Enum.reject(added, fn key -> Enum.any?(never_block, &covered?(key, &1)) end)
+        assert Enum.sort(served(context)) == Enum.sort(expected)
+      end)
+    end
+  end
+
+  property "a network is included only if it is public, not too large and not never-blocked",
+           context do
+    check all {never_block, _candidates} <- feed_case(),
+              networks <-
+                list_of(
+                  one_of([
+                    observable(:ipv4_cidr),
+                    observable(:ipv6_cidr),
+                    filter(
+                      feed_candidate(never_block),
+                      &(elem(&1, 0) in [:ipv4_cidr, :ipv6_cidr])
+                    )
+                  ]),
+                  max_length: 20
+                ),
+              max_runs: runs(:db) do
+      rolled_back(fn ->
+        never_block = Enum.map(never_block, &allow(context.scope, &1))
+
+        for {type, raw} <- networks do
+          {:ok, type, value, tags} = Normalise.normalise(type, raw)
+          {:ok, {_ip, prefix}} = network({type, value})
+          fits? = prefix >= if(type == :ipv4_cidr, do: 16, else: 32)
+          public? = tags -- [:host_bits] == []
+          blockable? = not Enum.any?(never_block, &covered?({type, value}, &1))
+          entries = [%{type: type, value: value}]
+
+          case Blocklists.put_entries(context.scope, context.blocklist, :include, entries) do
+            :ok -> assert fits? and public? and blockable?
+            {:error, {_reason, ^value}} -> refute fits? and public?
+            {:error, {:allowlisted, ^value, _name}} -> refute blockable?
+          end
+
+          row = %{type: type, value: value, ip: Intel.ip(type, value), kind: :include}
+          times = %{blocklist_id: context.blocklist.id, inserted_at: @now, updated_at: @now}
+          Repo.insert_all(Blocklists.Entry, [Map.merge(row, times)], on_conflict: :nothing)
+        end
+
+        for {type, value} <- served(context), type in [:ipv4_cidr, :ipv6_cidr] do
+          {:ok, {_ip, prefix}} = network({type, value})
+          assert prefix >= if(type == :ipv4_cidr, do: 16, else: 32)
+        end
+      end)
+    end
+  end
+
+  test "a value that defang refuses is not included", context do
+    assert Blocklists.put_entries(context.scope, context.blocklist, :include, [
+             %{type: :domain, value: "evil.c0m"}
+           ]) == {:error, {:invalid, "evil.c0m"}}
+  end
+
   property "no CSV cell starts a formula", context do
     check all values <-
                 list_of(

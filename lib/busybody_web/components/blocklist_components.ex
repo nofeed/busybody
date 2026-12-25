@@ -5,10 +5,14 @@ defmodule BusybodyWeb.BlocklistComponents do
 
   import BusybodyWeb.IndicatorComponents
 
+  alias Busybody.Blocklists.Blocklist
   alias Busybody.Extractor
+  alias Busybody.Intel.Normalise
 
   @doc "The filter in one line, such as \"IPv4, CIDR · malicious · score 70+ · not expired\"."
-  def filter_summary(blocklist) do
+  def filter_summary(%Blocklist{types: [], verdicts: []}), do: "Only the values you add"
+
+  def filter_summary(%Blocklist{} = blocklist) do
     types = blocklist.types |> Enum.map(&type_label/1) |> Enum.uniq() |> Enum.join(", ")
     verdicts = Enum.map_join(blocklist.verdicts, ", ", &String.downcase(verdict_label(&1)))
 
@@ -34,6 +38,15 @@ defmodule BusybodyWeb.BlocklistComponents do
 
   def refusal_text({:not_public, value}),
     do: "#{display_value(value)} is private or reserved. Blocking it could break your network."
+
+  def refusal_text({:invalid, value}), do: "#{Defang.defang(value)} is not a valid value."
+
+  def refusal_text({:too_large, value}) do
+    min = Normalise.min_prefixes()
+
+    "#{display_value(value)} is too large to block. The largest network you can add is a " <>
+      "/#{min.ipv4} in IPv4 or a /#{min.ipv6} in IPv6."
+  end
 
   def refusal_text({:allowlisted, value, name}),
     do:
