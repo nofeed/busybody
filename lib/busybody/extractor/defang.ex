@@ -6,9 +6,7 @@ defmodule Busybody.Extractor.Defang do
   that holds nothing but values.
   """
 
-  require Logger
-
-  alias Busybody.Extractor
+  alias Busybody.{Extractor, PrivateTask}
   alias Busybody.Intel.Normalise
 
   @doc """
@@ -19,20 +17,12 @@ defmodule Busybody.Extractor.Defang do
   @spec extract(String.t(), timeout()) ::
           {:ok, [Defang.Match.t()]} | {:error, :timeout | :crashed}
   def extract(text, timeout) do
-    task = Task.async(fn -> safely(fn -> extract(text) end) end)
+    task = Task.async(fn -> PrivateTask.run("Reading a pasted text", fn -> extract(text) end) end)
 
     case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
       {:ok, result} -> result
       nil -> {:error, :timeout}
     end
-  end
-
-  defp safely(extract) do
-    {:ok, extract.()}
-  rescue
-    error ->
-      Logger.error("Reading a pasted text raised #{inspect(error.__struct__)}")
-      {:error, :crashed}
   end
 
   @doc """
