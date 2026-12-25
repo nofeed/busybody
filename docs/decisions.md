@@ -29,7 +29,9 @@ Choices the phase 1 spec left open. Newest first.
   It runs beside the page. A new search or a closed page stops it, and the text is never logged. Each
   group shows its first 1,000 rows with the full total; "these N values" means all of them.
 - **The page of Spamhaus DROP shows its credit**, and the date and copyright lines of the list. The
-  plain-text feeds don't change.
+  plain-text feeds don't change. These are the comments above the first network, at most 10 lines of
+  200 characters, as they were when the list was last read whole. Any list from `www.spamhaus.org`
+  gets the credit (implementation).
 - **A run says why it rejected values**, with counts and no values. A run that read no
   record has failed, and is retried: every one was not valid, of an unknown shape, rejected by stix, or
   had a NUL character. If some could be read and none was wanted (not public, one host's network, too

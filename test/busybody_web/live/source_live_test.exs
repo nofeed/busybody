@@ -49,6 +49,24 @@ defmodule BusybodyWeb.SourceLiveTest do
   describe "an admin" do
     setup :register_and_log_in_user
 
+    test "sees the credit of a Spamhaus list, with its date and copyright", %{conn: conn} do
+      Sources.install_presets()
+      drop = Repo.get_by!(Source, name: "Spamhaus DROP")
+      conn |> visit(~p"/sources/#{drop}") |> assert_has("#credit a", text: "The Spamhaus Project")
+
+      header = ["DROP List 2026/12/18 - (c) 2026 The Spamhaus Project SLU", "<b>bold</b>"]
+      drop |> Ecto.Changeset.change(cursor: %{"header" => header}) |> Repo.update!()
+
+      conn
+      |> visit(~p"/sources/#{drop}")
+      |> assert_has("#credit p", text: "2026/12/18 - (c) 2026 The Spamhaus Project SLU")
+      |> assert_has("#credit p", text: "<b>bold</b>")
+      |> refute_has("#credit b")
+
+      other = source_fixture(%{config: %{"url" => "https://spamhaus.example/drop.txt"}})
+      conn |> visit(~p"/sources/#{other}") |> refute_has("#credit")
+    end
+
     test "sees how each source is doing", %{conn: conn} do
       working = source_fixture(%{name: "Working", enabled: true, interval_minutes: 60})
 

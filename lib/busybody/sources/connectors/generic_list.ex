@@ -2,15 +2,19 @@ defmodule Busybody.Sources.Connectors.GenericList do
   @moduledoc """
   A text file with one indicator per line. `#` and `;` start a comment.
 
-  The file is read as it downloads. A compressed file is refused, not read as lines of junk.
+  The file is read as it downloads. A compressed file is refused, not read as lines of junk. The
+  comments above the first indicator are kept as the cursor, under `"header"`, once the whole
+  file is read: they may hold the date and the copyright of the list.
   """
 
   @behaviour Busybody.Sources.Connector
 
   alias Busybody.Intel.Normalise
-  alias Busybody.Sources.{Connector, HTTP, RefusedError}
+  alias Busybody.Sources.{HTTP, RefusedError}
 
   @max_line 4_096
+  @max_header_lines 10
+  @max_header_line 200
   # How gzip, zip, bzip2, xz and zstd files start.
   @compressed [
     <<0x1F, 0x8B>>,
@@ -49,7 +53,7 @@ defmodule Busybody.Sources.Connectors.GenericList do
     schemes = if config["allow_http"] == true, do: ["https", "http"], else: ["https"]
 
     with {:ok, chunks} <- HTTP.request(url: url, schemes: schemes),
-         do: {:ok, chunks |> lines() |> Stream.map(&{type, &1}) |> Connector.items(nil)}
+         do: {:ok, chunks |> lines() |> items(type)}
   end
 
   @impl true
@@ -73,7 +77,31 @@ defmodule Busybody.Sources.Connectors.GenericList do
         do: raise(RefusedError, reason: :compressed_file),
         else: line
     end)
-    |> Stream.map(&(&1 |> String.split(["#", ";"], parts: 2) |> hd() |> String.trim()))
-    |> Stream.reject(&(&1 == ""))
+  end
+
+  defp items(lines, type) do
+    Stream.transform(
+      lines,
+      fn -> {:header, []} end,
+      fn line, {place, header} ->
+        case {line |> String.split(["#", ";"], parts: 2) |> hd() |> String.trim(), place} do
+          {"", :header} -> {[], {:header, add_header(header, line)}}
+          {"", :body} -> {[], {:body, header}}
+          {value, _place} -> {[{:record, {type, value}}], {:body, header}}
+        end
+      end,
+      fn {_place, header} -> {[{:cursor, %{"header" => Enum.reverse(header)}}], nil} end,
+      fn _done -> :ok end
+    )
+  end
+
+  # PostgreSQL stores no NUL and no invalid UTF-8.
+  defp add_header(header, line) do
+    if length(header) < @max_header_lines and String.printable?(line) do
+      text = line |> String.trim() |> String.trim_leading(";") |> String.trim_leading("#")
+      [text |> String.trim() |> String.slice(0, @max_header_line) | header]
+    else
+      header
+    end
   end
 end
