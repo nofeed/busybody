@@ -150,6 +150,23 @@ defmodule Busybody.BlocklistsTest do
       assert values(blocklist) == []
     end
 
+    test "includes at most a /16 in IPv4 and a /32 in IPv6", %{scope: scope} do
+      {blocklist, _} = blocklist_fixture(scope)
+
+      for {allowed, refused} <- [
+            {"45.1.0.0/16", "45.0.0.0/15"},
+            {"2a00:1450::/32", "2a00:1450::/31"}
+          ] do
+        assert put(scope, blocklist, :include, "8.8.8.8 #{refused}") ==
+                 {:error, {:too_large, refused}}
+
+        assert put(scope, blocklist, :include, allowed) == :ok
+        assert put(scope, blocklist, :exclude, refused) == :ok
+      end
+
+      assert Enum.sort(values(blocklist)) == ["2a00:1450::/32", "45.1.0.0/16"]
+    end
+
     test "refuses a network written as one of its hosts, and the values with it", %{scope: scope} do
       {blocklist, _} = blocklist_fixture(scope)
 
@@ -252,15 +269,20 @@ defmodule Busybody.BlocklistsTest do
     end
   end
 
-  test "refuses a bad address, a taken one, and a filter without types or verdicts", %{
-    scope: scope
-  } do
+  test "refuses a bad address, a taken one, and half a filter", %{scope: scope} do
     {blocklist, _} = blocklist_fixture(scope)
 
     assert {:error, changeset} =
-             Blocklists.create(scope, %{name: "A", slug: "../x", types: [], verdicts: []})
+             Blocklists.create(scope, %{name: "A", slug: "../x", types: []})
 
-    assert %{slug: [_], types: [_], verdicts: [_]} = errors_on(changeset)
+    assert %{slug: [_], types: [_]} = errors_on(changeset)
+
+    assert {:error, changeset} = Blocklists.create(scope, %{name: "A", slug: "a", verdicts: []})
+    assert %{verdicts: [_]} = errors_on(changeset)
+
+    {empty, _} = blocklist_fixture(scope, %{types: [], verdicts: []})
+    assert {:error, changeset} = Blocklists.update(scope, empty, %{types: [:ipv4]})
+    assert %{verdicts: [_]} = errors_on(changeset)
 
     assert {:error, changeset} = Blocklists.create(scope, %{name: "B", slug: blocklist.slug})
     assert %{slug: ["has already been taken"]} = errors_on(changeset)
