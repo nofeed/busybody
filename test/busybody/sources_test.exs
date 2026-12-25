@@ -456,10 +456,14 @@ defmodule Busybody.SourcesTest do
       assert %{status: :ok, new: 1} = Sources.fetch(list("ipv4"), @now)
     end
 
-    test "a list that is a gzip or zip file, however it arrives" do
+    test "a list that is a compressed file, however it arrives" do
       {:ok, {_name, zip}} = :zip.create(~c"a.zip", [{~c"a.txt", "8.8.8.8\n"}], [:memory])
+      gzip = :zlib.gzip("8.8.8.8\n")
 
-      for file <- [:zlib.gzip("8.8.8.8\n"), zip], first <- 0..4 do
+      signatures = ["BZh91AY&SY", <<0xFD, "7zXZ", 0, 0>>, <<0x28, 0xB5, 0x2F, 0xFD, 4>>]
+
+      for file <- [gzip, zip, "\r\n\n" <> gzip | Enum.map(signatures, &(&1 <> "\njunk\n"))],
+          first <- 0..6 do
         <<start::binary-size(^first), rest::binary>> = file
 
         Req.Test.stub(HTTP, fn conn ->
@@ -471,6 +475,31 @@ defmodule Busybody.SourcesTest do
         assert %{status: :failed, rejected: 0, error: %{"reason" => "compressed_file"}} =
                  Sources.fetch(list("ipv4"), @now)
       end
+    end
+
+    test "a run that rejects every record it reads" do
+      source = list("ipv4")
+      respond("10.0.0.1\nnope\n")
+
+      assert %{
+               status: :failed,
+               error: %{"reason" => "no_record_read"},
+               rejected: 2,
+               rejections: %{
+                 "of an address that is not public" => 1,
+                 "whose value is not valid" => 1
+               }
+             } = Sources.fetch(source, @now)
+
+      assert %{failures: 1} = source = Sources.get(source.id)
+
+      respond("# nothing today\n")
+      assert %{status: :ok, rejected: 0} = Sources.fetch(source, @now)
+
+      respond("8.8.8.8\n")
+      assert %{status: :ok, new: 1} = Sources.fetch(source, @now)
+      respond("8.8.8.8\nnope\n")
+      assert %{status: :ok, unchanged: 1, rejected: 1} = Sources.fetch(source, @now)
     end
 
     test "but a list may mention the signature further on" do
