@@ -42,7 +42,6 @@ defmodule BusybodyWeb.SourceLive.Index do
             id="accept-terms"
             variant="primary"
             phx-click="accept_terms"
-            phx-value-id={@terms.id}
             phx-disable-with="Saving…"
           >
             I accept the terms
@@ -184,7 +183,8 @@ defmodule BusybodyWeb.SourceLive.Index do
     case Sources.get(String.to_integer(id)) do
       %Source{} = source ->
         terms = Connector.module(source.connector).terms()
-        {:noreply, assign(socket, terms: Map.merge(terms, %{id: source.id, name: source.name}))}
+        terms = terms && Map.merge(terms, %{id: source.id, name: source.name})
+        {:noreply, assign(socket, terms: terms)}
 
       nil ->
         done({:error, :not_found}, socket, nil)
@@ -193,9 +193,12 @@ defmodule BusybodyWeb.SourceLive.Index do
 
   def handle_event("cancel_terms", _params, socket), do: {:noreply, assign(socket, terms: nil)}
 
-  def handle_event("accept_terms", %{"id" => id}, socket) do
+  def handle_event("accept_terms", _params, %{assigns: %{terms: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("accept_terms", _params, socket) do
     socket.assigns.current_scope
-    |> Sources.accept_terms(String.to_integer(id), DateTime.utc_now())
+    |> Sources.accept_terms(socket.assigns.terms.id, DateTime.utc_now())
     |> done(assign(socket, terms: nil), "Terms accepted. You can now enable the source.")
   end
 

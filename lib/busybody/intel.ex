@@ -64,7 +64,7 @@ defmodule Busybody.Intel do
   since it was read, the cursor is not saved and the reading stops after that batch. An entry
   counts as `unchanged` when the source only confirms what it said before. `rejections` counts the
   rejected records by their reason, and `by_type` the skipped and rejected STIX objects by their
-  type; entries with values that are not valid are only in `rejected`.
+  type. The reasons read after "N records", and hold no values.
   """
   @spec ingest(Source.t(), Enumerable.t(item()), DateTime.t()) :: counts()
   def ingest(%Source{} = source, items, %DateTime{} = now) do
@@ -259,7 +259,8 @@ defmodule Busybody.Intel do
 
   defp ingest_batch(source, batch, now) do
     {entries, others} = Enum.split_with(batch, &is_map/1)
-    valid = Enum.flat_map(entries, &validate(source, &1))
+    checked = Enum.map(entries, &validate(source, &1))
+    valid = for {:ok, entry} <- checked, do: entry
     # The order keeps two sources that share values from deadlocking.
     sorted =
       valid
@@ -270,7 +271,10 @@ defmodule Busybody.Intel do
       |> Enum.sort()
 
     skipped = for {:skipped, reason, object} <- others, do: {reason, object}
-    rejected = for {:rejected, reason, type} <- others, do: {reason, type}
+
+    rejected =
+      for({:rejected, reason, type} <- others, do: {reason, type}) ++
+        for {:error, reason} <- checked, do: {reason, nil}
 
     {:ok, {changes, feeds}} =
       Repo.transact(fn ->
@@ -285,7 +289,7 @@ defmodule Busybody.Intel do
          new: 0,
          updated: 0,
          unchanged: 0,
-         rejected: length(entries) - length(valid) + length(rejected),
+         rejected: length(rejected),
          without_stix_id: Enum.count(valid, &is_nil(&1.stix_id)),
          skipped: length(skipped),
          rejections: rejected |> Enum.map(&elem(&1, 0)) |> Enum.frequencies(),
@@ -347,10 +351,15 @@ defmodule Busybody.Intel do
          {:ok, type, value, tags} <- Normalise.normalise(type, value),
          [] <- tags -- source.accepted_tags,
          :ok <- Normalise.check_size(type, value, source.min_ipv4_prefix),
-         false <- entry |> JSON.encode!() |> String.contains?("\\u0000") do
-      [Map.merge(entry, %{type: type, value: value, tags: tags, stix_id: Stix.id(type, value)})]
+         {:nul, false} <- {:nul, entry |> JSON.encode!() |> String.contains?("\\u0000")} do
+      {:ok,
+       Map.merge(entry, %{type: type, value: value, tags: tags, stix_id: Stix.id(type, value)})}
     else
-      _refused -> []
+      [:host_bits] -> {:error, "of a network written as one of its hosts"}
+      [_ | _] -> {:error, "of an address that is not public"}
+      {:error, :too_large} -> {:error, "of a network too large for this source"}
+      {:nul, true} -> {:error, "with a NUL character"}
+      _invalid -> {:error, "whose value is not valid"}
     end
   end
 

@@ -72,6 +72,7 @@ defmodule Busybody.Sources.Source do
   defp check_url(changeset, settings) do
     config = get_field(changeset, :config)
     field = Enum.find(settings, &(&1.key == "url"))
+    scheme = config["url"] && URI.parse(config["url"]).scheme
 
     cond do
       !field ->
@@ -80,7 +81,10 @@ defmodule Busybody.Sources.Source do
       !config["url"] ->
         add_error(changeset, :config, "#{field.label}: required")
 
-      URI.parse(config["url"]).scheme == "http" and !config["allow_http"] ->
+      scheme not in ["https", "http"] ->
+        add_error(changeset, :config, "#{field.label}: must start with https://")
+
+      scheme == "http" and !config["allow_http"] ->
         add_error(changeset, :config, "#{field.label}: plain http is not allowed for this source")
 
       true ->

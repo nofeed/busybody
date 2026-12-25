@@ -59,9 +59,29 @@ defmodule Busybody.IntelTest do
     assert Repo.get_by!(Observable, value: "9.9.9.9").expires_at == days(@now, 2)
   end
 
-  test "counts invalid and non-public values as rejected" do
-    entries = [entry(:ipv4, "10.0.0.1"), entry(:ipv4, "nope"), entry(:ipv4, "8.8.8.8")]
-    assert %{new: 1, rejected: 2} = Intel.ingest(source_fixture(), entries, @now)
+  test "counts rejected values by reason, without the values" do
+    entries = [
+      entry(:ipv4, "8.8.8.8"),
+      entry(:ipv4, "10.0.0.1"),
+      entry(:ipv4_cidr, "10.1.2.3/20"),
+      entry(:ipv4_cidr, "0.0.0.0/0"),
+      entry(:ipv4_cidr, "45.1.2.3/20"),
+      entry(:ipv4_cidr, "8.0.0.0/12"),
+      entry(:ipv4, "nope"),
+      entry(:url, "http://c.com/" <> <<255>>),
+      entry(:domain, "a.com", %{description: "a" <> <<0>>})
+    ]
+
+    assert %{new: 1, rejected: 8, rejections: rejections} =
+             Intel.ingest(source_fixture(), entries, @now)
+
+    assert rejections == %{
+             "of an address that is not public" => 3,
+             "of a network written as one of its hosts" => 1,
+             "of a network too large for this source" => 1,
+             "whose value is not valid" => 2,
+             "with a NUL character" => 1
+           }
   end
 
   test "stores the STIX identifier, and counts values that stix refuses" do
