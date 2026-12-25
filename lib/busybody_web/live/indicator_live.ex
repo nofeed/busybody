@@ -26,7 +26,9 @@ defmodule BusybodyWeb.IndicatorLive do
             <h1 id="indicator-value" class="break-all font-mono text-2xl font-semibold sm:text-4xl">
               {display_value(@observable)}
             </h1>
-            <p class="mt-1 text-gray-600">{type_label(@observable.type)}</p>
+            <p class="mt-1 text-gray-600">
+              {type_label(@observable.type)} · <.copy_value of={@observable} />
+            </p>
           </div>
           <div class="flex flex-wrap items-start gap-3">
             <.form
@@ -63,7 +65,7 @@ defmodule BusybodyWeb.IndicatorLive do
           <strong>Never blocked.</strong>
           {@allowed_by.name} is on the
           <.link navigate={~p"/allowlist"} class="underline">“Never block” list</.link>
-          with {@allowed_by.value}.
+          with {display_value(@allowed_by)}.
         </p>
 
         <div
@@ -176,7 +178,7 @@ defmodule BusybodyWeb.IndicatorLive do
     {:ok,
      socket
      |> assign(
-       page_title: observable.value,
+       page_title: display_value(observable),
        observable: observable,
        reasons: reasons,
        days: Intel.reports_per_day(observable, DateTime.to_date(now), @chart_days),

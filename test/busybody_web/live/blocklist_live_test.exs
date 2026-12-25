@@ -128,24 +128,25 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       add = &(view |> form("#entry-form", entry: %{text: &1, kind: &2}) |> render_submit())
 
       add.("8.8.8[.]8", "exclude")
-      assert has_element?(view, "#entries tr", "8.8.8.8")
+      assert has_element?(view, "#entries tr", "8[.]8[.]8[.]8")
+      assert has_element?(view, ~s(#entries button[data-copy="8.8.8.8"]))
       assert has_element?(view, "#count", "0")
 
       add.("192.168.1.1", "include")
-      assert has_element?(view, "#flash-error", "192.168.1.1 is private")
+      assert has_element?(view, "#flash-error", "192[.]168[.]1[.]1 is private")
 
       add.("1.2.3[.]4/24", "include")
 
       assert has_element?(
                view,
                "#flash-error",
-               "1.2.3.4/24 is one host in 1.2.3.0/24. Enter 1.2.3.4 or 1.2.3.0/24."
+               "1[.]2[.]3[.]4/24 is one host in 1[.]2[.]3[.]0/24. Enter 1[.]2[.]3[.]4 or 1[.]2[.]3[.]0/24."
              )
 
       add.("hello", "include")
       assert has_element?(view, "#flash-error", "No indicator found")
 
-      view |> element("#entries button") |> render_click()
+      view |> element("#entries button", "Remove") |> render_click()
       refute has_element?(view, "#entries")
       assert has_element?(view, "#count", "1")
     end

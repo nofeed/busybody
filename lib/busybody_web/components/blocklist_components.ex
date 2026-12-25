@@ -33,13 +33,15 @@ defmodule BusybodyWeb.BlocklistComponents do
   def client_name(user_agent), do: user_agent |> String.split(["/", " "], parts: 2) |> hd()
 
   def refusal_text({:not_public, value}),
-    do: "#{value} is private or reserved. Blocking it could break your network."
+    do: "#{display_value(value)} is private or reserved. Blocking it could break your network."
 
   def refusal_text({:allowlisted, value, name}),
-    do: "#{value} is never blocked, because of “#{name}” on the “Never block” list."
+    do:
+      "#{display_value(value)} is never blocked, because of “#{name}” on the “Never block” list."
 
   def refusal_text({:host_bits, pasted, network}) do
     {:ok, _type, host, _tags} = Extractor.classify_host(pasted)
+    [pasted, network, host] = Enum.map([pasted, network, host], &display_value/1)
     "#{pasted} is one host in #{network}. Enter #{host} or #{network}."
   end
 
