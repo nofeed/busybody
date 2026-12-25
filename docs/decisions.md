@@ -18,6 +18,8 @@ Choices the phase 1 spec left open. Newest first.
   After 1a, defang could return standalone domains with an unknown top-level domain itself. In running
   text it still finds `evil.com` inside `evil.com.zz`, and `a.com` in the path of a URL whose host has
   an unknown top-level domain.
+- **Every value is shown defanged** (implementation), also in titles and messages, with a Copy button
+  that gives the plain value. Descriptions and labels are shown as the source wrote them.
 - **What search looks up** (implementation). Private, loopback, link-local, documentation, multicast
   and reserved values are "internal, not looked up", URLs with such a host too. A network that only
   overlaps such a range is looked up. Domains that may be file names, and hashes the text doesn't call

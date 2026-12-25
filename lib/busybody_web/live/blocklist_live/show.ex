@@ -140,7 +140,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
           row_id={&"entry-#{&1.id}"}
         >
           <:col :let={entry} label="Value">
-            <span class="inline-block min-w-48 break-all font-mono">{entry.value}</span>
+            <.indicator_value of={entry} />
           </:col>
           <:col :let={entry} label="Type">{type_label(entry.type)}</:col>
           <:col :let={entry} label="Rule">

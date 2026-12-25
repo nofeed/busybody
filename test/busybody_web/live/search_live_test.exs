@@ -48,9 +48,11 @@ defmodule BusybodyWeb.SearchLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, "partial.example evil.com")
-      assert has_element?(view, "#known-rows tr", "partial.example")
+      assert has_element?(view, "#known-rows tr", "partial[.]example")
       assert has_element?(view, "#known-rows tr", "only with another condition, so not blocked")
-      refute has_element?(view, "#known-rows tr", "evil.com · only")
+      assert has_element?(view, "#known-rows tr", ~r/partial\[\.\]example.*only with/s)
+      assert has_element?(view, "#known-rows tr", "evil[.]com")
+      refute has_element?(view, "#known-rows tr", ~r/evil\[\.\]com.*only with/s)
     end
 
     test "cuts what an indicator is linked to to 200 characters", %{conn: conn} do
@@ -78,11 +80,43 @@ defmodule BusybodyWeb.SearchLiveTest do
       search(view, "8.8.8[.]8, evil.com\nhxxp://other.com/a")
 
       assert has_element?(view, "#search-summary", "Found 3 indicators: 1 Domain, 1 IPv4, 1 URL.")
-      assert has_element?(view, "#known-rows tr", "8.8.8.8")
+      assert has_element?(view, "#known-rows tr", "8[.]8[.]8[.]8")
       assert has_element?(view, "#known-rows tr", "Malicious · 90")
       assert has_element?(view, "#known-rows tr", "AsyncRAT, botnet C2")
       assert has_element?(view, "#known-rows tr", "Suspicious · 40")
-      assert has_element?(view, "#missing-rows tr", "hxxp://other.com/a")
+      assert has_element?(view, "#missing-rows tr", "hxxp://other[.]com/a")
+    end
+
+    test "shows every value defanged, and copies the plain one", %{conn: conn} do
+      Intel.ingest(
+        source_fixture(),
+        [%{type: :ipv6_cidr, value: "2a00:1450::/32", raw: %{}}],
+        DateTime.utc_now()
+      )
+
+      for paste <- [
+            "8.8.8.0/24 2a00:1450::1 anna@evil.zz 10.1.2.3 setup.sh",
+            "8[.]8[.]8[.]0/24 2a00[:]1450[:][:]1 anna[@]evil[.]zz 10[.]1[.]2[.]3 setup.sh"
+          ] do
+        {:ok, view, _html} = live(conn, ~p"/")
+        search(view, paste)
+
+        for {row, shown, plain} <- [
+              {"#known-rows tr", "8[.]8[.]8[.]8", "8.8.8.8"},
+              {"#known-rows tr", "2a00[:]1450[:][:]/32", "2a00:1450::/32"},
+              {"#missing-rows tr", "8[.]8[.]8[.]0/24", "8.8.8.0/24"},
+              {"#missing-rows tr", "anna[@]evil[.]zz", "anna@evil.zz"},
+              {"#internal-rows tr", "10[.]1[.]2[.]3", "10.1.2.3"},
+              {"#unsure-missing-rows tr", "setup[.]sh", "setup.sh"}
+            ] do
+          assert has_element?(view, row, shown)
+          refute has_element?(view, row, plain)
+          assert has_element?(view, ~s(#{row} button[data-copy="#{plain}"]))
+        end
+
+        assert has_element?(view, "#known-rows tr", "inside 8[.]8[.]8[.]0/24")
+        assert has_element?(view, "#known-rows tr", "contains 2a00[:]1450[:][:]1")
+      end
     end
 
     test "filters by type and verdict", %{conn: conn} do
@@ -91,13 +125,13 @@ defmodule BusybodyWeb.SearchLiveTest do
       filter = &render_change(element(view, "#search-filters"), &1)
 
       filter.(%{types: ["Domain"], verdicts: ["malicious", "suspicious", "missing"]})
-      refute has_element?(view, "#known-rows tr", "8.8.8.8")
-      assert has_element?(view, "#known-rows tr", "evil.com")
-      assert has_element?(view, "#missing-rows tr", "other.com")
+      refute has_element?(view, "#known-rows tr", "8[.]8[.]8[.]8")
+      assert has_element?(view, "#known-rows tr", "evil[.]com")
+      assert has_element?(view, "#missing-rows tr", "other[.]com")
 
       filter.(%{types: ["Domain", "IPv4"], verdicts: ["malicious"]})
-      assert has_element?(view, "#known-rows tr", "8.8.8.8")
-      refute has_element?(view, "#known-rows tr", "evil.com")
+      assert has_element?(view, "#known-rows tr", "8[.]8[.]8[.]8")
+      refute has_element?(view, "#known-rows tr", "evil[.]com")
       refute has_element?(view, "#missing")
 
       # What a browser sends when no box is ticked.
@@ -117,8 +151,8 @@ defmodule BusybodyWeb.SearchLiveTest do
       |> element("#search-filters")
       |> render_change(%{types: ["Domain"], verdicts: ["suspicious"]})
 
-      assert has_element?(view, "#known-rows tr", "evil.com")
-      refute has_element?(view, "#known-rows tr", "8.8.8.8")
+      assert has_element?(view, "#known-rows tr", "evil[.]com")
+      refute has_element?(view, "#known-rows tr", "8[.]8[.]8[.]8")
     end
 
     test "says when the text holds no indicator", %{conn: conn} do
@@ -149,12 +183,12 @@ defmodule BusybodyWeb.SearchLiveTest do
       search(view, "The host asked evil[.]com, see foo.zz.\nevil[.]zz, dc01.internal\nevil2.zz")
 
       assert has_element?(view, "#search-summary", "Found 4 indicators: 4 Domain.")
-      assert has_element?(view, "#known-rows tr", "evil.com")
+      assert has_element?(view, "#known-rows tr", "evil[.]com")
 
-      for value <- ~w(evil.zz dc01.internal evil2.zz),
+      for value <- ~w(evil[.]zz dc01[.]internal evil2[.]zz),
           do: assert(has_element?(view, "#missing-rows tr", value))
 
-      refute has_element?(view, "#missing-rows tr", "foo.zz")
+      refute has_element?(view, "#missing-rows tr", "foo[.]zz")
     end
 
     test "shows the whole value of a line, not a part of it", %{conn: conn} do
@@ -166,21 +200,21 @@ defmodule BusybodyWeb.SearchLiveTest do
           ] do
         search(view, paste)
         assert has_element?(view, "#search-summary", "Found 2 indicators: 1 Domain, 1 URL.")
-        assert has_element?(view, "#missing-rows tr", "evil.com.zz")
-        assert has_element?(view, "#missing-rows tr", "hxxp://evil.zz/a.com")
+        assert has_element?(view, "#missing-rows tr", "evil[.]com[.]zz")
+        assert has_element?(view, "#missing-rows tr", "hxxp://evil[.]zz/a[.]com")
         refute has_element?(view, "#known")
       end
 
       search(view, "evil.com.zz evil.com")
-      assert has_element?(view, "#missing-rows tr", "evil.com.zz")
-      assert has_element?(view, "#known-rows tr", "evil.com")
+      assert has_element?(view, "#missing-rows tr", "evil[.]com[.]zz")
+      assert has_element?(view, "#known-rows tr", "evil[.]com")
     end
 
     test "never looks up internal addresses", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, "from 10.1.2.3 to 203.0.113.7 and http://192.168.0.1/a")
 
-      for value <- ["10.1.2.3", "203.0.113.7", "hxxp://192.168.0.1/a"],
+      for value <- ["10[.]1[.]2[.]3", "203[.]0[.]113[.]7", "hxxp://192[.]168[.]0[.]1/a"],
           do: assert(has_element?(view, "#internal-rows tr", value))
 
       refute has_element?(view, "#missing")
@@ -201,7 +235,7 @@ defmodule BusybodyWeb.SearchLiveTest do
 
       assert has_element?(view, "details#unsure:not([open]) summary", "3, 1 known")
       assert has_element?(view, "#unsure-known-rows tr", known)
-      assert has_element?(view, "#unsure-missing-rows tr", "setup.sh")
+      assert has_element?(view, "#unsure-missing-rows tr", "setup[.]sh")
       assert has_element?(view, "#unsure-missing-rows tr", bare)
       assert has_element?(view, "#missing-rows tr", labelled)
       refute has_element?(view, "#unsure tr", labelled)
@@ -212,10 +246,10 @@ defmodule BusybodyWeb.SearchLiveTest do
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, "8.8.8[.]8/24 and 10.1.2.3/8")
 
-      assert has_element?(view, "#known-rows tr", "8.8.8.8")
-      assert has_element?(view, "#missing-rows tr", "8.8.8.0/24")
-      assert has_element?(view, "#internal-rows tr", "10.0.0.0/8")
-      assert has_element?(view, "#internal-rows tr", "10.1.2.3")
+      assert has_element?(view, "#known-rows tr", "8[.]8[.]8[.]8")
+      assert has_element?(view, "#missing-rows tr", "8[.]8[.]8[.]0/24")
+      assert has_element?(view, "#internal-rows tr", "10[.]0[.]0[.]0/8")
+      assert has_element?(view, "#internal-rows tr", "10[.]1[.]2[.]3")
     end
 
     test "shows the first 1,000 rows of a group, and counts all", %{conn: conn} do
@@ -248,7 +282,7 @@ defmodule BusybodyWeb.SearchLiveTest do
 
       search(view, "evil.com")
       refute has_element?(view, "#flash-error")
-      assert has_element?(view, "#known-rows tr", "evil.com")
+      assert has_element?(view, "#known-rows tr", "evil[.]com")
     end
 
     test "a lookup that fails logs nothing of the text", %{conn: conn} do
@@ -302,8 +336,8 @@ defmodule BusybodyWeb.SearchLiveTest do
 
       search(view, "evil.com")
       assert_receive {:DOWN, ^ref, :process, ^task, _reason}
-      assert has_element?(view, "#known-rows tr", "evil.com")
-      refute has_element?(view, "#known-rows tr", "8.8.8.8")
+      assert has_element?(view, "#known-rows tr", "evil[.]com")
+      refute has_element?(view, "#known-rows tr", "8[.]8[.]8[.]8")
     end
 
     defp looked_up do
@@ -328,11 +362,11 @@ defmodule BusybodyWeb.SearchLiveTest do
       check all class <- member_of(classes() -- [:public]),
                 ip <- one_of([ipv4_tuple(class), ipv6_tuple(class)]),
                 text <- ip_text(ip),
-                {:ok, _type, value, _tags} = Normalise.classify(text),
+                {:ok, type, value, _tags} = Normalise.classify(text),
                 max_runs: runs(:db) do
         search(view, "to #{text} and 1.1.1.1")
         assert looked_up() == ["1.1.1.1"]
-        assert has_element?(view, "#internal-rows tr", value)
+        assert has_element?(view, "#internal-rows tr", Defang.defang(type, value))
       end
     end
 
@@ -357,9 +391,12 @@ defmodule BusybodyWeb.SearchLiveTest do
       search(view, "8.8.8.8")
 
       {:ok, indicator, _html} =
-        view |> element("#known-rows a", "8.8.8.8") |> render_click() |> follow_redirect(conn)
+        view
+        |> element("#known-rows a", "8[.]8[.]8[.]8")
+        |> render_click()
+        |> follow_redirect(conn)
 
-      assert has_element?(indicator, "#indicator-value", "8.8.8.8")
+      assert has_element?(indicator, "#indicator-value", "8[.]8[.]8[.]8")
     end
   end
 end
