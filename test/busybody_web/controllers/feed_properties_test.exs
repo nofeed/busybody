@@ -124,6 +124,14 @@ defmodule BusybodyWeb.FeedPropertiesTest do
           Repo.insert_all(Blocklists.Entry, [Map.merge(row, times)], on_conflict: :nothing)
         end
 
+        # Written with an IPv4 network inside IPv6, it would look smaller than it is.
+        for {:ipv4_cidr, raw} <- networks, [ip, prefix] = String.split(raw, "/") do
+          mapped = %{type: :ipv6_cidr, value: "::ffff:#{ip}/#{String.to_integer(prefix) + 96}"}
+
+          assert Blocklists.put_entries(context.scope, context.blocklist, :include, [mapped]) ==
+                   {:error, {:invalid, mapped.value}}
+        end
+
         for {type, value} <- served(context), type in [:ipv4_cidr, :ipv6_cidr] do
           {:ok, {_ip, prefix}} = network({type, value})
           assert prefix >= if(type == :ipv4_cidr, do: 16, else: 32)

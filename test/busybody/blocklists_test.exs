@@ -6,8 +6,8 @@ defmodule Busybody.BlocklistsTest do
   import Busybody.BlocklistsFixtures
   import Busybody.SourcesFixtures
 
+  alias Busybody.{Allowlist, Blocklists, Extractor, Intel}
   alias Busybody.Audit.Event
-  alias Busybody.{Blocklists, Extractor, Intel}
   alias Busybody.Intel.Observable
 
   @now ~U[2026-12-20 12:00:00.000000Z]
@@ -165,6 +165,56 @@ defmodule Busybody.BlocklistsTest do
       end
 
       assert Enum.sort(values(blocklist)) == ["2a00:1450::/32", "45.1.0.0/16"]
+    end
+
+    test "refuses a value that is not in its normal form", %{scope: scope} do
+      {blocklist, _} = blocklist_fixture(scope)
+
+      for {type, value} <- [
+            ipv6_cidr: "::ffff:45.0.0.0/104",
+            ipv6: "::ffff:8.8.8.8",
+            ipv4_cidr: "45.1.2.3/24",
+            domain: "Evil.com"
+          ],
+          kind <- [:include, :exclude] do
+        assert Blocklists.put_entries(scope, blocklist, kind, [%{type: type, value: value}]) ==
+                 {:error, {:invalid, value}}
+      end
+
+      assert Blocklists.get!(scope, blocklist.id).entries == []
+    end
+
+    test "takes tens of thousands of values at once", %{scope: scope} do
+      {blocklist, _} = blocklist_fixture(scope)
+      values = for a <- 1..200, b <- 1..100, do: %{type: :ipv4, value: "45.#{a}.#{b}.1"}
+      assert Blocklists.put_entries(scope, blocklist, :include, values) == :ok
+      assert Blocklists.count(blocklist, @now) == 20_000
+    end
+
+    test "says which includes are not served, and why", %{scope: scope} do
+      {blocklist, _} = blocklist_fixture(scope, %{types: [:ipv4_cidr], min_score: 0})
+      wide = source_fixture(%{confidence: 90, min_ipv4_prefix: 12})
+      listed = ingest("44.0.0.0/12", %{}, wide)
+      false_positive = ingest("9.9.9.9")
+      assert put(scope, blocklist, :include, "8.8.8.8 1.1.1.1 9.9.9.0/24") == :ok
+
+      large =
+        for value <- ["45.0.0.0/8", listed.value] do
+          %{blocklist_id: blocklist.id, kind: :include, type: :ipv4_cidr, value: value}
+          |> Map.merge(%{ip: Intel.ip(:ipv4_cidr, value), inserted_at: @now, updated_at: @now})
+        end
+
+      Repo.insert_all(Blocklists.Entry, large)
+      Intel.mark_false_positive(scope, false_positive)
+      admin = user_scope_fixture()
+      :ok = Allowlist.add(admin, Extractor.extract("8.8.8.0/24"), "Our office")
+
+      # The filter serves 44.0.0.0/12, whatever the entry says.
+      assert Blocklists.unserved(Blocklists.get!(scope, blocklist.id), @now) == %{
+               {:ipv4, "8.8.8.8"} => {:allowlisted, "8.8.8.8", "Our office"},
+               {:ipv4_cidr, "45.0.0.0/8"} => {:too_large, "45.0.0.0/8"},
+               {:ipv4_cidr, "9.9.9.0/24"} => {:false_positive, "9.9.9.0/24"}
+             }
     end
 
     test "refuses a network written as one of its hosts, and the values with it", %{scope: scope} do
