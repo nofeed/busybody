@@ -7,7 +7,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
   import Busybody.SourcesFixtures
   import Phoenix.LiveViewTest
 
-  alias Busybody.{Blocklists, Intel}
+  alias Busybody.{Allowlist, Blocklists, Extractor, Intel}
 
   test "every page needs a signed-in user", %{conn: conn} do
     {blocklist, _token} = blocklist_fixture(user_scope_fixture())
@@ -169,6 +169,22 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       view |> element("#entries button", "Remove") |> render_click()
       refute has_element?(view, "#entries")
       assert has_element?(view, "#count", "1")
+    end
+
+    test "marks the includes that are not served, first", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      put = &Blocklists.put_entries(scope, blocklist, :include, Extractor.extract(&1))
+      assert put.(Enum.map_join(1..1_001, " ", &"a#{&1}.example")) == :ok
+      assert put.("z.example") == :ok
+
+      :ok =
+        Allowlist.add(user_scope_fixture(), Extractor.extract("z.example"), "Ours")
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      assert has_element?(view, "#entries tr:first-child", "z[.]example is never blocked")
+      assert has_element?(view, "#entries tr", "a1[.]example")
+      refute has_element?(view, "#entries tr:nth-child(2)", "Not served")
+      assert has_element?(view, "#entries-cut", "Showing the first 1000 of 1002.")
     end
 
     test "makes a new token, and deletes", %{conn: conn, scope: scope} do

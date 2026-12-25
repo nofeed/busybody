@@ -36,6 +36,11 @@ Choices the phase 1 spec left open. Newest first.
   large), the run is fine, and the Sources page says that nothing was stored, and why.
 - **An include is at most a /16 in IPv4 and a /32 in IPv6**, also when typed by hand. A stored entry
   that is larger is never served.
+- **A blocklist takes values in their normal form only**, so `::ffff:45.0.0.0/104` can't pass for a
+  small network. Its page marks each include that is not served, with the reason: too large, on the
+  "Never block" list, or a false positive.
+- **"These N values" counts only what was pasted.** A pasted address known only through a network gets
+  its own row. Related values that weren't pasted can't be ticked.
 - **"These N values"** leaves out values on the "Never block" list and networks larger than the
   bounds, and names them with the reason before saving. N is counted on the server from the search
   result, and the ticked values are identified by their place in it. Every value is checked again

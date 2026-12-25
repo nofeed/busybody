@@ -16,6 +16,8 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   alias Busybody.Blocklists.Blocklist
   alias Busybody.Intel.{Normalise, TLP}
 
+  @max_entries 1_000
+
   @impl true
   def render(%{live_action: :show} = assigns) do
     ~H"""
@@ -133,14 +135,19 @@ defmodule BusybodyWeb.BlocklistLive.Show do
           />
           <.button phx-disable-with="Adding…">Add</.button>
         </.form>
-        <.table
-          :if={@blocklist.entries != []}
-          id="entries"
-          rows={@blocklist.entries}
-          row_id={&"entry-#{&1.id}"}
+        <p
+          :if={length(@blocklist.entries) > length(@entries)}
+          id="entries-cut"
+          class="my-3 text-gray-600"
         >
+          Showing the first {length(@entries)} of {length(@blocklist.entries)}.
+        </p>
+        <.table :if={@entries != []} id="entries" rows={@entries} row_id={&"entry-#{&1.id}"}>
           <:col :let={entry} label="Value">
             <.indicator_value of={entry} />
+            <p :if={refusal = @unserved[{entry.type, entry.value}]} class="text-sm text-red-700">
+              Not served: {refusal_text(refusal)}
+            </p>
           </:col>
           <:col :let={entry} label="Type">{type_label(entry.type)}</:col>
           <:col :let={entry} label="Rule">
@@ -257,11 +264,16 @@ defmodule BusybodyWeb.BlocklistLive.Show do
 
   defp load(socket, id) do
     blocklist = Blocklists.get!(socket.assigns.current_scope, id)
+    now = DateTime.utc_now()
+    unserved = Blocklists.unserved(blocklist, now)
+    entries = Enum.sort_by(blocklist.entries, &(not is_map_key(unserved, {&1.type, &1.value})))
 
     assign(socket,
       page_title: blocklist.name,
       blocklist: blocklist,
-      count: Blocklists.count(blocklist, DateTime.utc_now()),
+      count: Blocklists.count(blocklist, now),
+      unserved: unserved,
+      entries: Enum.take(entries, @max_entries),
       form: blocklist |> Blocklists.change() |> to_form(),
       entry_form: empty_form(%{"text" => "", "kind" => "exclude"}, "entry")
     )
