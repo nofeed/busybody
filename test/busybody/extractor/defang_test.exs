@@ -29,6 +29,22 @@ defmodule Busybody.Extractor.DefangTest do
         do: assert(found(url) == [{:url, "http://evil.zz/a.com", 0}])
   end
 
+  test "reads names under unknown top-level domains" do
+    for {text, matches} <- [
+          {"evil.zz, 8.8.8.8", [domain: "evil.zz", ipv4: "8.8.8.8"]},
+          {"see this:\ndc01.internal\n", [domain: "dc01.internal"]},
+          {"evil.com.zz", [domain: "evil.com.zz"]},
+          {"http://evil.com.zz/a", [url: "http://evil.com.zz/a"]},
+          {"see http://evil.com.zz/a now", [url: "http://evil.com.zz/a"]},
+          {"see evil[.]zz now", [domain: "evil.zz"]},
+          {"see foo.zz now", []}
+        ],
+        do:
+          assert(
+            {text, for({type, value, _} <- found(text), do: {type, value})} == {text, matches}
+          )
+  end
+
   test "a URL with a comma is not cut into the values around the comma" do
     assert found("http://evil.com/a,8.8.8.8") == [{:url, "http://evil.com/a,8.8.8.8", 0}]
   end
