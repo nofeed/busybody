@@ -211,17 +211,20 @@ defmodule BusybodyWeb.SearchLiveTest do
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, "8.8.8.8 " <> Enum.map_join(1..1_001, " ", &"v#{&1}.example.com"))
       assert has_element?(view, "#save-form button", "Save 1002 values")
+      refute has_element?(view, "#hidden-ticks")
 
       view
       |> form("#search-filters")
       |> render_change(%{types: ["Domain"], verdicts: ["malicious", "missing"]})
 
       assert has_element?(view, "#save-form button", "Save 1001 values")
+      assert has_element?(view, "#hidden-ticks", "1 ticked value is hidden by the filters")
       save(view, "Domains")
       assert length(saved_values(scope, "Domains")) == 1_001
 
       view |> form("#search-filters") |> render_change(%{types: ["IPv4"], verdicts: ["missing"]})
       assert has_element?(view, "#save-form button[disabled]", "Save 0 values")
+      assert has_element?(view, "#hidden-ticks", "1002 ticked values are hidden by the filters")
     end
 
     test "saves nothing that a page makes up, and says what is wrong with a name", %{
@@ -235,6 +238,7 @@ defmodule BusybodyWeb.SearchLiveTest do
           do: render_click(view, "tick", %{"place" => place, "value" => "evil.com"})
 
       assert has_element?(view, "#save-form button", "Save 1 value")
+      refute has_element?(view, "#hidden-ticks")
       save(view, "Mine")
       assert saved_values(scope, "Mine") == ["8.8.8.8"]
 
@@ -283,7 +287,7 @@ defmodule BusybodyWeb.SearchLiveTest do
       end
     end
 
-    test "a save that fails logs nothing else of the text", %{conn: conn, scope: scope} do
+    test "a save that fails logs no value", %{conn: conn, scope: scope} do
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, "private words secret.example.com broken.example.com")
       tick(view, "#missing-domain-secret\\.example\\.com", false)
@@ -299,8 +303,9 @@ defmodule BusybodyWeb.SearchLiveTest do
           assert has_element?(view, "#save-form button:not([disabled])")
         end)
 
+      assert log =~ "Saving a blocklist raised Postgrex.Error"
       refute log =~ "private words"
-      refute log =~ "secret.example"
+      refute log =~ "example.com"
       assert Blocklists.list(scope) == []
     end
 
