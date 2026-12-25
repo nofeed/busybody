@@ -343,14 +343,25 @@ defmodule Busybody.Sources do
   defp reports({:error, reason}), do: [{:rejected, reason, nil}]
 
   defp finish_run(source, run, {:ok, counts}) do
-    plan(source, failures: 0)
-    update_run(run, Map.put(counts, :status, :ok))
+    if all_rejected?(counts) do
+      fail_run(source, run, :no_record_read, counts)
+    else
+      plan(source, failures: 0)
+      update_run(run, Map.put(counts, :status, :ok))
+    end
   end
 
-  defp finish_run(source, run, {:error, reason}) do
+  defp finish_run(source, run, {:error, reason}), do: fail_run(source, run, reason, %{})
+
+  defp all_rejected?(counts),
+    do:
+      counts.rejected > 0 and counts.new + counts.updated + counts.unchanged + counts.skipped == 0
+
+  defp fail_run(source, run, reason, counts) do
     retry_at = DateTime.add(DateTime.utc_now(), retry_seconds(reason, source.failures))
     plan(source, next_fetch_at: retry_at, failures: source.failures + 1)
-    update_run(run, %{status: status(reason), error: error(reason), retry_at: retry_at})
+    failure = %{status: status(reason), error: error(reason), retry_at: retry_at}
+    update_run(run, Map.merge(counts, failure))
   end
 
   defp plan(%Source{id: id}, changes),

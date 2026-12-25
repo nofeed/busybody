@@ -362,12 +362,23 @@ defmodule BusybodyWeb.SearchLiveTest do
       check all class <- member_of(classes() -- [:public]),
                 ip <- one_of([ipv4_tuple(class), ipv6_tuple(class)]),
                 text <- ip_text(ip),
+                # In a sentence, this is more likely code.
+                text != "::",
                 {:ok, type, value, _tags} = Normalise.classify(text),
                 max_runs: runs(:db) do
         search(view, "to #{text} and 1.1.1.1")
         assert looked_up() == ["1.1.1.1"]
         assert has_element?(view, "#internal-rows tr", Defang.defang(type, value))
       end
+    end
+
+    test "finds :: on a line of its own, and not in a sentence", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "::")
+      assert has_element?(view, "#internal-rows tr", "[:][:]")
+
+      search(view, "see :: now")
+      assert has_element?(view, "#search-summary", "No indicator found")
     end
 
     @tag :property_db
