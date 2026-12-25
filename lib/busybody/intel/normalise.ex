@@ -38,6 +38,7 @@ defmodule Busybody.Intel.Normalise do
             :overlaps_reserved
           ]
 
+  @min_ipv4_prefix 16
   @min_ipv6_prefix 32
 
   @type type ::
@@ -123,6 +124,10 @@ defmodule Busybody.Intel.Normalise do
     do: {:ok, type, value, Enum.filter(tags, &(&1 in [:host_bits | @tags]))}
 
   defp special({:error, :invalid}), do: {:error, :invalid}
+
+  @doc "The shortest prefixes of the networks that a person may add to a blocklist."
+  @spec min_prefixes() :: %{ipv4: 0..32, ipv6: 0..128}
+  def min_prefixes, do: %{ipv4: @min_ipv4_prefix, ipv6: @min_ipv6_prefix}
 
   @doc "Checks that a normalised network is not so large that one mistake blocks much of the internet."
   @spec check_size(type(), String.t(), min_ipv4_prefix :: 0..32) :: :ok | {:error, :too_large}

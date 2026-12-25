@@ -1,5 +1,8 @@
 defmodule Busybody.Blocklists.Blocklist do
-  @moduledoc "A saved filter over the observables, published at `/feeds/:slug.txt` and `.csv`."
+  @moduledoc """
+  A saved filter over the observables, published at `/feeds/:slug.txt` and `.csv`. One without types
+  and verdicts has no filter, and holds only the values that people add.
+  """
 
   use Ecto.Schema
 
@@ -42,9 +45,16 @@ defmodule Busybody.Blocklists.Blocklist do
     |> validate_format(:slug, ~r/\A[a-z0-9][a-z0-9-]{0,62}\z/,
       message: "use lower-case letters, digits and dashes"
     )
-    |> validate_length(:types, min: 1, message: "choose at least one")
-    |> validate_length(:verdicts, min: 1, message: "choose at least one")
+    |> validate_filter()
     |> validate_number(:min_score, greater_than_or_equal_to: 0, less_than_or_equal_to: 100)
     |> unique_constraint(:slug)
+  end
+
+  defp validate_filter(changeset) do
+    case {get_field(changeset, :types), get_field(changeset, :verdicts)} do
+      {[], [_ | _]} -> add_error(changeset, :types, "choose at least one")
+      {[_ | _], []} -> add_error(changeset, :verdicts, "choose at least one")
+      _both_or_neither -> changeset
+    end
   end
 end

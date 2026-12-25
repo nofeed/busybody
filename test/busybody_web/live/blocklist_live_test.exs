@@ -86,6 +86,26 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       assert has_element?(view, "#blocklist-form", "must be less than or equal to 100")
     end
 
+    test "makes a list without a filter, for values added by hand", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/blocklists/new")
+
+      view
+      |> form("#blocklist-form")
+      |> render_submit(blocklist: %{name: "By hand", types: [""], verdicts: [""]})
+
+      assert_patch(view)
+      assert has_element?(view, "header", "Only the values you add")
+      assert has_element?(view, "#count", "0")
+
+      add = &(view |> form("#entry-form", entry: %{text: &1, kind: "include"}) |> render_submit())
+      add.("8.8.8.8")
+      assert has_element?(view, "#count", "1")
+
+      add.("45.0.0.0/8")
+      assert has_element?(view, "#flash-error", "45[.]0[.]0[.]0/8 is too large to block")
+      assert has_element?(view, "#count", "1")
+    end
+
     test "starts from a search", %{conn: conn} do
       {:ok, search, _html} = live(conn, ~p"/")
 
