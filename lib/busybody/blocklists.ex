@@ -23,6 +23,10 @@ defmodule Busybody.Blocklists do
           last_seen: DateTime.t() | nil,
           expires_at: DateTime.t() | nil
         }
+  @type value :: %{:type => Normalise.type(), :value => String.t(), optional(atom()) => term()}
+  @type refusal ::
+          {:invalid | :not_public | :too_large, value :: String.t()}
+          | {:allowlisted, value :: String.t(), name :: String.t()}
   @type version :: %{digest: String.t(), changed_at: DateTime.t()}
 
   @doc "Lists the blocklists by name, each with its latest pull in `pulls`."
@@ -111,12 +115,9 @@ defmodule Busybody.Blocklists do
   networks larger than `Busybody.Intel.Normalise.min_prefixes/0`, and values on the allowlist. One
   refused value refuses them all.
   """
-  @spec put_entries(Scope.t(), Blocklist.t(), :include | :exclude, [
-          %{:type => Normalise.type(), :value => String.t(), optional(atom()) => term()}
-        ]) ::
+  @spec put_entries(Scope.t(), Blocklist.t(), :include | :exclude, [value()]) ::
           :ok
-          | {:error, {:invalid | :not_public | :too_large, value :: String.t()}}
-          | {:error, {:allowlisted, value :: String.t(), name :: String.t()}}
+          | {:error, refusal()}
           | {:error, {:host_bits, pasted :: String.t(), network :: String.t()}}
   def put_entries(%Scope{} = scope, %Blocklist{} = blocklist, kind, values) do
     with :ok <- Extractor.check_host_bits(values),
@@ -124,22 +125,70 @@ defmodule Busybody.Blocklists do
          do: insert_entries(scope, blocklist, kind, values)
   end
 
-  defp check_entries(:exclude, _values), do: :ok
-
   defp check_entries(:include, values) do
-    bound = Normalise.min_prefixes().ipv4
+    refusals = refusals(values)
 
     Enum.find_value(values, :ok, fn %{type: type, value: value} ->
-      with {:ok, _type, _value, []} <- Normalise.normalise(type, value),
-           :ok <- Normalise.check_size(type, value, bound),
-           nil <- Allowlist.covering(type, value) do
-        nil
-      else
-        {:ok, _type, _value, _tags} -> {:error, {:not_public, value}}
-        {:error, reason} -> {:error, {reason, value}}
-        %Allowlist.Entry{name: name} -> {:error, {:allowlisted, value, name}}
-      end
+      if refusal = refusals[{type, value}], do: {:error, refusal}
     end)
+  end
+
+  defp check_entries(:exclude, values) do
+    Enum.find_value(values, :ok, fn %{type: type, value: value} ->
+      if unsafe(type, value) == :invalid, do: {:error, {:invalid, value}}
+    end)
+  end
+
+  @doc "The values that may not be included, and why."
+  @spec refusals([value()]) :: %{{Normalise.type(), String.t()} => refusal()}
+  def refusals(values) do
+    unsafe =
+      for %{type: type, value: value} <- values,
+          reason = unsafe(type, value),
+          into: %{},
+          do: {{type, value}, {reason, value}}
+
+    values
+    |> Enum.reject(&is_map_key(unsafe, {&1.type, &1.value}))
+    |> Allowlist.covering()
+    |> Map.new(fn {{_type, value} = key, entry} -> {key, {:allowlisted, value, entry.name}} end)
+    |> Map.merge(unsafe)
+  end
+
+  # A value that is not in the normal form would slip past the other checks: `::ffff:45.0.0.0/104`
+  # is `45.0.0.0/8`.
+  defp unsafe(type, value) do
+    with {:ok, ^type, ^value, []} <- Normalise.normalise(type, value),
+         :ok <- Normalise.check_size(type, value, Normalise.min_prefixes().ipv4) do
+      nil
+    else
+      {:ok, ^type, ^value, _tags} -> :not_public
+      {:error, :too_large} -> :too_large
+      _other_form -> :invalid
+    end
+  end
+
+  @doc "The includes that the blocklist does not serve, and why."
+  @spec unserved(Blocklist.t(), DateTime.t()) ::
+          %{{Normalise.type(), String.t()} => refusal() | {:false_positive, String.t()}}
+  def unserved(%Blocklist{} = blocklist, now) do
+    includes = for %{kind: :include} = entry <- blocklist.entries, do: entry
+    contents = Contents.query(blocklist, now)
+
+    served =
+      from(c in contents,
+        where: c.value in ^Enum.map(includes, & &1.value),
+        select: {c.type, c.value}
+      )
+      |> Repo.all()
+      |> MapSet.new()
+
+    unserved = Enum.reject(includes, &({&1.type, &1.value} in served))
+    refusals = refusals(unserved)
+
+    for %{type: type, value: value} <- unserved, into: %{} do
+      {{type, value}, Map.get(refusals, {type, value}, {:false_positive, value})}
+    end
   end
 
   defp insert_entries(scope, blocklist, kind, values) do
@@ -160,10 +209,13 @@ defmodule Busybody.Blocklists do
 
     {:ok, :ok} =
       Repo.transact(fn ->
-        Repo.insert_all(Entry, rows,
-          on_conflict: {:replace, [:kind, :updated_at]},
-          conflict_target: [:blocklist_id, :type, :value]
-        )
+        # A statement takes at most 65,535 parameters.
+        for rows <- Enum.chunk_every(rows, 5_000) do
+          Repo.insert_all(Entry, rows,
+            on_conflict: {:replace, [:kind, :updated_at]},
+            conflict_target: [:blocklist_id, :type, :value]
+          )
+        end
 
         details = %{values: Enum.map(rows, & &1.value)}
         Audit.log!(scope, "blocklist.#{kind}", blocklist.slug, details)

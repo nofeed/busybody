@@ -115,22 +115,32 @@ defmodule Busybody.Allowlist do
 
   @doc "The entry that keeps a value off the blocklists, or nil."
   @spec covering(Normalise.type(), String.t()) :: Entry.t() | nil
-  def covering(type, value) do
-    covers = Enum.reduce(covers(), fn one, any -> dynamic(^any or ^one) end)
-    entries = from e in Entry, where: ^covers, order_by: [e.preset, e.id], limit: 1
+  def covering(type, value), do: covering([%{type: type, value: value}])[{type, value}]
 
-    Repo.one(
-      from i in fragment(
-             "SELECT ?::text AS type, ?::text AS value, ?::inet AS ip",
-             ^Atom.to_string(type),
-             ^value,
-             type(^Intel.ip(type, value), Intel.Inet)
-           ),
-           as: :item,
-           inner_lateral_join: e in subquery(entries),
-           on: true,
-           select: e
-    )
+  @doc "The entries that keep values off the blocklists, by the type and value they cover."
+  @spec covering([%{:type => Normalise.type(), :value => String.t(), optional(atom()) => term()}]) ::
+          %{{Normalise.type(), String.t()} => Entry.t()}
+  def covering(values) do
+    types = Enum.map(values, &Atom.to_string(&1.type))
+    ips = Enum.map(values, &Intel.ip(&1.type, &1.value))
+
+    covers()
+    |> Enum.flat_map(fn cover ->
+      Repo.all(
+        from i in fragment(
+               "SELECT * FROM unnest(?::text[], ?::text[], ?::inet[]) AS item(type, value, ip)",
+               ^types,
+               ^Enum.map(values, & &1.value),
+               type(^ips, {:array, Intel.Inet})
+             ),
+             as: :item,
+             inner_lateral_join: e in subquery(from e in Entry, where: ^cover),
+             on: true,
+             select: {i.type, i.value, e}
+      )
+    end)
+    |> Enum.sort_by(fn {_type, _value, entry} -> {entry.preset, entry.id} end, :desc)
+    |> Map.new(fn {type, value, entry} -> {{String.to_existing_atom(type), value}, entry} end)
   end
 
   @doc """

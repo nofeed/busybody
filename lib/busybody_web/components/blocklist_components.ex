@@ -41,6 +41,9 @@ defmodule BusybodyWeb.BlocklistComponents do
 
   def refusal_text({:invalid, value}), do: "#{Defang.defang(value)} is not a valid value."
 
+  def refusal_text({:false_positive, value}),
+    do: "#{display_value(value)} is marked as a false positive, or contains one."
+
   def refusal_text({:too_large, value}) do
     min = Normalise.min_prefixes()
 
