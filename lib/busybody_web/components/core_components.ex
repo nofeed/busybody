@@ -387,7 +387,7 @@ defmodule BusybodyWeb.CoreComponents do
         </thead>
         <tbody id={@id} phx-update={@stream} class="divide-y divide-gray-200">
           <tr :for={{id, row} <- @rows} id={id}>
-            <td :for={col <- @col} class="px-5 py-3">{render_slot(col, row)}</td>
+            <td :for={col <- @col} class="px-5 py-3 has-[>input]:w-0">{render_slot(col, row)}</td>
           </tr>
         </tbody>
       </table>

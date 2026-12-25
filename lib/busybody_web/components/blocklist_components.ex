@@ -61,6 +61,31 @@ defmodule BusybodyWeb.BlocklistComponents do
     "#{pasted} is one host in #{network}. Enter #{host} or #{network}."
   end
 
+  attr :blocklist, Blocklist, required: true
+  attr :token, :string, required: true
+
+  @doc "The address of a blocklist with its new token, which is shown once."
+  def new_token(assigns) do
+    ~H"""
+    <section id="new-token" class="mb-8 rounded-xl border border-blue-200 bg-blue-50 p-6">
+      <h2 class="text-lg font-semibold">Copy this address now</h2>
+      <p class="mt-1 text-gray-700">
+        It holds the secret token of the blocklist, which is not shown again. Give it to your firewall.
+      </p>
+      <div class="mt-4 flex flex-wrap items-center gap-3">
+        <code id="token-url" class="break-all rounded bg-white px-3 py-2 font-mono text-sm">{feed_url(
+          @blocklist,
+          :txt,
+          %{token: @token}
+        )}</code>
+        <.copy_button id="copy-token-url" text={feed_url(@blocklist, :txt, %{token: @token})}>
+          Copy URL
+        </.copy_button>
+      </div>
+    </section>
+    """
+  end
+
   attr :pulls, :list, required: true
   attr :id, :string, required: true
 

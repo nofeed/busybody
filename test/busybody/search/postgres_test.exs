@@ -40,6 +40,19 @@ defmodule Busybody.Search.PostgresTest do
               ], [{"1.10.32.1", 0}]}
   end
 
+  test "a value known only through networks comes with the one with the highest score" do
+    ingest(source_fixture(%{confidence: 40}), ipv4_cidr: "8.8.0.0/16")
+    ingest(source_fixture(%{confidence: 90}), ipv4_cidr: "8.8.8.0/24", ipv4: "8.8.8.8")
+
+    covered = fn text ->
+      %{covered: covered} = text |> Extractor.extract() |> Search.lookup(@now)
+      Enum.map(covered, &{&1.match.value, &1.network.value})
+    end
+
+    assert covered.("8.8.8.9 8.8.8.8 8.8.9.0/24 9.9.9.9") ==
+             [{"8.8.8.9", "8.8.8.0/24"}, {"8.8.9.0/24", "8.8.0.0/16"}]
+  end
+
   test "a searched network finds the known addresses inside it" do
     ingest(source_fixture(), ipv4: "8.8.8.8", ipv4: "8.8.4.4", ipv4: "9.9.9.9")
 
