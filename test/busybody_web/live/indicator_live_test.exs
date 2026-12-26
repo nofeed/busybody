@@ -117,7 +117,8 @@ defmodule BusybodyWeb.IndicatorLiveTest do
     end
 
     test "an unknown indicator is not found", %{conn: conn} do
-      assert_raise Ecto.NoResultsError, fn -> live(conn, ~p"/indicators/0") end
+      for id <- [0, 2 ** 63],
+          do: assert_raise(Ecto.NoResultsError, fn -> live(conn, ~p"/indicators/#{id}") end)
     end
 
     test "says when the allowlist covers it, and cannot block it", %{conn: conn, scope: scope} do

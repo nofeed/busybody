@@ -17,6 +17,7 @@ defmodule Busybody.Allowlist do
   alias Busybody.Intel
   alias Busybody.Intel.Normalise
   alias Busybody.Repo
+  alias Busybody.Storable
 
   @presets_file "priv/allowlist.csv"
   @external_resource @presets_file
@@ -61,9 +62,15 @@ defmodule Busybody.Allowlist do
   end
 
   @spec add(Scope.t(), [Extractor.match()], String.t()) ::
-          :ok | {:error, {:host_bits, pasted :: String.t(), network :: String.t()}}
+          :ok | {:error, :name | {:host_bits, pasted :: String.t(), network :: String.t()}}
   def add(%Scope{user: %User{role: :admin}} = scope, matches, name) do
-    with :ok <- Extractor.check_host_bits(matches), do: insert(scope, matches, name)
+    with :ok <- check_name(name),
+         :ok <- Extractor.check_host_bits(matches),
+         do: insert(scope, matches, name)
+  end
+
+  defp check_name(name) do
+    if String.length(name) <= 100 and Storable.check(name) == :ok, do: :ok, else: {:error, :name}
   end
 
   defp insert(scope, matches, name) do

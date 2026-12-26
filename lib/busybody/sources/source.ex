@@ -8,8 +8,12 @@ defmodule Busybody.Sources.Source do
   alias Busybody.EncryptedMap
   alias Busybody.Intel.{Normalise, TLP}
   alias Busybody.Sources.Connector
+  alias Busybody.Storable
 
   @type t :: %__MODULE__{}
+
+  # 30 days.
+  @max_interval 43_200
 
   schema "sources" do
     field :name, :string
@@ -57,9 +61,11 @@ defmodule Busybody.Sources.Source do
     |> config_changeset(filled(settings, params))
     |> cast(params, [:name, :interval_minutes, :confidence])
     |> validate_required([:name, :interval_minutes, :confidence])
-    |> validate_number(:interval_minutes, greater_than: 0)
+    |> validate_length(:name, max: 100)
+    |> validate_number(:interval_minutes, greater_than: 0, less_than_or_equal_to: @max_interval)
     |> validate_number(:confidence, greater_than_or_equal_to: 0, less_than_or_equal_to: 100)
     |> unique_constraint(:name)
+    |> Storable.validate([:name, :config])
     |> check_url(settings)
     |> put_secrets(source, filled(secrets, params))
     |> refuse_http_with_secret()

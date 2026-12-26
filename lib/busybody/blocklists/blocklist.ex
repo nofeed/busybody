@@ -10,6 +10,7 @@ defmodule Busybody.Blocklists.Blocklist do
 
   alias Busybody.Blocklists.{Entry, Pull}
   alias Busybody.Intel.{Normalise, TLP}
+  alias Busybody.Storable
 
   @type t :: %__MODULE__{}
 
@@ -45,6 +46,7 @@ defmodule Busybody.Blocklists.Blocklist do
     |> validate_format(:slug, ~r/\A[a-z0-9][a-z0-9-]{0,62}\z/,
       message: "use lower-case letters, digits and dashes"
     )
+    |> Storable.validate([:name, :labels])
     |> validate_filter()
     |> validate_number(:min_score, greater_than_or_equal_to: 0, less_than_or_equal_to: 100)
     |> unique_constraint(:slug)

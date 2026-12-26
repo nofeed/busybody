@@ -26,6 +26,7 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
 
     create unique_index(:sources, [:name])
     create constraint(:sources, :confidence_range, check: "confidence BETWEEN 0 AND 100")
+    create constraint(:sources, :interval_minutes_positive, check: "interval_minutes > 0")
 
     # No source may send IPv4 networks larger than /12, not even Spamhaus DROP.
     create constraint(:sources, :min_ipv4_prefix_range,
@@ -61,7 +62,11 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
              where: "type IN ('ipv4_cidr', 'ipv6_cidr')"
            )
 
-    create index(:observables, [:expires_at])
+    # The limits, "Never block" and the excludes read the address, and people see the value.
+    create constraint(:observables, :ip_is_value,
+             check:
+               "ip IS NOT DISTINCT FROM CASE WHEN type IN ('ipv4', 'ipv6', 'ipv4_cidr', 'ipv6_cidr') THEN value::inet END"
+           )
 
     create table(:source_reports) do
       add :observable_id, references(:observables, on_delete: :delete_all), null: false
@@ -78,6 +83,7 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
       timestamps(type: :utc_datetime_usec)
     end
 
+    create constraint(:source_reports, :confidence_range, check: "confidence BETWEEN 0 AND 100")
     create unique_index(:source_reports, [:observable_id, :source_id])
     create index(:source_reports, [:source_id])
 

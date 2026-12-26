@@ -191,6 +191,13 @@ defmodule Busybody.BlocklistsTest do
       assert Blocklists.count(blocklist, @now) == 20_000
     end
 
+    test "takes a value that comes twice once", %{scope: scope} do
+      {blocklist, _} = blocklist_fixture(scope)
+      value = %{type: :ipv4, value: "8.8.8.8"}
+      assert Blocklists.put_entries(scope, blocklist, :include, [value, value]) == :ok
+      assert [%{value: "8.8.8.8"}] = Blocklists.get!(scope, blocklist.id).entries
+    end
+
     test "a list made with values is not made when one is refused", %{scope: scope} do
       list = %{name: "A", slug: "a", types: [], verdicts: []}
       values = Extractor.extract("8.8.8.8 45.0.0.0/8")
@@ -419,5 +426,27 @@ defmodule Busybody.BlocklistsTest do
   test "an audit event cannot be changed", %{scope: scope} do
     blocklist_fixture(scope)
     assert_raise Postgrex.Error, ~r/cannot be changed/, fn -> Repo.delete_all(Event) end
+  end
+
+  test "the audit log cannot be emptied at once" do
+    assert_raise Postgrex.Error, ~r/cannot be changed/, fn ->
+      Repo.query!("TRUNCATE audit_events")
+    end
+  end
+
+  for {table, columns, values} <- [
+        {"observables", "type, value", "'ipv4_cidr', '0.0.0.0/0'"},
+        {"blocklist_entries", "blocklist_id, kind, type, value",
+         "1, 'include', 'ipv4_cidr', '0.0.0.0/0'"},
+        {"allowlist_entries", "name, preset, type, value", "'a', false, 'ipv4', '8.8.8.8'"}
+      ] do
+    test "#{table} takes no address without its ip" do
+      assert_raise Postgrex.Error, ~r/ip_is_value/, fn ->
+        Repo.query!("""
+        INSERT INTO #{unquote(table)} (#{unquote(columns)}, inserted_at, updated_at)
+        VALUES (#{unquote(values)}, now(), now())
+        """)
+      end
+    end
   end
 end

@@ -2,7 +2,7 @@ defmodule Busybody.Repo.Migrations.CreateFetching do
   use Ecto.Migration
 
   def up do
-    Oban.Migration.up()
+    Oban.Migration.up(version: 14)
 
     create table(:fetch_runs) do
       add :source_id, references(:sources, on_delete: :delete_all), null: false

@@ -4,7 +4,7 @@ defmodule Busybody.Sources do
   import Ecto.Query
 
   alias Busybody.Accounts.{Scope, User}
-  alias Busybody.{Audit, Intel, PrivateTask, Repo}
+  alias Busybody.{Audit, Intel, PrivateTask, Repo, Storable}
   alias Busybody.Sources.{Connector, FetchRun, FetchWorker, RefusedError, Source, TooLargeError}
   alias Busybody.Sources.Connectors.Taxii
 
@@ -394,7 +394,7 @@ defmodule Busybody.Sources do
   defp reports({:error, reason}), do: [{:rejected, reason, nil}]
 
   defp kept(object, items) do
-    case Intel.check_storable(object) do
+    case Storable.check(object) do
       :ok -> items
       {:error, reason} -> [{:rejected, reason, object["type"]}]
     end

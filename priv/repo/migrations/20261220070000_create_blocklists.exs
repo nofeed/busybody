@@ -26,6 +26,12 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
             """,
             "DROP TRIGGER audit_events_append_only ON audit_events"
 
+    execute """
+            CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON audit_events
+            FOR EACH STATEMENT EXECUTE FUNCTION refuse_audit_change()
+            """,
+            "DROP TRIGGER audit_events_no_truncate ON audit_events"
+
     create table(:false_positives) do
       add :observable_id, references(:observables, on_delete: :delete_all), null: false
       add :user_id, references(:users, on_delete: :nilify_all)
@@ -58,6 +64,13 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
       timestamps(type: :utc_datetime_usec)
     end
 
+    create constraint(:blocklist_entries, :kind_known, check: "kind IN ('include', 'exclude')")
+
+    create constraint(:blocklist_entries, :ip_is_value,
+             check:
+               "ip IS NOT DISTINCT FROM CASE WHEN type IN ('ipv4', 'ipv6', 'ipv4_cidr', 'ipv6_cidr') THEN value::inet END"
+           )
+
     create unique_index(:blocklist_entries, [:blocklist_id, :type, :value])
     create index(:blocklist_entries, ["ip inet_ops"], using: :gist)
 
@@ -78,6 +91,11 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
       add :preset, :boolean, null: false
       timestamps(type: :utc_datetime_usec)
     end
+
+    create constraint(:allowlist_entries, :ip_is_value,
+             check:
+               "ip IS NOT DISTINCT FROM CASE WHEN type IN ('ipv4', 'ipv6', 'ipv4_cidr', 'ipv6_cidr') THEN value::inet END"
+           )
 
     create unique_index(:allowlist_entries, [:type, :value, :preset])
     create index(:allowlist_entries, ["ip inet_ops"], using: :gist)

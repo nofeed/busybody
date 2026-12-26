@@ -211,7 +211,7 @@ defmodule Busybody.Blocklists do
     now = DateTime.utc_now()
 
     rows =
-      for %{type: type, value: value} <- values do
+      for %{type: type, value: value} <- values, uniq: true do
         %{
           blocklist_id: blocklist.id,
           kind: kind,

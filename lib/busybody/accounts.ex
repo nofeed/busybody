@@ -7,7 +7,7 @@ defmodule Busybody.Accounts do
   alias Busybody.Repo
 
   alias Busybody.Accounts.{Scope, User, UserNotifier, UserToken}
-  alias Busybody.{Attempts, Audit}
+  alias Busybody.{Attempts, Audit, Storable}
 
   ## Database getters
 
@@ -24,7 +24,7 @@ defmodule Busybody.Accounts do
 
   """
   def get_user_by_email(email) when is_binary(email) do
-    Repo.get_by(User, email: email)
+    if Storable.check(email) == :ok, do: Repo.get_by(User, email: email)
   end
 
   @doc """
@@ -41,7 +41,7 @@ defmodule Busybody.Accounts do
   """
   def get_user_by_email_and_password(email, password)
       when is_binary(email) and is_binary(password) do
-    user = Repo.get_by(User, email: email)
+    user = get_user_by_email(email)
     if User.valid_password?(user, password), do: user
   end
 
