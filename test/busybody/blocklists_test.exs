@@ -206,6 +206,49 @@ defmodule Busybody.BlocklistsTest do
       assert {:error, %Ecto.Changeset{}} = Blocklists.create_with(scope, list, [hd(values)])
     end
 
+    test "a value added during a pull is in neither the version nor the rows", %{scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope, %{types: [], verdicts: []})
+      :ok = Blocklists.put_entries(scope, blocklist, :include, Extractor.extract("8.8.8.8"))
+
+      pull = fn on_version ->
+        Blocklists.reduce_while(blocklist, :txt, DateTime.utc_now(), nil, fn
+          {:version, version}, nil ->
+            on_version.()
+            {:cont, version.digest}
+
+          {:rows, rows}, digest ->
+            {:cont, {digest, Enum.map(rows, & &1.value)}}
+        end)
+      end
+
+      add = fn ->
+        :ok = Blocklists.put_entries(scope, blocklist, :include, Extractor.extract("9.9.9.9"))
+      end
+
+      assert {digest, ["8.8.8.8"]} = pull.(add)
+      assert digest == Base.encode16(:crypto.hash(:md5, "8.8.8.8"), case: :lower)
+      assert {later, ["8.8.8.8", "9.9.9.9"]} = pull.(fn -> :ok end)
+      assert later == Base.encode16(:crypto.hash(:md5, "8.8.8.8\n9.9.9.9"), case: :lower)
+    end
+
+    test "a slow client may take longer than a query", %{scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+
+      # The sandbox has no time limit for a connection, so this one is real, and sees no blocklist.
+      impatient =
+        start_supervised!({Repo, name: nil, pool: DBConnection.ConnectionPool, timeout: 100})
+
+      sandbox = Repo.put_dynamic_repo(impatient)
+
+      assert Blocklists.reduce_while(blocklist, :txt, DateTime.utc_now(), nil, fn
+               {:version, _version}, nil ->
+                 Process.sleep(300)
+                 {:cont, :finished}
+             end) == :finished
+
+      Repo.put_dynamic_repo(sandbox)
+    end
+
     test "says which includes are not served, and why", %{scope: scope} do
       {blocklist, _} = blocklist_fixture(scope, %{types: [:ipv4_cidr], min_score: 0})
       wide = source_fixture(%{confidence: 90, min_ipv4_prefix: 12})
