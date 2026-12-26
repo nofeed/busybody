@@ -104,8 +104,6 @@ if config_env() == :prod do
         """
     end
 
-  config :busybody, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
-
   # The keys of the secrets in the database, separate from SECRET_KEY_BASE so that replacing that
   # one after a break-in does not make them unreadable. See Busybody.Secrets.
   if keys = System.get_env("BUSYBODY_SECRET_KEYS"), do: config(:busybody, :secret_keys, keys)
@@ -114,15 +112,20 @@ if config_env() == :prod do
          :secret_key_file,
          System.get_env("BUSYBODY_SECRET_KEY_FILE", "/data/keys/secret.keys")
 
+  # Every address, also of a machine whose kernel has IPv6 off.
+  every_address =
+    case :gen_tcp.listen(0, [:inet6]) do
+      {:ok, socket} ->
+        :ok = :gen_tcp.close(socket)
+        {0, 0, 0, 0, 0, 0, 0, 0}
+
+      {:error, _no_ipv6} ->
+        {0, 0, 0, 0}
+    end
+
   config :busybody, BusybodyWeb.Endpoint,
     url: url,
-    http: [
-      # Enable IPv6 and bind on all interfaces.
-      # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
-      # See the documentation on https://bandit.hexdocs.pm/Bandit.html#t:options/0
-      # for details about using IPv6 vs IPv4 and loopback vs public addresses.
-      ip: {0, 0, 0, 0, 0, 0, 0, 0}
-    ],
+    http: [ip: every_address],
     secret_key_base: secret_key_base
 
   # ## SSL Support
