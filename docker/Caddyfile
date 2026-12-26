@@ -11,4 +11,4 @@
 
 {$BUSYBODY_URL}
 
-reverse_proxy app:4000
+reverse_proxy busybody:4000

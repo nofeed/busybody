@@ -73,7 +73,12 @@ services:
       ABUSECH_AUTH_KEY: ${ABUSECH_AUTH_KEY:-}
     volumes:
       - keys:/data/keys
-    networks: [database, internet, proxy]
+    networks:
+      database:
+      internet:
+      # Caddy uses this name: `app` is on `internet` too, where Caddy has no fixed address.
+      proxy:
+        aliases: [busybody]
     ports: ["127.0.0.1:4000:4000"]
     mem_limit: 768m
     restart: unless-stopped

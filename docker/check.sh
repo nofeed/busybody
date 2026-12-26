@@ -92,6 +92,16 @@ for _ in $(seq 30); do healthy 2>/dev/null && break || sleep 1; done
 healthy || fail "Caddy does not reach it"
 step "it starts again on the same volumes, behind Caddy"
 
+curl -ks -o /dev/null -H "X-Forwarded-For: 203.0.113.9" "https://localhost/feeds/none.txt?token=wrong"
+client=$(docker compose exec -T db psql -U postgres -At busybody -c \
+  "SELECT regexp_replace(key, '.*:', '') FROM attempts WHERE key LIKE 'feed-%'")
+caddy=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' \
+  "$(docker compose --profile tls ps --quiet caddy)")
+grep -Eqx '[0-9.]+' <<<"$client" || fail "it stored no single address for a request: $client"
+! grep -qwF "$client" <<<"203.0.113.9 $caddy" ||
+  fail "it takes $client for the client, which is Caddy or forged"
+step "behind Caddy, it knows the address of the client"
+
 docker compose stop app
 curl -ks -o /dev/null "https://localhost/feeds/none.txt?token=visible-secret"
 log=$(docker compose --profile tls logs caddy)
