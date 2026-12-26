@@ -84,6 +84,13 @@ read them are in `/data/keys/secret.keys`, which the first start creates, or in
 cannot give those secrets back.** To change the key, run `Busybody.Release.rotate_key()`, restart,
 then run `Busybody.Release.retire_keys()`.
 
+## Logs of PostgreSQL
+
+busybody never logs what people paste into the search page, but PostgreSQL has a log of its own, and
+its errors can name values. Set `log_error_verbosity = terse` to leave out most of them. The first
+line of an error can still quote a value. Turning on `log_statement`, `log_min_duration_statement` or
+`log_parameter_max_length_on_error`, which are off by default, can log pasted values too.
+
 ## Roadmap
 
 Version 0.1:
