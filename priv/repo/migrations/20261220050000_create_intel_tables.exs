@@ -16,6 +16,8 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
       add :min_ipv4_prefix, :integer, null: false, default: 16
       add :accepted_tags, {:array, :text}, null: false, default: []
       add :cursor, :map
+      # Goes up when a source moves to another feed, so a fetch of the old one stops.
+      add :feed_version, :integer, null: false, default: 0
       add :terms_accepted_at, :utc_datetime_usec
       add :next_fetch_at, :utc_datetime_usec
       add :failures, :integer, null: false, default: 0
@@ -29,6 +31,11 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
     create constraint(:sources, :min_ipv4_prefix_range,
              check: "min_ipv4_prefix BETWEEN 12 AND 32"
            )
+
+    # The default sources that were installed once, so that a deleted one does not come back.
+    create table(:installed_presets, primary_key: false) do
+      add :key, :text, primary_key: true
+    end
 
     create table(:observables) do
       add :type, :text, null: false
@@ -46,7 +53,14 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
     end
 
     create unique_index(:observables, [:type, :value])
-    create index(:observables, ["ip inet_ops"], using: :gist)
+    create index(:observables, [:ip])
+
+    create index(:observables, ["ip inet_ops"],
+             name: :observables_networks_index,
+             using: :gist,
+             where: "type IN ('ipv4_cidr', 'ipv6_cidr')"
+           )
+
     create index(:observables, [:expires_at])
 
     create table(:source_reports) do

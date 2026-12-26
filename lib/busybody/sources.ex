@@ -19,6 +19,7 @@ defmodule Busybody.Sources do
   #   three of the lists it combines. https://github.com/stamparm/ipsum
   @presets [
     %{
+      key: "spamhaus_drop",
       name: "Spamhaus DROP",
       connector: "generic_list",
       config: %{"url" => "https://www.spamhaus.org/drop/drop.txt", "type" => "ipv4_cidr"},
@@ -30,6 +31,7 @@ defmodule Busybody.Sources do
       enabled: true
     },
     %{
+      key: "feodo_tracker",
       name: "Feodo Tracker",
       connector: "generic_list",
       config: %{
@@ -42,6 +44,7 @@ defmodule Busybody.Sources do
       enabled: true
     },
     %{
+      key: "ipsum",
       name: "IPsum",
       connector: "generic_list",
       config: %{
@@ -52,9 +55,27 @@ defmodule Busybody.Sources do
       confidence: 60,
       enabled: true
     },
-    %{name: "ThreatFox", connector: "threatfox", provider: "abuse.ch", confidence: 75},
-    %{name: "URLhaus", connector: "urlhaus", provider: "abuse.ch", confidence: 80},
-    %{name: "MalwareBazaar", connector: "malware_bazaar", provider: "abuse.ch", confidence: 90}
+    %{
+      key: "threatfox",
+      name: "ThreatFox",
+      connector: "threatfox",
+      provider: "abuse.ch",
+      confidence: 75
+    },
+    %{
+      key: "urlhaus",
+      name: "URLhaus",
+      connector: "urlhaus",
+      provider: "abuse.ch",
+      confidence: 80
+    },
+    %{
+      key: "malware_bazaar",
+      name: "MalwareBazaar",
+      connector: "malware_bazaar",
+      provider: "abuse.ch",
+      confidence: 90
+    }
   ]
 
   # abuse.ch sources are presets: they are edited, for their Auth-Key, but not added again.
@@ -65,18 +86,32 @@ defmodule Busybody.Sources do
   @first_retry_minutes 5
   @max_retry_minutes 1_440
 
-  @doc "Adds the sources that ship with busybody. Ones that are already there stay as they are."
+  @doc """
+  Adds the sources that ship with busybody, each only once: one that was renamed, changed or deleted
+  since stays that way.
+  """
   @spec install_presets() :: :ok
   def install_presets do
-    for preset <- @presets do
-      interval = Connector.module(preset.connector).default_interval()
+    {:ok, :ok} =
+      Repo.transact(fn ->
+        keys = for preset <- @presets, do: %{key: preset.key}
 
-      %Source{interval_minutes: interval}
-      |> Map.merge(preset)
-      |> Repo.insert!(on_conflict: :nothing, conflict_target: [:name])
-    end
+        {_count, new} =
+          Repo.insert_all("installed_presets", keys, on_conflict: :nothing, returning: [:key])
+
+        for preset <- @presets, %{key: preset.key} in new, do: install(preset)
+        {:ok, :ok}
+      end)
 
     :ok
+  end
+
+  defp install(preset) do
+    interval = Connector.module(preset.connector).default_interval()
+
+    %Source{interval_minutes: interval}
+    |> Map.merge(Map.delete(preset, :key))
+    |> Repo.insert!(on_conflict: :nothing, conflict_target: [:name])
   end
 
   @spec get(integer()) :: Source.t() | nil
