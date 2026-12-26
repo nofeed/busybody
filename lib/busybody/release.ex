@@ -27,12 +27,13 @@ defmodule Busybody.Release do
   BEGIN
     FOR app IN
       SELECT DISTINCT grantee FROM information_schema.role_table_grants
-      WHERE table_schema = current_schema AND table_name IN ('audit_events', 'schema_migrations')
+      WHERE table_schema = current_schema
+        AND table_name IN ('audit_events', 'schema_migrations', 'installed_presets')
         AND grantor = current_user AND grantee NOT IN (current_user, 'PUBLIC')
     LOOP
-      EXECUTE format('REVOKE ALL ON audit_events, schema_migrations FROM %I', app);
+      EXECUTE format('REVOKE ALL ON audit_events, schema_migrations, installed_presets FROM %I', app);
       EXECUTE format('GRANT SELECT, INSERT ON audit_events TO %I', app);
-      EXECUTE format('GRANT SELECT ON schema_migrations TO %I', app);
+      EXECUTE format('GRANT SELECT ON schema_migrations, installed_presets TO %I', app);
     END LOOP;
   END $$
   """

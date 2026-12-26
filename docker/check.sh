@@ -64,6 +64,8 @@ DROP TRIGGER audit_events_append_only ON audit_events
 ALTER TABLE audit_events DISABLE TRIGGER ALL
 INSERT INTO schema_migrations (version) VALUES (1)
 DELETE FROM schema_migrations
+INSERT INTO installed_presets (key) VALUES ('x')
+DELETE FROM installed_presets
 CREATE TABLE mine (id int)
 CREATE TEMPORARY TABLE mine (id int)
 CREATE ROLE mine
