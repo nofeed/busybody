@@ -10,7 +10,8 @@ defmodule Busybody.Intel do
   alias Busybody.Sources.{Source, SourceObject}
 
   @batch_size 1_000
-  @scoring_wait :timer.seconds(60)
+  # For the wait and the work together: in a transaction, only its own timeout counts.
+  @scoring_timeout :timer.seconds(75)
   @max_description 500
   @day_seconds 86_400
 
@@ -268,10 +269,10 @@ defmodule Busybody.Intel do
   defp scoring(work) do
     Repo.transact(
       fn ->
-        Repo.query!("SELECT pg_advisory_xact_lock(1, 1)", [], timeout: @scoring_wait)
+        Repo.query!("SELECT pg_advisory_xact_lock(1, 1)")
         work.()
       end,
-      timeout: @scoring_wait + :timer.seconds(15)
+      timeout: @scoring_timeout
     )
   end
 
