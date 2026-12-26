@@ -12,7 +12,7 @@ defmodule BusybodyWeb.SearchLive do
   import BusybodyWeb.IndicatorComponents
   import BusybodyWeb.SourceComponents, only: [excerpt: 1]
 
-  alias Busybody.{Blocklists, Extractor, Search}
+  alias Busybody.{Blocklists, Extractor, PrivateTask, Search}
   alias Busybody.Blocklists.Blocklist
   alias Busybody.Intel.Normalise
 
@@ -124,6 +124,9 @@ defmodule BusybodyWeb.SearchLive do
               <.button variant="primary" disabled={@saving? or @chosen == 0}>
                 {if @saving?, do: "Saving…", else: "Save #{count(@chosen, "value")}"}
               </.button>
+              <p :if={@hidden > 0} id="hidden-ticks" class="w-full text-amber-800">
+                {count(@hidden, "ticked value")} {if @hidden == 1, do: "is", else: "are"} hidden by the filters and won’t be saved.
+              </p>
             </.form>
             <div :if={@left_out.count > 0} id="left-out" class="mt-3">
               <h3 class="font-semibold">{count(@left_out.count, "value")} left out</h3>
@@ -368,7 +371,11 @@ defmodule BusybodyWeb.SearchLive do
          socket
          |> clear_flash()
          |> assign(save_form: to_form(params, as: "list"), saving?: true)
-         |> start_async(:save, fn -> Blocklists.create_with(scope, list, values) end)}
+         |> start_async(:save, fn ->
+           PrivateTask.run("Saving a blocklist", fn ->
+             Blocklists.create_with(scope, list, values)
+           end)
+         end)}
     end
   end
 
@@ -381,8 +388,11 @@ defmodule BusybodyWeb.SearchLive do
   def handle_async(:read, {:ok, {:error, reason}}, socket), do: {:noreply, fail(socket, reason)}
   def handle_async(:read, {:exit, _reason}, socket), do: {:noreply, fail(socket, :crashed)}
 
-  def handle_async(:save, result, socket),
+  def handle_async(:save, {:ok, result}, socket),
     do: {:noreply, socket |> assign(saving?: false) |> saved(result)}
+
+  def handle_async(:save, {:exit, _reason}, socket),
+    do: handle_async(:save, {:ok, {:error, :crashed}}, socket)
 
   defp saved(socket, {:ok, {:ok, blocklist, token}}) do
     assign(socket,
@@ -399,30 +409,31 @@ defmodule BusybodyWeb.SearchLive do
   defp saved(socket, {:ok, {:error, refusal}}),
     do: put_flash(socket, :error, refusal_text(refusal))
 
-  defp saved(socket, {:exit, _reason}),
+  defp saved(socket, {:error, :crashed}),
     do: put_flash(socket, :error, "Something went wrong, and the blocklist was not saved.")
 
   # Runs in a task. Were the page to crash on the lookup, its last message, and so the values
   # that the text holds, would be logged.
   defp read(text) do
-    with {:ok, matches} <- Extractor.Defang.extract(text, @read_timeout) do
-      highlights = highlight(text, matches)
-      # The surest finding of a value counts.
-      matches =
-        matches
-        |> Enum.sort_by(&{unsure?(&1), :host_bits in &1.tags})
-        |> Enum.uniq_by(&{&1.type, &1.value})
+    with {:ok, matches} <- Extractor.Defang.extract(text, @read_timeout),
+         do: PrivateTask.run("Looking up a pasted text", fn -> result(text, matches) end)
+  end
 
-      public = Enum.reject(matches, &internal?/1)
+  defp result(text, found) do
+    # The surest finding of a value counts.
+    matches =
+      found
+      |> Enum.sort_by(&{unsure?(&1), :host_bits in &1.tags})
+      |> Enum.uniq_by(&{&1.type, &1.value})
 
-      {:ok,
-       %{
-         highlights: highlights,
-         matches: matches,
-         found: lookup(public),
-         refusals: Blocklists.refusals(public)
-       }}
-    end
+    public = Enum.reject(matches, &internal?/1)
+
+    %{
+      highlights: highlight(text, found),
+      matches: matches,
+      found: lookup(public),
+      refusals: Blocklists.refusals(public)
+    }
   end
 
   # The text up to the last value shown, or all of it when every value is.
@@ -575,7 +586,11 @@ defmodule BusybodyWeb.SearchLive do
     end
   end
 
-  defp count_chosen(socket), do: assign(socket, chosen: length(chosen(socket)))
+  defp count_chosen(%{assigns: %{places: places, ticked: ticked}} = socket) do
+    chosen = length(chosen(socket))
+    all = Enum.count(places, fn {_value, place} -> place in ticked end)
+    assign(socket, chosen: chosen, hidden: all - chosen)
+  end
 
   defp chosen(%{assigns: %{shown: shown, places: places, ticked: ticked}}) do
     for {type, value} = key <- shown, places[key] in ticked, do: %{type: type, value: value}
