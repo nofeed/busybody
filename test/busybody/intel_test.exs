@@ -86,6 +86,22 @@ defmodule Busybody.IntelTest do
            }
   end
 
+  test "rejects a NUL character anywhere in the data, but not one that is written out" do
+    nul = "a" <> <<0>>
+
+    refused = [%{"a" => [%{"b" => nul}]}, %{"a" => %{nul => 1}}]
+    written = %{"a" => [%{"b" => "a\\u0000", "\\u0000" => 1}]}
+
+    entries =
+      for {raw, n} <- Enum.with_index([written | refused]),
+          do: entry(:domain, "evil#{n}.com", %{raw: raw, description: "\\u0000"})
+
+    assert %{new: 1, rejections: %{"with a NUL character" => 2}} =
+             Intel.ingest(source_fixture(), entries, @now)
+
+    assert [%{raw: ^written, description: "\\u0000"}] = Repo.all(SourceReport)
+  end
+
   test "stores the STIX identifier, and counts values that stix refuses" do
     entries = [
       entry(:ipv4, "198.51.100.3"),

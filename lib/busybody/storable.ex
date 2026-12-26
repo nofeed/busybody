@@ -9,7 +9,7 @@ defmodule Busybody.Storable do
   def check(data) do
     cond do
       deeper?(data, @max_levels) -> {:error, "nested more than #{@max_levels} levels deep"}
-      data |> JSON.encode!() |> String.contains?("\\u0000") -> {:error, "with a NUL character"}
+      nul?(data) -> {:error, "with a NUL character"}
       true -> :ok
     end
   end
@@ -28,4 +28,10 @@ defmodule Busybody.Storable do
   defp deeper?(data, 0) when is_list(data), do: true
   defp deeper?(data, left) when is_list(data), do: Enum.any?(data, &deeper?(&1, left - 1))
   defp deeper?(_data, _left), do: false
+
+  defp nul?(data) when is_binary(data), do: String.contains?(data, <<0>>)
+  defp nul?(data) when is_map(data), do: data |> Map.to_list() |> nul?()
+  defp nul?(data) when is_list(data), do: Enum.any?(data, &nul?/1)
+  defp nul?({key, value}), do: nul?(key) or nul?(value)
+  defp nul?(_data), do: false
 end
