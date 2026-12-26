@@ -46,9 +46,9 @@ defmodule Busybody.Blocklists.Blocklist do
     |> validate_format(:slug, ~r/\A[a-z0-9][a-z0-9-]{0,62}\z/,
       message: "use lower-case letters, digits and dashes"
     )
-    |> Storable.validate([:name, :labels])
     |> validate_filter()
     |> validate_number(:min_score, greater_than_or_equal_to: 0, less_than_or_equal_to: 100)
+    |> Storable.validate([:name, :labels])
     |> unique_constraint(:slug)
   end
 
