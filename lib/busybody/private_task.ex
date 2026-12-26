@@ -1,5 +1,5 @@
 defmodule Busybody.PrivateTask do
-  @moduledoc "Work on text that may be private, so a crash is logged without it."
+  @moduledoc "Work whose crash is logged without the message, which may hold a value."
 
   require Logger
 
@@ -12,8 +12,25 @@ defmodule Busybody.PrivateTask do
     {:ok, work.()}
   rescue
     error ->
-      Logger.error("#{name} raised #{describe(error)}")
+      log(name, error)
       {:error, :crashed}
+  end
+
+  @doc """
+  Runs the `work` of a job. A crash is logged as in `run/2`, and is an error that Oban can store: it
+  would keep the message of an exception.
+  """
+  @spec run_job(module(), (-> Oban.Worker.result())) :: Oban.Worker.result()
+  def run_job(worker, work) do
+    work.()
+  rescue
+    error -> {:error, log(inspect(worker), error)}
+  end
+
+  defp log(name, error) do
+    type = describe(error)
+    Logger.error("#{name} raised #{type}")
+    type
   end
 
   @doc "What kind of exception it is, without its message."
