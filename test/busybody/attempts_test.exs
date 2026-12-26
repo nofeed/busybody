@@ -11,6 +11,17 @@ defmodule Busybody.AttemptsTest do
 
   defp count(key), do: Repo.aggregate(from(a in "attempts", where: a.key == ^key), :count)
 
+  test "limit_ip/4 counts an IPv4 address alone, and IPv6 addresses by their /64" do
+    assert Attempts.limit_ip("test", "198.51.100.1", 1, 60) == :ok
+    assert Attempts.limit_ip("test", "198.51.100.2", 1, 60) == :ok
+    assert {:error, _wait} = Attempts.limit_ip("test", "198.51.100.2", 1, 60)
+
+    assert Attempts.limit_ip("test", "2001:db8:0:1::1", 1, 60) == :ok
+    assert {:error, _wait} = Attempts.limit_ip("test", "2001:db8:0:1:ffff::2", 1, 60)
+    assert Attempts.limit_ip("test", "2001:db8:0:2::1", 1, 60) == :ok
+    assert Attempts.limit_ip("test", "::1", 1, 60) == :ok
+  end
+
   describe "limit/3" do
     test "allows the maximum, then says when the oldest count runs out" do
       past("ip", 30)

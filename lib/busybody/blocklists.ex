@@ -391,7 +391,7 @@ defmodule Busybody.Blocklists do
     Repo.insert!(
       %Pull{
         blocklist_id: blocklist.id,
-        user_agent: String.slice(user_agent, 0, @max_user_agent),
+        user_agent: user_agent |> String.replace_invalid() |> String.slice(0, @max_user_agent),
         ip: ip,
         pulled_at: now
       },

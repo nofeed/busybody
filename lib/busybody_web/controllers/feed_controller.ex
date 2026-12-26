@@ -9,6 +9,7 @@ defmodule BusybodyWeb.FeedController do
   use BusybodyWeb, :controller
 
   alias Busybody.{Attempts, Blocklists}
+  alias Busybody.Blocklists.Blocklist
 
   require Logger
 
@@ -28,15 +29,20 @@ defmodule BusybodyWeb.FeedController do
   end
 
   # Firewalls keep their last list when a fetch fails, but not when they get an empty one. One IP
-  # address may pull a list 60 times a minute, with a right token or a wrong one.
+  # address may pull each list 60 times a minute, and be refused 60 times, whatever it asks for.
   defp prepare(conn, slug, token, now) do
     ip = BusybodyWeb.ip_text(conn.remote_ip)
 
-    with :ok <- Attempts.limit("feed-ip:#{slug}:#{ip}", 60, 60),
-         {:ok, blocklist} <- Blocklists.authenticate(slug, token) do
-      user_agent = conn |> get_req_header("user-agent") |> List.first("unknown")
-      Blocklists.record_pull(blocklist, user_agent, ip, now)
-      {:ok, blocklist}
+    case Blocklists.authenticate(slug, token) do
+      {:ok, blocklist} ->
+        with :ok <- Attempts.limit_ip("feed-ip:#{slug}", ip, 60, 60) do
+          user_agent = conn |> get_req_header("user-agent") |> List.first("unknown")
+          Blocklists.record_pull(blocklist, user_agent, ip, now)
+          {:ok, blocklist}
+        end
+
+      refused ->
+        with :ok <- Attempts.limit_ip("feed-refused-ip", ip, 60, 60), do: refused
     end
   rescue
     error in DBConnection.ConnectionError ->
@@ -56,10 +62,11 @@ defmodule BusybodyWeb.FeedController do
   end
 
   defp parse(file) do
-    case String.split(file, ".") do
-      [slug, "txt"] -> {:ok, slug, :txt}
-      [slug, "csv"] -> {:ok, slug, :csv}
-      _ -> {:error, :not_found}
+    with [slug, format] when format in ["txt", "csv"] <- String.split(file, "."),
+         true <- Blocklist.slug?(slug) do
+      {:ok, slug, String.to_existing_atom(format)}
+    else
+      _other -> {:error, :not_found}
     end
   end
 

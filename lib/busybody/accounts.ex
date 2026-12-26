@@ -372,7 +372,7 @@ defmodule Busybody.Accounts do
     # Hashed, so that the table holds no address, nor a password typed in the wrong field.
     account = "sign-in:" <> Base.encode64(:crypto.hash(:sha256, String.downcase(email)))
 
-    with :ok <- Attempts.limit("sign-in-ip:" <> ip, 10, 60),
+    with :ok <- Attempts.limit_ip("sign-in-ip", ip, 10, 60),
          :ok <- Attempts.back_off(account) do
       if user = get_user_by_email_and_password(email, password) do
         Attempts.clear(account)
@@ -396,7 +396,7 @@ defmodule Busybody.Accounts do
   @spec sign_in_with_link(token :: String.t(), ip :: String.t()) ::
           {:ok | :code_needed, {User.t(), [UserToken.t()]}} | {:error, :invalid} | refused()
   def sign_in_with_link(token, ip) do
-    with :ok <- Attempts.limit("link-ip:" <> ip, 5, 3600) do
+    with :ok <- Attempts.limit_ip("link-ip", ip, 5, 3600) do
       case login_user_by_magic_link(token) do
         {:ok, {user, expired_tokens}} ->
           {status, user} = first_step_done(user, "link", ip)
@@ -416,7 +416,7 @@ defmodule Busybody.Accounts do
   @spec request_sign_in_link(String.t(), ip :: String.t(), (String.t() -> String.t())) ::
           :ok | refused()
   def request_sign_in_link(email, ip, magic_link_url_fun) do
-    with :ok <- Attempts.limit("link-request-ip:" <> ip, 5, 3600) do
+    with :ok <- Attempts.limit_ip("link-request-ip", ip, 5, 3600) do
       if user = get_user_by_email(email), do: deliver_login_instructions(user, magic_link_url_fun)
       :ok
     end
