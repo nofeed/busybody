@@ -1,5 +1,6 @@
 defmodule BusybodyWeb.Journeys.SignInTest do
-  use BusybodyWeb.ConnCase, async: true
+  # Not async: another test that captures the log would find the link of the first admin in it.
+  use BusybodyWeb.ConnCase, async: false
 
   import Busybody.AccountsFixtures
   import ExUnit.CaptureLog
