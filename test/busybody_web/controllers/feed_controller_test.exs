@@ -130,9 +130,9 @@ defmodule BusybodyWeb.FeedControllerTest do
     assert get_resp_header(conn, "referrer-policy") == ["no-referrer"]
   end
 
-  test "allows one address 60 pulls of a list a minute, with any token", context do
+  test "allows one address 60 pulls of a list a minute", context do
     %{conn: conn, blocklist: blocklist, token: token} = context
-    for _ <- 1..60, do: fetch(conn, blocklist, "txt", "wrong")
+    for _ <- 1..60, do: assert(conn |> fetch(blocklist, "txt", token) |> response(200))
 
     conn = fetch(conn, blocklist, "txt", token)
     assert response(conn, 429) == "Too many requests"
@@ -142,6 +142,34 @@ defmodule BusybodyWeb.FeedControllerTest do
     assert %{context.conn | remote_ip: {9, 9, 9, 9}}
            |> fetch(blocklist, "txt", token)
            |> response(200)
+  end
+
+  test "refuses one address 60 times a minute, whatever it asks for", context do
+    %{conn: conn, blocklist: blocklist, token: token} = context
+
+    for n <- 1..59,
+        do: assert(conn |> get(~p"/feeds/#{"list-#{n}.txt"}?token=wrong") |> response(401))
+
+    assert conn |> fetch(blocklist, "txt", "wrong") |> response(401)
+    assert conn |> fetch(blocklist, "txt", "wrong") |> response(429)
+    assert conn |> get(~p"/feeds/another.txt?token=wrong") |> response(429)
+    assert Repo.aggregate("attempts", :count) == 60
+
+    assert conn |> fetch(blocklist, "txt", token) |> response(200)
+  end
+
+  test "an address that no list can have is not found, and not counted", %{conn: conn} do
+    for file <- ["a%00.txt", "#{String.duplicate("a", 6_000)}.txt", "A.txt", "a.b.txt", "a.exe"],
+        do: assert(conn |> get("/feeds/#{file}?token=wrong") |> response(404))
+
+    assert Repo.aggregate("attempts", :count) == 0
+  end
+
+  test "serves a client whose name is not text", context do
+    %{conn: conn, blocklist: blocklist, token: token} = context
+    conn = put_req_header(conn, "user-agent", "firewall " <> <<255>>)
+    assert conn |> fetch(blocklist, "txt", token) |> response(200)
+    assert [%{user_agent: "firewall \uFFFD"}] = Repo.preload(blocklist, :pulls).pulls
   end
 
   test "serves 30,000 values", %{conn: conn, scope: scope} do

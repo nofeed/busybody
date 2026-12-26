@@ -13,6 +13,8 @@ defmodule Busybody.Blocklists.Blocklist do
 
   @type t :: %__MODULE__{}
 
+  @slug_format ~r/\A[a-z0-9][a-z0-9-]{0,62}\z/
+
   @derive {Phoenix.Param, key: :id}
   schema "blocklists" do
     field :name, :string
@@ -42,13 +44,15 @@ defmodule Busybody.Blocklists.Blocklist do
     |> update_change(:labels, fn labels -> labels |> Enum.map(&String.trim/1) |> Enum.uniq() end)
     |> validate_required([:name, :slug, :min_score, :max_tlp])
     |> validate_length(:name, max: 100)
-    |> validate_format(:slug, ~r/\A[a-z0-9][a-z0-9-]{0,62}\z/,
-      message: "use lower-case letters, digits and dashes"
-    )
+    |> validate_format(:slug, @slug_format, message: "use lower-case letters, digits and dashes")
     |> validate_filter()
     |> validate_number(:min_score, greater_than_or_equal_to: 0, less_than_or_equal_to: 100)
     |> unique_constraint(:slug)
   end
+
+  @doc "Whether a blocklist could have this slug."
+  @spec slug?(String.t()) :: boolean()
+  def slug?(text), do: text =~ @slug_format
 
   @doc "The address of a blocklist, made from its name."
   @spec slug(String.t()) :: String.t()

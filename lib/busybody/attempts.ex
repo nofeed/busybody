@@ -6,8 +6,9 @@ defmodule Busybody.Attempts do
   deleted by `Busybody.Attempts.PruneWorker`, which also ends every wait.
   """
 
-  import Ecto.Query
+  import Ecto.Query, only: [from: 2]
 
+  alias Busybody.Intel.Normalise
   alias Busybody.Repo
 
   @kept_seconds 86_400
@@ -22,6 +23,22 @@ defmodule Busybody.Attempts do
     take(key, seconds, fn count, oldest, _newest ->
       if count < max, do: 0, else: remaining(oldest, seconds)
     end)
+  end
+
+  @doc """
+  Limits what one IP address does. IPv6 addresses count by their /64, the smallest network that a
+  customer gets.
+  """
+  @spec limit_ip(String.t(), ip :: String.t(), pos_integer(), pos_integer()) :: result()
+  def limit_ip(name, ip, max, seconds), do: limit("#{name}:#{network(ip)}", max, seconds)
+
+  defp network(ip) do
+    if String.contains?(ip, ":") do
+      {:ok, :ipv6_cidr, network, _tags} = Normalise.normalise(:ipv6_cidr, ip <> "/64")
+      network
+    else
+      ip
+    end
   end
 
   @doc """
