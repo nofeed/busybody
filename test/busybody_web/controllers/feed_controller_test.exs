@@ -144,19 +144,22 @@ defmodule BusybodyWeb.FeedControllerTest do
            |> response(200)
   end
 
+  test "serves 30,000 values", %{conn: conn, scope: scope} do
+    {blocklist, token} = blocklist_fixture(scope, %{types: [], verdicts: []})
+    values = for a <- 0..119, b <- 1..250, do: %{type: :ipv4, value: "45.1.#{a}.#{b}"}
+    :ok = Blocklists.put_entries(scope, blocklist, :include, values)
+
+    for {format, lines} <- [{"txt", 30_000}, {"csv", 30_001}] do
+      body = conn |> fetch(blocklist, format, token) |> response(200)
+      assert length(String.split(body, "\n", trim: true)) == lines
+    end
+  end
+
   @tag :capture_log
   test "says it is unavailable when the database is down", context do
     %{conn: conn, blocklist: blocklist, token: token} = context
 
-    down =
-      start_supervised!(
-        {Repo,
-         name: nil, port: 1, pool: DBConnection.ConnectionPool, queue_target: 1, queue_interval: 1}
-      )
-
-    sandbox = Repo.put_dynamic_repo(down)
-    conn = fetch(conn, blocklist, "txt", token)
-    Repo.put_dynamic_repo(sandbox)
+    conn = without_database(fn -> fetch(conn, blocklist, "txt", token) end)
 
     assert response(conn, 503) == "Try again later"
     assert get_resp_header(conn, "retry-after") == ["60"]

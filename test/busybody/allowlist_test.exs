@@ -116,4 +116,10 @@ defmodule Busybody.AllowlistTest do
              {"allowlist.remove", %{"values" => ["8.8.0.1"]}}
            ]
   end
+
+  test "takes 10,000 values at once" do
+    values = for a <- 0..39, b <- 1..250, do: %{type: :ipv4, value: "45.1.#{a}.#{b}", tags: []}
+    assert Allowlist.add(user_scope_fixture(), values, "Our office") == :ok
+    assert length(Allowlist.list_added()) == 10_000
+  end
 end
