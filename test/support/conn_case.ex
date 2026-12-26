@@ -18,6 +18,7 @@ defmodule BusybodyWeb.ConnCase do
   use ExUnit.CaseTemplate
 
   alias Busybody.Accounts.Scope
+  alias Busybody.Repo
 
   using do
     quote do
@@ -36,6 +37,20 @@ defmodule BusybodyWeb.ConnCase do
   setup tags do
     Busybody.DataCase.setup_sandbox(tags)
     {:ok, conn: Phoenix.ConnTest.build_conn()}
+  end
+
+  @doc "Runs `fun` while PostgreSQL can't be reached."
+  def without_database(fun) do
+    down =
+      ExUnit.Callbacks.start_supervised!(
+        {Repo,
+         name: nil, port: 1, pool: DBConnection.ConnectionPool, queue_target: 1, queue_interval: 1}
+      )
+
+    sandbox = Repo.put_dynamic_repo(down)
+    result = fun.()
+    Repo.put_dynamic_repo(sandbox)
+    result
   end
 
   @doc """
