@@ -134,6 +134,18 @@ defmodule Busybody.IntelTest do
     end
   end
 
+  test "a sample with several hashes of one type is stored unlinked" do
+    entries =
+      for n <- 1..2_000,
+          {type, algorithm} <- [md5: :md5, sha1: :sha, sha256: :sha256, sha512: :sha512] do
+        hash = algorithm |> :crypto.hash("file #{n}") |> Base.encode16(case: :lower)
+        entry(type, hash, %{sample: "file--1"})
+      end
+
+    assert %{new: 8_000} = Intel.ingest(source_fixture(), entries, @now)
+    assert Repo.aggregate("observable_links", :count) == 0
+  end
+
   test "a source may accept tagged values, which are stored with their tags" do
     entries = [
       entry(:ipv4, "192.0.2.7"),

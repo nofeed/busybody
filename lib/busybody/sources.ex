@@ -354,8 +354,16 @@ defmodule Busybody.Sources do
   end
 
   defp reports({:ok, entries}), do: entries
-  defp reports({:skip, reason, object}), do: [{:skipped, reason, object}]
+  defp reports({:ok, entries, object}), do: kept(object, [{:mapped, object} | entries])
+  defp reports({:skip, reason, object}), do: kept(object, [{:skipped, reason, object}])
   defp reports({:error, reason}), do: [{:rejected, reason, nil}]
+
+  defp kept(object, items) do
+    case Intel.check_storable(object) do
+      :ok -> items
+      {:error, reason} -> [{:rejected, reason, object["type"]}]
+    end
+  end
 
   defp finish_run(source, run, {:ok, counts}) do
     if FetchRun.all_rejected?(counts) and not Intel.any_readable?(counts.rejections) do
