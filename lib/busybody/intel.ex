@@ -108,19 +108,19 @@ defmodule Busybody.Intel do
   defp chunk_samples(items) do
     Stream.chunk_while(
       items,
-      [],
+      {0, []},
       fn
-        {:cursor, _cursor} = cursor, batch ->
-          {:cont, Enum.reverse([cursor | batch]), []}
+        {:cursor, _cursor} = cursor, {_count, batch} ->
+          {:cont, Enum.reverse([cursor | batch]), {0, []}}
 
-        item, batch ->
-          if length(batch) >= @batch_size and sample(item) != sample(hd(batch)),
-            do: {:cont, Enum.reverse(batch), [item]},
-            else: {:cont, [item | batch]}
+        item, {count, batch} ->
+          if count >= @batch_size and (sample(item) == nil or sample(item) != sample(hd(batch))),
+            do: {:cont, Enum.reverse(batch), {1, [item]}},
+            else: {:cont, {count + 1, [item | batch]}}
       end,
       fn
-        [] -> {:cont, []}
-        batch -> {:cont, Enum.reverse(batch), []}
+        {0, []} -> {:cont, {0, []}}
+        {_count, batch} -> {:cont, Enum.reverse(batch), {0, []}}
       end
     )
   end

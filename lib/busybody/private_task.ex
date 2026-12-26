@@ -16,6 +16,8 @@ defmodule Busybody.PrivateTask do
       {:error, :crashed}
   end
 
-  defp describe(%Postgrex.Error{postgres: %{code: code}}), do: "Postgrex.Error, #{code}"
-  defp describe(error), do: inspect(error.__struct__)
+  @doc "What kind of exception it is, without its message."
+  @spec describe(Exception.t()) :: String.t()
+  def describe(%Postgrex.Error{postgres: %{code: code}}), do: "Postgrex.Error, #{code}"
+  def describe(error), do: inspect(error.__struct__)
 end

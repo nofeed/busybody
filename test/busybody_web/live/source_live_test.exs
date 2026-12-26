@@ -135,6 +135,15 @@ defmodule BusybodyWeb.SourceLiveTest do
       end
     end
 
+    test "names the exception that ended a fetch", %{conn: conn} do
+      source = source_fixture(%{enabled: true})
+      run = run(source, %{status: :failed, error: Sources.error({:crashed, "ArgumentError"})})
+      text = "an error in busybody itself, ArgumentError"
+
+      conn |> visit(~p"/sources") |> assert_has("#status-#{source.id}", "Failed: " <> text)
+      conn |> visit(~p"/sources/#{source}") |> assert_has("#run-#{run.id}", text)
+    end
+
     test "a TAXII source without its credentials needs credentials, not an Auth-Key", %{
       conn: conn
     } do

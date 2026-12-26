@@ -25,6 +25,7 @@ defmodule Busybody.Sources.Connector do
           | {:rate_limited, retry_after_seconds :: pos_integer() | nil}
           | {:unreachable, String.t()}
           | {:taxii, String.t()}
+          | {:crashed, exception :: String.t()}
   @typedoc """
   A setting of a connector. One with `:integer` holds a whole number in that range, one with
   `:options` one of those values, and one with `:boolean` is `true` or absent.
