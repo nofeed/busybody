@@ -80,8 +80,14 @@ defmodule BusybodyWeb.FeedPropertiesTest do
               do: key
 
         never_block = Enum.map(never_block, &allow(context.scope, &1))
-        expected = Enum.reject(added, fn key -> Enum.any?(never_block, &covered?(key, &1)) end)
+
+        {covered, expected} =
+          Enum.split_with(added, fn key -> Enum.any?(never_block, &covered?(key, &1)) end)
+
         assert Enum.sort(served(context)) == Enum.sort(expected)
+
+        covering = Allowlist.covering(for {type, value} <- added, do: %{type: type, value: value})
+        assert covering |> Map.keys() |> Enum.sort() == Enum.sort(covered)
       end)
     end
   end

@@ -13,6 +13,8 @@ defmodule Busybody.Blocklists.Contents do
   alias Busybody.Blocklists.{Blocklist, Entry}
   alias Busybody.Intel.{FalsePositive, Normalise, Observable, SourceReport, TLP}
 
+  require Allowlist
+
   @doc "Selects the type, value, score, last_seen, expires_at and updated_at, each value once."
   @spec query(Blocklist.t(), DateTime.t()) :: Ecto.Query.t()
   def query(%Blocklist{} = blocklist, now) do
@@ -104,17 +106,35 @@ defmodule Busybody.Blocklists.Contents do
     false_positives =
       from f in FalsePositive, join: o in assoc(f, :observable)
 
-    without(query, false_positives, [
-      dynamic([f, o], o.type == parent_as(:item).type and o.value == parent_as(:item).value),
-      dynamic(
-        [f, o],
-        parent_as(:item).type in [:ipv4_cidr, :ipv6_cidr] and
-          fragment("? <<= ?", o.ip, parent_as(:item).ip)
-      )
+    # An array, read once: a join would compare every value with every false positive.
+    addresses = from [f, o] in false_positives, where: not is_nil(o.ip), select: o.ip
+
+    query
+    |> without(false_positives, [
+      dynamic([f, o], o.type == parent_as(:item).type and o.value == parent_as(:item).value)
     ])
+    |> where(
+      as(:item).type not in [:ipv4_cidr, :ipv6_cidr] or
+        not fragment("? >>= ANY (ARRAY(?))", as(:item).ip, subquery(addresses))
+    )
   end
 
-  defp without_allowed(query), do: without(query, Allowlist.Entry, Allowlist.covers())
+  # An array here too, for the same reason.
+  defp without_allowed(query) do
+    own_domains =
+      from e in Allowlist.Entry, where: e.type == :domain and not e.preset, select: e.value
+
+    query
+    |> without(Allowlist.Entry, Allowlist.covers())
+    |> where(
+      as(:item).type != :domain or
+        not fragment(
+          "EXISTS (SELECT 1 FROM unnest(?) AS parent WHERE parent = ANY (ARRAY(?)))",
+          Allowlist.parents(as(:item).value),
+          subquery(own_domains)
+        )
+    )
+  end
 
   # One condition at a time, so that PostgreSQL can use an index for each.
   defp without(query, others, conditions) do
