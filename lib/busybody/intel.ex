@@ -10,6 +10,8 @@ defmodule Busybody.Intel do
   alias Busybody.Sources.{Source, SourceObject}
 
   @batch_size 1_000
+  # For the wait and the work together: in a transaction, only its own timeout counts.
+  @scoring_timeout :timer.seconds(75)
   @max_description 500
   @day_seconds 86_400
 
@@ -239,24 +241,19 @@ defmodule Busybody.Intel do
     :ok
   end
 
-  @doc """
-  Scores every observable again, because reports lose weight as they age.
-
-  It skips rows that a fetch has locked: the fetch is scoring them, and waiting could deadlock.
-  """
+  @doc "Scores every observable again, because reports lose weight as they age."
   @spec rescore(DateTime.t()) :: :ok
   def rescore(now), do: rescore(0, now)
 
   defp rescore(last_id, now) do
     {:ok, ids} =
-      Repo.transact(fn ->
+      scoring(fn ->
         ids =
           Repo.all(
             from o in Observable,
               where: o.id > ^last_id and (o.expires_at > ^now or o.score > 0),
               order_by: o.id,
               limit: @batch_size,
-              lock: "FOR UPDATE SKIP LOCKED",
               select: o.id
           )
 
@@ -267,6 +264,18 @@ defmodule Busybody.Intel do
     if ids == [], do: :ok, else: ids |> List.last() |> rescore(now)
   end
 
+  # Scoring a hash also writes its siblings, which another batch may hold: two transactions that
+  # score would deadlock, so they take turns. Oban's locks have one key, and never meet this one.
+  defp scoring(work) do
+    Repo.transact(
+      fn ->
+        Repo.query!("SELECT pg_advisory_xact_lock(1, 1)")
+        work.()
+      end,
+      timeout: @scoring_timeout
+    )
+  end
+
   defp sample(%{} = entry), do: Map.get(entry, :sample)
   defp sample(_item), do: nil
 
@@ -274,14 +283,14 @@ defmodule Busybody.Intel do
     {entries, others} = Enum.split_with(batch, &is_map/1)
     checked = Enum.map(entries, &validate(source, &1))
     valid = for {:ok, entry} <- checked, do: entry
-    # The order keeps two sources that share values from deadlocking.
-    sorted =
+
+    unique =
       valid
       |> Enum.reduce(
         %{},
         &Map.update(&2, {&1.type, &1.value}, &1, fn kept -> stronger(kept, &1) end)
       )
-      |> Enum.sort()
+      |> Map.to_list()
 
     skipped = for {:skipped, reason, object} <- others, do: {reason, object}
     mapped = for {:mapped, object} <- others, do: {nil, object}
@@ -291,8 +300,8 @@ defmodule Busybody.Intel do
         for {:error, reason} <- checked, do: {reason, nil}
 
     {:ok, {changes, feeds}} =
-      Repo.transact(fn ->
-        changes = store(source, sorted, now)
+      scoring(fn ->
+        changes = store(source, unique, now)
         keep(source, mapped ++ skipped, now)
         {:ok, {changes, for({:cursor, cursor} <- others, do: save_cursor(source, cursor))}}
       end)
