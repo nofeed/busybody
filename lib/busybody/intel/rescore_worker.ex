@@ -6,8 +6,9 @@ defmodule Busybody.Intel.RescoreWorker do
     max_attempts: 1,
     unique: [period: :infinity, states: :incomplete]
 
-  alias Busybody.Intel
+  alias Busybody.{Intel, PrivateTask}
 
   @impl true
-  def perform(_job), do: Intel.rescore(DateTime.utc_now())
+  def perform(_job),
+    do: PrivateTask.run_job(__MODULE__, fn -> Intel.rescore(DateTime.utc_now()) end)
 end

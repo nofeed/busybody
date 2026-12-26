@@ -41,6 +41,8 @@ Choices the phase 1 spec left open. Newest first.
 - **Until the first published image, migrations only create the schema**, each table once in its final
   form. They are edited in place, and databases are dropped and made again. After it, a merged
   migration is never edited, and every later one is checked by excellent_migrations (Nicholas).
+- **A background job that crashes logs its worker and the type of the exception**, with the error code
+  if it comes from PostgreSQL. Oban's table keeps the same, never the message (Nicholas, 2026-12-26).
 - **A STIX object is stored once**, in `source_objects`, however many values it names. Its reports keep
   its id and a SHA-256 of its content, so a revocation and "unchanged" work as before (implementation).
 - **A sample with two hashes of one type is several files**: its hashes are stored, but not linked. A
