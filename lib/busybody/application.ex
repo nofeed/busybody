@@ -13,7 +13,6 @@ defmodule Busybody.Application do
     children = [
       BusybodyWeb.Telemetry,
       Busybody.Repo,
-      {DNSCluster, query: Application.get_env(:busybody, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Busybody.PubSub},
       {Oban, Application.fetch_env!(:busybody, Oban)},
       BusybodyWeb.Endpoint,
