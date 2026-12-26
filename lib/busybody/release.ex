@@ -1,6 +1,8 @@
 defmodule Busybody.Release do
   @moduledoc """
-  Commands for a release, run as `bin/busybody eval "Busybody.Release.rotate_key()"`.
+  Commands for a release, run as `bin/busybody eval "Busybody.Release.migrate()"`.
+
+  `migrate/0` runs before every start of a new version, and changes nothing the second time.
 
   To change the key of the secrets in the database:
 
@@ -13,17 +15,29 @@ defmodule Busybody.Release do
   import Ecto.Query
 
   alias Busybody.Accounts.User
-  alias Busybody.{EncryptedMap, Repo, Secrets}
+  alias Busybody.{Allowlist, EncryptedMap, Repo, Secrets, Sources}
   alias Busybody.Sources.Source
 
   @encrypted [{Source, :secrets}, {User, :two_step}]
 
   @type unreadable :: {:unreadable, place :: String.t(), id :: integer()}
 
+  @doc "Migrates the database, and installs the sources and allowlist that ship with busybody."
+  @spec migrate() :: :ok
+  def migrate do
+    with_repo(fn ->
+      Ecto.Migrator.run(Repo, :up, all: true)
+      :ok = Sources.install_presets()
+      :ok = Allowlist.install_presets()
+    end)
+  end
+
   @spec rotate_key() ::
           {:ok, %{key: String.t(), unreadable: [unreadable()]}} | {:set_env, String.t()}
   def rotate_key do
     with_repo(fn ->
+      Secrets.load!()
+
       case Secrets.add_key(Date.utc_today()) do
         :ok ->
           result = %{key: Secrets.current_id(), unreadable: reencrypt_all()}
@@ -42,6 +56,8 @@ defmodule Busybody.Release do
   @spec retire_keys() :: {:ok, String.t()} | {:set_env, String.t()} | {:error, unreadable()}
   def retire_keys do
     with_repo(fn ->
+      Secrets.load!()
+
       with [] <- reencrypt_all(),
            :ok <- Secrets.retire_old() do
         IO.puts("Only key #{Secrets.current_id()} is left.")
@@ -63,7 +79,6 @@ defmodule Busybody.Release do
 
   defp with_repo(fun) do
     Application.load(:busybody)
-    Secrets.load!()
     {:ok, result, _apps} = Ecto.Migrator.with_repo(Repo, fn _repo -> fun.() end)
     result
   end
