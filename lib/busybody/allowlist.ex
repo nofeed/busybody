@@ -113,6 +113,20 @@ defmodule Busybody.Allowlist do
     }
   end
 
+  @doc "In a query, the domains that a domain is under: `b.com` and `com` for `a.b.com`."
+  defmacro parents(domain) do
+    quote do
+      fragment(
+        """
+        ARRAY(SELECT array_to_string((string_to_array(?, '.'))[i:], '.')
+              FROM generate_series(2, cardinality(string_to_array(?, '.'))) AS i)
+        """,
+        unquote(domain),
+        unquote(domain)
+      )
+    end
+  end
+
   @doc "The entry that keeps a value off the blocklists, or nil."
   @spec covering(Normalise.type(), String.t()) :: Entry.t() | nil
   def covering(type, value), do: covering([%{type: type, value: value}])[{type, value}]
@@ -124,7 +138,7 @@ defmodule Busybody.Allowlist do
     types = Enum.map(values, &Atom.to_string(&1.type))
     ips = Enum.map(values, &Intel.ip(&1.type, &1.value))
 
-    covers()
+    [covers_subdomains() | covers()]
     |> Enum.flat_map(fn cover ->
       Repo.all(
         from i in fragment(
@@ -144,7 +158,7 @@ defmodule Busybody.Allowlist do
   end
 
   @doc """
-  The ways an entry can cover the parent query's `:item`.
+  The ways an entry can cover the parent query's `:item`, but for the subdomains of own domains.
 
   They are separate so that a query can exclude them one by one, which lets PostgreSQL use an index
   for each.
@@ -153,17 +167,15 @@ defmodule Busybody.Allowlist do
   def covers do
     [
       dynamic([e], e.type == parent_as(:item).type and e.value == parent_as(:item).value),
-      dynamic([e], fragment("? && ?", e.ip, parent_as(:item).ip)),
-      dynamic(
-        [e],
-        e.type == :domain and not e.preset and parent_as(:item).type == e.type and
-          fragment(
-            "right(?, length(?) + 1) = '.' || ?",
-            parent_as(:item).value,
-            e.value,
-            e.value
-          )
-      )
+      dynamic([e], fragment("? && ?", e.ip, parent_as(:item).ip))
     ]
+  end
+
+  defp covers_subdomains do
+    dynamic(
+      [e],
+      e.type == :domain and not e.preset and parent_as(:item).type == e.type and
+        fragment("? = ANY (?)", e.value, parents(parent_as(:item).value))
+    )
   end
 end

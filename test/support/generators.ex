@@ -484,6 +484,7 @@ defmodule Busybody.Generators do
   defp near({:domain, domain, _preset}) do
     one_of([
       constant({:domain, domain}),
+      constant({:domain, "not" <> domain}),
       map(subdomain_of(domain), &{:domain, &1}),
       map(url(constant(domain)), &{:url, &1}),
       map(email(constant(domain)), &{:email, &1})
