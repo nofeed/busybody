@@ -85,7 +85,24 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
-  host = System.get_env("PHX_HOST") || "example.com"
+  # config/prod.exs redirects every host but localhost to https.
+  url =
+    case URI.new(System.get_env("BUSYBODY_URL", "")) do
+      {:ok, %URI{scheme: "https", host: host, path: path, port: port}}
+      when host not in [nil, ""] and path in [nil, "/"] ->
+        [scheme: "https", host: host, port: port]
+
+      {:ok, %URI{scheme: "http", host: host, path: path, port: port}}
+      when host in ["localhost", "127.0.0.1"] and path in [nil, "/"] ->
+        [scheme: "http", host: host, port: port]
+
+      _other ->
+        raise """
+        environment variable BUSYBODY_URL must be the address that people open busybody at.
+        For example: https://busybody.example.com, or http://localhost:4000 to try it out.
+        Plain http works for localhost only.
+        """
+    end
 
   config :busybody, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
@@ -98,7 +115,7 @@ if config_env() == :prod do
          System.get_env("BUSYBODY_SECRET_KEY_FILE", "/data/keys/secret.keys")
 
   config :busybody, BusybodyWeb.Endpoint,
-    url: [host: host, port: 443, scheme: "https"],
+    url: url,
     http: [
       # Enable IPv6 and bind on all interfaces.
       # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
