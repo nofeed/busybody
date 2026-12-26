@@ -13,6 +13,7 @@ defmodule Busybody.Intel.SourceReport do
     field :tlp, Ecto.Enum, values: TLP.levels()
     field :labels, {:array, :string}, default: []
     field :description, :string
+    # The record, or for a STIX object `Busybody.Sources.SourceObject.reference/1`.
     field :raw, :map
     # The source names the value only together with another condition, such as a port, so it
     # may be harmless alone. Blocklists never serve a value on such reports alone.

@@ -10,8 +10,8 @@ defmodule Busybody.Sources.Connectors.Taxii do
   Indicators whose pattern stix can parse become reports on the values they compare, partial
   where the pattern ANDs a value with another condition (see `Busybody.Stix.pattern_values/1`).
   A revoked indicator expires its reports at once. Cyber-observables become reports with the
-  source's confidence. Other objects, and patterns that stix cannot parse yet, are kept as they
-  came and counted as skipped.
+  source's confidence. Every object is kept as it came. Other objects, and patterns that stix cannot
+  parse yet, are counted as skipped.
 
   The cursor is `Deniro.cursor/1` of each page, saved with that page's objects, so a failed fetch
   resumes from the last page saved. Objects added at the instant of the cursor come again;
@@ -20,7 +20,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
 
   @behaviour Busybody.Sources.Connector
 
-  alias Busybody.Sources.{Connector, HTTP, RefusedError, Source}
+  alias Busybody.Sources.{Connector, HTTP, RefusedError, Source, SourceObject}
 
   @max_page 16 * 1024 * 1024
   @page_limit 1_000
@@ -265,7 +265,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
   defp reports(values, object, raw) do
     common =
       %{
-        raw: raw,
+        raw: SourceObject.reference(raw),
         tlp: Busybody.Stix.tlp(Map.get(object, :object_marking_refs)),
         confidence: Map.get(object, :confidence),
         labels: Map.get(object, :labels),
@@ -282,7 +282,7 @@ defmodule Busybody.Sources.Connectors.Taxii do
     {:ok,
      for {type, value, partial} <- values do
        Map.merge(common, %{type: type, value: value, partial: partial})
-     end}
+     end, raw}
   end
 
   defp latest(timestamps) do
