@@ -36,6 +36,12 @@ Choices the phase 1 spec left open. Newest first.
   record has failed, and is retried: every one was not valid, of an unknown shape, rejected by stix, or
   had a NUL character. If some could be read and none was wanted (not public, one host's network, too
   large), the run is fine, and the Sources page says that nothing was stored, and why.
+- **The image is Debian slim**, because the start script of a release needs a shell. Compose builds it
+  from source, and nothing is published yet.
+- **PostgreSQL has three roles**: the superuser only makes the other two, `busybody_owner` migrates and
+  owns the tables, and `busybody_app` runs busybody.
+- **A release has no Erlang distribution**, because everybody with the image would know its cookie.
+  Server commands use `eval`, and `rpc`, `remote` and `stop` don't work. It writes no crash dumps.
 - **Default sources are installed once each.** Their keys stay in `installed_presets`, so an upgrade
   does not bring back one that was renamed or deleted, nor change one that is there (Nicholas).
 - **Until the first published image, migrations only create the schema**, each table once in its final
