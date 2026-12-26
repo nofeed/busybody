@@ -4,7 +4,7 @@ defmodule Busybody.Sources do
   import Ecto.Query
 
   alias Busybody.Accounts.{Scope, User}
-  alias Busybody.{Audit, Intel, Repo}
+  alias Busybody.{Audit, Intel, PrivateTask, Repo}
   alias Busybody.Sources.{Connector, FetchRun, FetchWorker, RefusedError, Source, TooLargeError}
   alias Busybody.Sources.Connectors.Taxii
 
@@ -273,13 +273,24 @@ defmodule Busybody.Sources do
   @spec enqueue_fetch(Source.t()) :: {:ok, Oban.Job.t()} | {:error, term()}
   def enqueue_fetch(%Source{id: id}), do: %{source_id: id} |> FetchWorker.new() |> Oban.insert()
 
-  @doc "Fetches a source and stores what it reports. A failure is recorded on the run."
+  @doc """
+  Fetches a source and stores what it reports. A failure is recorded on the run. So is an
+  exception that no feed should cause, which is then raised again.
+  """
   @spec fetch(Source.t(), DateTime.t()) :: FetchRun.t()
   def fetch(%Source{} = source, now) do
     run = start_run(source, now)
     connector = Connector.module(source.connector)
 
-    run = finish_run(source, run, fetch_and_store(source, connector, now))
+    run =
+      try do
+        finish_run(source, run, fetch_and_store(source, connector, now))
+      rescue
+        error ->
+          fail_run(source, run, {:crashed, PrivateTask.describe(error)}, %{})
+          reraise error, __STACKTRACE__
+      end
+
     counts = Map.take(run, [:new, :updated, :unchanged, :rejected, :without_stix_id, :skipped])
     :telemetry.execute([:busybody, :fetch, :stop], counts, %{source: source, status: run.status})
     run
