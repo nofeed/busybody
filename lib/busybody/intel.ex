@@ -105,8 +105,8 @@ defmodule Busybody.Intel do
 
   defp sum(a, b), do: Map.merge(a, b, fn _key, a, b -> a + b end)
 
-  # Batches of about @batch_size items, which never split the hashes of one sample, and end at a
-  # cursor.
+  # Batches of about @batch_size items, which end at a cursor. One goes on for a sample's last hashes:
+  # after the first, there are at most three.
   defp chunk_samples(items) do
     Stream.chunk_while(
       items,
@@ -116,9 +116,11 @@ defmodule Busybody.Intel do
           {:cont, Enum.reverse([cursor | batch]), {0, []}}
 
         item, {count, batch} ->
-          if count >= @batch_size and (sample(item) == nil or sample(item) != sample(hd(batch))),
-            do: {:cont, Enum.reverse(batch), {1, [item]}},
-            else: {:cont, {count + 1, [item | batch]}}
+          if count >= @batch_size + 3 or
+               (count >= @batch_size and
+                  (sample(item) == nil or sample(item) != sample(hd(batch)))),
+             do: {:cont, Enum.reverse(batch), {1, [item]}},
+             else: {:cont, {count + 1, [item | batch]}}
       end,
       fn
         {0, []} -> {:cont, {0, []}}
@@ -451,12 +453,13 @@ defmodule Busybody.Intel do
     Enum.map(reports, &change/1) ++ Enum.map(kept, fn _entry -> :unchanged end)
   end
 
+  # A file has one hash of each type. A sample with more is several files, and is not linked.
   defp link_samples(entries, ids) do
     links =
       for {sample, keys} <- Enum.group_by(entries, &elem(&1, 1)[:sample], &elem(&1, 0)),
           sample != nil,
-          keys = Enum.uniq(keys),
-          length(keys) > 1,
+          types = Enum.map(keys, &elem(&1, 0)),
+          types == Enum.uniq(types),
           a <- keys,
           b <- keys,
           a != b,
