@@ -6,18 +6,19 @@ defmodule Busybody.Intel do
   alias Busybody.Accounts.Scope
   alias Busybody.Audit
   alias Busybody.Intel.{FalsePositive, Inet, Normalise, Observable, Score, SourceReport, TLP}
-  alias Busybody.{Repo, Stix}
+  alias Busybody.{Repo, Stix, Storable}
   alias Busybody.Sources.{Source, SourceObject}
 
   @batch_size 1_000
   # For the wait and the work together: in a transaction, only its own timeout counts.
   @scoring_timeout :timer.seconds(75)
   @max_description 500
+  # Of a bigint: PostgreSQL can't look up a larger one.
+  @max_id 2 ** 63 - 1
   @day_seconds 86_400
 
   @host_bits "of a network written as one of its hosts"
   @not_public "of an address that is not public"
-  @nul "with a NUL character"
   @too_large "of a network too large for this source"
 
   @typedoc """
@@ -133,7 +134,11 @@ defmodule Busybody.Intel do
 
   @doc "Raises `Ecto.NoResultsError` when there is none."
   @spec get_observable!(String.t()) :: Observable.t()
-  def get_observable!(id), do: Repo.get!(Observable, id)
+  def get_observable!(id) do
+    if Ecto.Type.cast!(:id, id) > @max_id,
+      do: raise(Ecto.NoResultsError, queryable: Observable),
+      else: Repo.get!(Observable, id)
+  end
 
   @doc """
   Scores observables as of `now`, and says why.
@@ -144,11 +149,14 @@ defmodule Busybody.Intel do
   """
   @spec assess([Observable.t()], DateTime.t()) :: [{Observable.t(), [Score.reason()]}]
   def assess(observables, now) do
+    # Not the whole source, which has its password.
+    sources = from s in Source, select: struct(s, [:id, :name, :provider])
+
     reports =
       from r in SourceReport,
         select: struct(r, ^(SourceReport.__schema__(:fields) -- [:raw])),
         order_by: [desc: r.confidence, asc: r.source_id],
-        preload: :source
+        preload: [source: ^sources]
 
     groups = groups(Enum.map(observables, & &1.id))
     ids = Map.keys(groups)
@@ -374,22 +382,17 @@ defmodule Busybody.Intel do
          {:ok, type, value, tags} <- Normalise.normalise(type, value),
          [] <- tags -- source.accepted_tags,
          :ok <- Normalise.check_size(type, value, source.min_ipv4_prefix),
-         :ok <- check_storable(entry) do
+         :ok <- Storable.check(entry) do
       {:ok,
        Map.merge(entry, %{type: type, value: value, tags: tags, stix_id: Stix.id(type, value)})}
     else
       [:host_bits] -> {:error, @host_bits}
       [_ | _] -> {:error, @not_public}
       {:error, :too_large} -> {:error, @too_large}
-      {:error, @nul} -> {:error, @nul}
+      {:error, reason} when is_binary(reason) -> {:error, reason}
       _invalid -> {:error, "whose value is not valid"}
     end
   end
-
-  @doc "Refuses data with a NUL character, which PostgreSQL can't store."
-  @spec check_storable(map()) :: :ok | {:error, reason :: String.t()}
-  def check_storable(data),
-    do: if(data |> JSON.encode!() |> String.contains?("\\u0000"), do: {:error, @nul}, else: :ok)
 
   # A source has one report for each value, and two of its objects may name the same one. In one
   # batch, a live entry beats a revoked one, then a whole entry a partial one; between equals, the
@@ -647,6 +650,7 @@ defmodule Busybody.Intel do
       id: observable.id,
       type: observable.type,
       value: observable.value,
+      ip: observable.ip,
       score: score,
       verdict: verdict,
       tlp: reports |> Enum.map(& &1.tlp) |> TLP.strictest(),

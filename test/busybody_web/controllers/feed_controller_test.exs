@@ -200,7 +200,7 @@ defmodule BusybodyWeb.FeedControllerTest do
     :ok = Blocklists.put_entries(scope, blocklist, :include, values)
 
     # Sorts last, and cannot be read: by then the first rows have been sent.
-    Repo.query!("UPDATE blocklist_entries SET type = 'zzz' WHERE value = '9.9.0.1'")
+    Repo.query!("UPDATE blocklist_entries SET type = 'zzz', ip = NULL WHERE value = '9.9.0.1'")
 
     server =
       start_supervised!(

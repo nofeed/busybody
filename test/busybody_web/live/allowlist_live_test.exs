@@ -51,6 +51,12 @@ defmodule BusybodyWeb.AllowlistLiveTest do
       assert has_element?(view, "#flash-error", "No indicator found")
       add(view, "45.9.148.1", " ")
       assert has_element?(view, "#flash-error", "Give it a name")
+
+      for name <- [String.duplicate("a", 101), "a" <> <<0>>] do
+        add(view, "45.9.148.1", name)
+        assert has_element?(view, "#flash-error", "Give it a shorter, plain name.")
+      end
+
       add(view, "1.2.3.4/24", "Our office")
       assert has_element?(view, "#flash-error", "Enter 1[.]2[.]3[.]4 or 1[.]2[.]3[.]0/24.")
       add(view, "::ffff:1.2.3.4/120", "Our office")

@@ -84,6 +84,9 @@ defmodule BusybodyWeb.BlocklistLiveTest do
 
       assert has_element?(view, "#blocklist-form fieldset", "choose at least one")
       assert has_element?(view, "#blocklist-form", "must be less than or equal to 100")
+
+      view |> form("#blocklist-form") |> render_submit(blocklist: %{name: "A" <> <<0>>})
+      assert has_element?(view, "#blocklist-form", "can't be stored")
     end
 
     test "makes a list without a filter, for values added by hand", %{conn: conn} do

@@ -113,8 +113,14 @@ defmodule BusybodyWeb.AllowlistLive do
 
       {matches, name} ->
         case Allowlist.add(socket.assigns.current_scope, matches, name) do
-          :ok -> {:noreply, socket |> clear_flash() |> load()}
-          {:error, refusal} -> {:noreply, put_flash(socket, :error, refusal_text(refusal))}
+          :ok ->
+            {:noreply, socket |> clear_flash() |> load()}
+
+          {:error, :name} ->
+            {:noreply, put_flash(socket, :error, "Give it a shorter, plain name.")}
+
+          {:error, refusal} ->
+            {:noreply, put_flash(socket, :error, refusal_text(refusal))}
         end
     end
   end

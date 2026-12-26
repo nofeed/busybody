@@ -69,10 +69,11 @@ defmodule Busybody.IntelTest do
       entry(:ipv4_cidr, "8.0.0.0/12"),
       entry(:ipv4, "nope"),
       entry(:url, "http://c.com/" <> <<255>>),
-      entry(:domain, "a.com", %{description: "a" <> <<0>>})
+      entry(:domain, "a.com", %{description: "a" <> <<0>>}),
+      entry(:domain, "b.com", %{raw: Enum.reduce(1..20_000, %{}, fn _, raw -> %{"a" => raw} end)})
     ]
 
-    assert %{new: 1, rejected: 8, rejections: rejections} =
+    assert %{new: 1, rejected: 9, rejections: rejections} =
              Intel.ingest(source_fixture(), entries, @now)
 
     assert rejections == %{
@@ -80,7 +81,8 @@ defmodule Busybody.IntelTest do
              "of a network written as one of its hosts" => 1,
              "of a network too large for this source" => 1,
              "whose value is not valid" => 2,
-             "with a NUL character" => 1
+             "with a NUL character" => 1,
+             "nested more than 1000 levels deep" => 1
            }
   end
 
@@ -119,11 +121,13 @@ defmodule Busybody.IntelTest do
       assert %{score: 80} = sha256 = Repo.get_by!(Observable, value: @sha256)
 
       # Another provider reports only the MD5.
-      Intel.ingest(source_fixture(%{provider: "other"}), [entry(:md5, @md5)], @now)
+      other = source_fixture(%{provider: "other", secrets: %{"key" => "secret"}})
+      Intel.ingest(other, [entry(:md5, @md5)], @now)
       assert %{score: 90, verdict: :malicious} = Repo.get_by!(Observable, value: @sha256)
 
       [{assessed, _reasons}] = Intel.assess([sha256], @now)
       assert assessed.score == 90
+      assert Enum.all?(assessed.source_reports, &(&1.source.secrets == nil))
       assert length(assessed.source_reports) == 2
     end
 

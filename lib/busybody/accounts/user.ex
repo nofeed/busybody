@@ -2,6 +2,8 @@ defmodule Busybody.Accounts.User do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias Busybody.Storable
+
   @type t :: %__MODULE__{}
 
   schema "users" do
@@ -52,6 +54,7 @@ defmodule Busybody.Accounts.User do
         message: "must have the @ sign and no spaces"
       )
       |> validate_length(:email, max: 160)
+      |> Storable.validate([:email])
 
     if Keyword.get(opts, :validate_unique, true) do
       changeset

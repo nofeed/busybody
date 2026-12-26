@@ -249,6 +249,19 @@ defmodule BusybodyWeb.SourceLiveTest do
       assert source.config == %{"url" => "https://lists.example/ours.txt", "type" => "domain"}
     end
 
+    test "says what is wrong with a source", %{conn: conn} do
+      conn
+      |> visit(~p"/sources")
+      |> click_link("Add list")
+      |> fill_in("Name", with: String.duplicate("a", 101))
+      |> fill_in("Fetch every (minutes)", with: "3000000000")
+      |> fill_in("Address of the list", with: "https://lists.example/" <> <<0>>)
+      |> click_button("Save")
+      |> assert_has("#source-form", "should be at most 100 character(s)")
+      |> assert_has("#source-form", "must be less than or equal to 43200")
+      |> assert_has("#source-form", "can't be stored")
+    end
+
     test "saves a plain http list only once plain http is allowed", %{conn: conn} do
       conn
       |> visit(~p"/sources/new/generic_list")
