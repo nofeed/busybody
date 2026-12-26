@@ -38,6 +38,8 @@ Choices the phase 1 spec left open. Newest first.
   large), the run is fine, and the Sources page says that nothing was stored, and why.
 - **A pull may take 5 minutes** and holds a database connection meanwhile. The version of a list and its
   rows come from one statement, so they always describe the same data (implementation).
+- **`BUSYBODY_URL` replaces `PHX_HOST`** and is required in production: links are built from its scheme,
+  host and port. Plain http is refused for any host but `localhost` and `127.0.0.1` (implementation).
 - **A fetch that raises an unexpected exception ends as failed**, with the type of the exception as the
   reason and without its message, and is tried again like any failure (implementation).
 - **An include is at most a /16 in IPv4 and a /32 in IPv6**, also when typed by hand. A stored entry
