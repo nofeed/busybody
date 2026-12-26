@@ -71,7 +71,7 @@ defmodule Busybody.Allowlist do
 
     {:ok, :ok} =
       Repo.transact(fn ->
-        Repo.insert_all(Entry, rows,
+        Repo.insert_chunks(Entry, rows,
           on_conflict: {:replace, [:name, :updated_at]},
           conflict_target: [:type, :value, :preset]
         )

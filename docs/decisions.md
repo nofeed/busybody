@@ -36,6 +36,8 @@ Choices the phase 1 spec left open. Newest first.
   record has failed, and is retried: every one was not valid, of an unknown shape, rejected by stix, or
   had a NUL character. If some could be read and none was wanted (not public, one host's network, too
   large), the run is fine, and the Sources page says that nothing was stored, and why.
+- **A pull may take 5 minutes** and holds a database connection meanwhile. The version of a list and its
+  rows come from one statement, so they always describe the same data (implementation).
 - **`BUSYBODY_URL` replaces `PHX_HOST`** and is required in production: links are built from its scheme,
   host and port. Plain http is refused for any host but `localhost` and `127.0.0.1` (implementation).
 - **A fetch that raises an unexpected exception ends as failed**, with the type of the exception as the
