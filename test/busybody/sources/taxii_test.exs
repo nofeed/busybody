@@ -198,11 +198,69 @@ defmodule Busybody.Sources.TaxiiTest do
              )
 
     assert ["indicator", "malware"] =
-             SourceObject |> Repo.all() |> Enum.map(& &1.type) |> Enum.sort()
+             Repo.all(from o in SourceObject, where: not is_nil(o.reason), select: o.type)
+             |> Enum.sort()
 
     assert Repo.aggregate("observable_links", :count) == 2
 
     assert %{"added_after" => "2026-12-22T11:00:00.123455Z"} = Repo.get!(Source, source.id).cursor
+  end
+
+  test "an object is stored once, however many values it names" do
+    size = fn count ->
+      Repo.delete_all(Source)
+      values = for n <- 1..count, do: "ipv4-addr:value = '45.1.#{div(n, 250)}.#{rem(n, 250)}'"
+      pattern = "[" <> Enum.join(values, " OR ") <> "]"
+      serve([page([indicator("6bd7a6c4-e9a6-4bd7-8a3b-1b3c2f2d0a21", pattern)])])
+      assert %{status: :ok, new: ^count} = Sources.fetch(taxii(), @now)
+
+      assert [%{reason: nil, raw: %{"pattern" => ^pattern, "id" => id}}] = Repo.all(SourceObject)
+      raws = Repo.all(from r in SourceReport, select: r.raw, distinct: true)
+      assert [%{"id" => ^id, "sha256" => _digest}] = raws
+
+      Repo.one(from r in SourceReport, select: sum(fragment("pg_column_size(?)", r.raw)))
+    end
+
+    small = size.(200)
+    Repo.delete_all(Observable)
+    assert size.(2_000) == 10 * small
+  end
+
+  test "a change of an object counts for every value it names, and the same object for none" do
+    source = taxii()
+    pattern = "[ipv4-addr:value = '93.184.216.34' OR domain-name:value = 'evil.com']"
+    object = indicator("6bd7a6c4-e9a6-4bd7-8a3b-1b3c2f2d0a22", pattern, %{"x_note" => "a"})
+
+    fetch = fn object ->
+      serve([page([object])])
+      Sources.fetch(source, @now)
+    end
+
+    assert %{new: 2} = fetch.(object)
+    assert %{unchanged: 2} = fetch.(object)
+    assert %{updated: 2} = fetch.(%{object | "x_note" => "b"})
+    assert [%{raw: %{"x_note" => "b"}}] = Repo.all(SourceObject)
+  end
+
+  test "an object that PostgreSQL can't store is rejected with its values, and the others stay" do
+    serve([
+      page([
+        object("malware", "6bd7a6c4-e9a6-4bd7-8a3b-1b3c2f2d0a23", %{
+          "name" => "a" <> <<0>>,
+          "is_family" => false
+        }),
+        indicator("6bd7a6c4-e9a6-4bd7-8a3b-1b3c2f2d0a24", "[domain-name:value = 'evil.com']", %{
+          "x_note" => <<0>>
+        }),
+        indicator("6bd7a6c4-e9a6-4bd7-8a3b-1b3c2f2d0a25", "[ipv4-addr:value = '93.184.216.34']")
+      ])
+    ])
+
+    assert %{status: :ok, new: 1, skipped: 0, rejections: %{"with a NUL character" => 2}} =
+             Sources.fetch(taxii(), @now)
+
+    assert [%{value: "93.184.216.34"}] = Repo.all(Observable)
+    assert [%{type: "indicator"}] = Repo.all(SourceObject)
   end
 
   test "partial values, the later date, no future, and revocation" do

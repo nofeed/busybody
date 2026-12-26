@@ -15,6 +15,7 @@ defmodule Busybody.Intel do
 
   @host_bits "of a network written as one of its hosts"
   @not_public "of an address that is not public"
+  @nul "with a NUL character"
   @too_large "of a network too large for this source"
 
   @typedoc """
@@ -50,13 +51,14 @@ defmodule Busybody.Intel do
         }
 
   @typedoc """
-  What `ingest/3` reads besides entries: the source's cursor, saved with the entries before it; a
-  STIX object kept for later, with the reason it was skipped; and a record that could not be read,
-  with its STIX type if it has one.
+  What `ingest/3` reads besides entries: the source's cursor, saved with the entries before it; the
+  STIX object that the entries after it come from; one kept for later, with the reason it was
+  skipped; and a record that could not be read, with its STIX type if it has one.
   """
   @type item ::
           entry()
           | {:cursor, map()}
+          | {:mapped, object :: map()}
           | {:skipped, reason :: String.t(), object :: map()}
           | {:rejected, reason :: String.t(), stix_type :: String.t() | nil}
 
@@ -280,6 +282,7 @@ defmodule Busybody.Intel do
       |> Enum.sort()
 
     skipped = for {:skipped, reason, object} <- others, do: {reason, object}
+    mapped = for {:mapped, object} <- others, do: {nil, object}
 
     rejected =
       for({:rejected, reason, type} <- others, do: {reason, type}) ++
@@ -288,7 +291,7 @@ defmodule Busybody.Intel do
     {:ok, {changes, feeds}} =
       Repo.transact(fn ->
         changes = store(source, sorted, now)
-        keep(source, skipped, now)
+        keep(source, mapped ++ skipped, now)
         {:ok, {changes, for({:cursor, cursor} <- others, do: save_cursor(source, cursor))}}
       end)
 
@@ -330,9 +333,9 @@ defmodule Busybody.Intel do
   # make the insert fail, so the last one is kept.
   defp keep(_source, [], _now), do: :ok
 
-  defp keep(source, skipped, now) do
+  defp keep(source, objects, now) do
     rows =
-      for {reason, %{"id" => id, "type" => type} = object} <- skipped,
+      for {reason, %{"id" => id, "type" => type} = object} <- objects,
           into: %{},
           do:
             {id,
@@ -360,17 +363,22 @@ defmodule Busybody.Intel do
          {:ok, type, value, tags} <- Normalise.normalise(type, value),
          [] <- tags -- source.accepted_tags,
          :ok <- Normalise.check_size(type, value, source.min_ipv4_prefix),
-         {:nul, false} <- {:nul, entry |> JSON.encode!() |> String.contains?("\\u0000")} do
+         :ok <- check_storable(entry) do
       {:ok,
        Map.merge(entry, %{type: type, value: value, tags: tags, stix_id: Stix.id(type, value)})}
     else
       [:host_bits] -> {:error, @host_bits}
       [_ | _] -> {:error, @not_public}
       {:error, :too_large} -> {:error, @too_large}
-      {:nul, true} -> {:error, "with a NUL character"}
+      {:error, @nul} -> {:error, @nul}
       _invalid -> {:error, "whose value is not valid"}
     end
   end
+
+  @doc "Refuses data with a NUL character, which PostgreSQL can't store."
+  @spec check_storable(map()) :: :ok | {:error, reason :: String.t()}
+  def check_storable(data),
+    do: if(data |> JSON.encode!() |> String.contains?("\\u0000"), do: {:error, @nul}, else: :ok)
 
   # A source has one report for each value, and two of its objects may name the same one. In one
   # batch, a live entry beats a revoked one, then a whole entry a partial one; between equals, the

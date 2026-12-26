@@ -56,11 +56,14 @@ defmodule Busybody.Sources.Connector do
   @callback fetch(Source.t(), cursor(), now :: DateTime.t()) ::
               {:ok, Enumerable.t(item())} | {:error, reason()}
   @doc """
-  The reports in a record. `:skip` keeps a STIX object that busybody cannot map yet, with the
+  The reports in a record, with the STIX object they come from, if any, to be kept once. `:skip` keeps a STIX object that busybody cannot map yet, with the
   reason. `:error` rejects a record of a shape the connector does not know.
   """
   @callback to_reports(feed_record()) ::
-              {:ok, [Intel.entry()]} | {:skip, String.t(), map()} | {:error, String.t()}
+              {:ok, [Intel.entry()]}
+              | {:ok, [Intel.entry()], object :: map()}
+              | {:skip, String.t(), map()}
+              | {:error, String.t()}
   @callback kind() :: String.t()
   @callback config_schema() :: [field()]
   @callback default_interval() :: minutes :: pos_integer()
