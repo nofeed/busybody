@@ -145,6 +145,11 @@ defmodule Busybody.SourcesTest do
     end
   end
 
+  test "a list of 20,000 addresses is stored" do
+    respond(for a <- 0..79, b <- 1..250, do: "45.1.#{a}.#{b}\n")
+    assert %{status: :ok, new: 20_000} = Sources.fetch(list("ipv4"), @now)
+  end
+
   test "a list with a broken line keeps the others" do
     respond("8.8.8.8\n\xFF\xFE\n9.9.9.9 # caf\xE9\n")
     assert %{status: :ok, new: 2, rejected: 1} = Sources.fetch(list("ipv4"), @now)
@@ -225,6 +230,23 @@ defmodule Busybody.SourcesTest do
       assert %{status: :ok} = Sources.fetch(Sources.get(source.id), @now)
       assert %{failures: 0, next_fetch_at: next} = Sources.get(source.id)
       assert next == DateTime.add(@now, 60, :minute)
+    end
+
+    test "a run that crashes has failed, is tried again, and the crash goes on" do
+      source = "ipv4" |> list() |> Ecto.Changeset.change(enabled: true) |> Repo.update!()
+      Req.Test.stub(HTTP, fn _conn -> raise ArgumentError, "a bug" end)
+      assert_raise ArgumentError, fn -> Sources.fetch(source, DateTime.utc_now()) end
+
+      assert %{
+               status: :failed,
+               error: %{"reason" => "crashed", "detail" => "ArgumentError"},
+               finished_at: %DateTime{}
+             } =
+               run = Repo.get_by!(FetchRun, source_id: source.id)
+
+      assert %{failures: 1, next_fetch_at: next} = Sources.get(source.id)
+      assert next == run.retry_at
+      assert [%{status: {:failed, _error}}] = Sources.overview(user_scope_fixture(), @now)
     end
 
     test "a run that was cut short is closed by the next one" do
