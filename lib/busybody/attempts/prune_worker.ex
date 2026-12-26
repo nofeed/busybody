@@ -3,9 +3,13 @@ defmodule Busybody.Attempts.PruneWorker do
 
   use Oban.Worker, queue: :default, max_attempts: 1
 
+  alias Busybody.{Attempts, PrivateTask}
+
   @impl true
   def perform(_job) do
-    Busybody.Attempts.prune()
-    :ok
+    PrivateTask.run_job(__MODULE__, fn ->
+      Attempts.prune()
+      :ok
+    end)
   end
 end

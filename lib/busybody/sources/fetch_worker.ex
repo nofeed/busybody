@@ -11,7 +11,7 @@ defmodule Busybody.Sources.FetchWorker do
     max_attempts: 1,
     unique: [period: :infinity, keys: [:source_id], states: :incomplete]
 
-  alias Busybody.Sources
+  alias Busybody.{PrivateTask, Sources}
   alias Busybody.Sources.Source
 
   # Well below the lifeline's hour in the Oban config, so a running fetch is never rescued. A
@@ -20,11 +20,10 @@ defmodule Busybody.Sources.FetchWorker do
   def timeout(_job), do: :timer.minutes(30)
 
   @impl true
-  def perform(%Oban.Job{args: %{"source_id" => id}}) do
-    case Sources.get(id) do
-      nil -> {:cancel, :source_deleted}
-      %Source{enabled: false} -> {:cancel, :source_disabled}
-      source -> with %{} <- Sources.fetch(source, DateTime.utc_now()), do: :ok
-    end
-  end
+  def perform(%Oban.Job{args: %{"source_id" => id}}),
+    do: PrivateTask.run_job(__MODULE__, fn -> fetch(Sources.get(id)) end)
+
+  defp fetch(nil), do: {:cancel, :source_deleted}
+  defp fetch(%Source{enabled: false}), do: {:cancel, :source_disabled}
+  defp fetch(source), do: with(%{} <- Sources.fetch(source, DateTime.utc_now()), do: :ok)
 end
