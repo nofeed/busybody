@@ -36,6 +36,11 @@ Choices the phase 1 spec left open. Newest first.
   record has failed, and is retried: every one was not valid, of an unknown shape, rejected by stix, or
   had a NUL character. If some could be read and none was wanted (not public, one host's network, too
   large), the run is fine, and the Sources page says that nothing was stored, and why.
+- **Default sources are installed once each.** Their keys stay in `installed_presets`, so an upgrade
+  does not bring back one that was renamed or deleted, nor change one that is there (Nicholas).
+- **Until the first published image, migrations only create the schema**, each table once in its final
+  form. They are edited in place, and databases are dropped and made again. After it, a merged
+  migration is never edited, and every later one is checked by excellent_migrations (Nicholas).
 - **A background job that crashes logs its worker and the type of the exception**, with the error code
   if it comes from PostgreSQL. Oban's table keeps the same, never the message (Nicholas, 2026-12-26).
 - **A STIX object is stored once**, in `source_objects`, however many values it names. Its reports keep

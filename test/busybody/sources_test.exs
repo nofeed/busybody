@@ -335,6 +335,35 @@ defmodule Busybody.SourcesTest do
            ) == ["Feodo Tracker", "IPsum", "Spamhaus DROP"]
   end
 
+  test "installing the presets again changes and adds nothing, whatever happened to them" do
+    Sources.install_presets()
+    source = &Repo.get_by!(Source, name: &1)
+    "Spamhaus DROP" |> source.() |> Ecto.Changeset.change(name: "DROP") |> Repo.update!()
+    "Feodo Tracker" |> source.() |> Ecto.Changeset.change(enabled: false) |> Repo.update!()
+    "IPsum" |> source.() |> Repo.delete!()
+    all = fn -> Repo.all(from s in Source, order_by: s.id) end
+    before = all.()
+
+    Sources.install_presets()
+    assert all.() == before
+  end
+
+  test "a preset that a later version adds is installed once, and one added by hand stays" do
+    Sources.install_presets()
+    Repo.delete_all(from s in Source, where: s.name == "IPsum")
+    # As in a database of a version without it.
+    Repo.delete_all(from p in "installed_presets", where: p.key == "ipsum")
+    by_hand = source_fixture()
+
+    Sources.install_presets()
+    assert %{enabled: true} = ipsum = Repo.get_by!(Source, name: "IPsum")
+    Repo.delete!(ipsum)
+
+    Sources.install_presets()
+    refute Repo.get_by(Source, name: "IPsum")
+    assert Repo.reload!(by_hand) == by_hand
+  end
+
   test "secrets are encrypted in the database and hidden from inspect" do
     source = abuse_ch("threatfox", %{secrets: %{"auth_key" => "very secret"}})
     query = from s in "sources", where: s.id == ^source.id, select: s.secrets
