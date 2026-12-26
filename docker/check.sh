@@ -42,6 +42,37 @@ docker compose exec -T app sh -c '
 ' || fail "the user, the file system or the key file is not as it should be"
 step "it is not root, cannot write to its own files, and its key is private"
 
+as_app() {
+  docker compose exec -T -e PGPASSWORD="$(sed -n 's/^BUSYBODY_APP_PASSWORD=//p' "$env")" db \
+    psql -h 127.0.0.1 -U busybody_app --set ON_ERROR_STOP=1 -At "${2:-busybody}" -c "$1" 2>&1 </dev/null
+}
+as_app "INSERT INTO audit_events (actor, action, subject, inserted_at) VALUES ('a', 'b', 'c', now())" \
+  >/dev/null || fail "the app role cannot add an audit event"
+[ "$(as_app "SELECT rolsuper FROM pg_roles WHERE rolname = current_user")" = f ] ||
+  fail "the app role is a superuser"
+while read -r statement; do
+  answer=$(as_app "$statement") && fail "the app role may: $statement"
+  grep -q "permission denied\|must be owner" <<<"$answer" || fail "$statement: $answer"
+  echo "refused: $statement"
+done <<'SQL'
+UPDATE audit_events SET actor = 'x'
+DELETE FROM audit_events
+TRUNCATE audit_events
+DROP TRIGGER audit_events_append_only ON audit_events
+ALTER TABLE audit_events DISABLE TRIGGER ALL
+INSERT INTO schema_migrations (version) VALUES (1)
+DELETE FROM schema_migrations
+CREATE TABLE mine (id int)
+CREATE TEMPORARY TABLE mine (id int)
+CREATE ROLE mine
+COPY audit_events TO PROGRAM 'cat'
+COPY audit_events FROM '/etc/passwd'
+SELECT pg_read_file('/etc/passwd')
+SQL
+answer=$(as_app "SELECT 1" postgres) && fail "the app role may connect to another database"
+grep -q "permission denied" <<<"$answer" || fail "connecting to another database: $answer"
+step "the app role cannot change the audit log, the schema or the server"
+
 log=$(docker compose run --rm -T --no-deps -e BUSYBODY_URL=nonsense app \
   sh -c '/app/bin/busybody start; find / -name "*.dump" 2>/dev/null' 2>&1) || true
 grep -q "BUSYBODY_URL must be" <<<"$log" || fail "a wrong address is not explained"

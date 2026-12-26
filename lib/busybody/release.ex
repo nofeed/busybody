@@ -20,13 +20,34 @@ defmodule Busybody.Release do
 
   @encrypted [{Source, :secrets}, {User, :two_step}]
 
+  # Default privileges let the role that runs busybody change every table of the one that migrates.
+  @protect """
+  DO $$
+  DECLARE app name;
+  BEGIN
+    FOR app IN
+      SELECT DISTINCT grantee FROM information_schema.role_table_grants
+      WHERE table_schema = current_schema AND table_name IN ('audit_events', 'schema_migrations')
+        AND grantor = current_user AND grantee NOT IN (current_user, 'PUBLIC')
+    LOOP
+      EXECUTE format('REVOKE ALL ON audit_events, schema_migrations FROM %I', app);
+      EXECUTE format('GRANT SELECT, INSERT ON audit_events TO %I', app);
+      EXECUTE format('GRANT SELECT ON schema_migrations TO %I', app);
+    END LOOP;
+  END $$
+  """
+
   @type unreadable :: {:unreadable, place :: String.t(), id :: integer()}
 
-  @doc "Migrates the database, and installs the sources and allowlist that ship with busybody."
+  @doc """
+  Migrates the database, and installs the sources and allowlist that ship with busybody. If another
+  role runs busybody, it may then only read and add audit events.
+  """
   @spec migrate() :: :ok
   def migrate do
     with_repo(fn ->
       Ecto.Migrator.run(Repo, :up, all: true)
+      Repo.query!(@protect)
       :ok = Sources.install_presets()
       :ok = Allowlist.install_presets()
     end)
