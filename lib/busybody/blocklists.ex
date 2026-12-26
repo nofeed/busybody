@@ -13,6 +13,8 @@ defmodule Busybody.Blocklists do
   alias Busybody.Repo
 
   @max_user_agent 200
+  # A slow client holds a database connection for as long as its download takes, up to this.
+  @pull_timeout :timer.minutes(5)
   # The digest of an empty list, as PostgreSQL's md5('') gives it.
   @empty "d41d8cd98f00b204e9800998ecf8427e"
 
@@ -223,13 +225,10 @@ defmodule Busybody.Blocklists do
 
     {:ok, :ok} =
       Repo.transact(fn ->
-        # A statement takes at most 65,535 parameters.
-        for rows <- Enum.chunk_every(rows, 5_000) do
-          Repo.insert_all(Entry, rows,
-            on_conflict: {:replace, [:kind, :updated_at]},
-            conflict_target: [:blocklist_id, :type, :value]
-          )
-        end
+        Repo.insert_chunks(Entry, rows,
+          on_conflict: {:replace, [:kind, :updated_at]},
+          conflict_target: [:blocklist_id, :type, :value]
+        )
 
         details = %{values: Enum.map(rows, & &1.value)}
         Audit.log!(scope, "blocklist.#{kind}", blocklist.slug, details)
@@ -300,43 +299,59 @@ defmodule Busybody.Blocklists do
         ) :: acc
         when acc: term()
   def reduce_while(%Blocklist{} = blocklist, format, now, acc, fun) do
-    query = blocklist |> Contents.query(now) |> with_version(format)
+    query =
+      with_cte(rows_and_version(format), "contents",
+        as: ^Contents.query(blocklist, now),
+        materialized: true
+      )
 
     {:ok, acc} =
-      Repo.transact(fn ->
-        events =
-          query
-          |> Repo.stream()
-          |> Stream.chunk_every(500)
-          |> Stream.transform(
-            fn -> :first end,
-            &events(blocklist, &1, &2),
-            &last_events(blocklist, &1),
-            fn _state -> :ok end
-          )
+      Repo.transact(
+        fn ->
+          events =
+            query
+            |> Repo.stream(timeout: @pull_timeout)
+            |> Stream.chunk_every(500)
+            |> Stream.transform(
+              fn -> :first end,
+              &events(blocklist, &1, &2),
+              &last_events(blocklist, &1),
+              fn _state -> :ok end
+            )
 
-        {:ok, Enum.reduce_while(events, acc, fun)}
-      end)
+          {:ok, Enum.reduce_while(events, acc, fun)}
+        end,
+        timeout: @pull_timeout
+      )
 
     acc
   end
 
-  # Window functions read every row before the first one comes back, in the same snapshot.
-  defp with_version(query, format) do
+  # In one statement, so that the version and the rows come from one snapshot.
+  defp rows_and_version(format) do
     digest =
       dynamic(
         [e],
         fragment(
-          "md5(string_agg(?, E'\\n') OVER (ORDER BY ?, ? ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING))",
+          "md5(string_agg(?, E'\\n' ORDER BY ?, ?))",
           ^line(format),
           e.type,
           e.value
         )
       )
 
-    from e in query,
+    version =
+      from e in {"contents", Observable},
+        select: ^%{digest: digest, changed_at: dynamic([e], max(e.updated_at))}
+
+    from e in {"contents", Observable},
+      cross_join: v in subquery(version),
       order_by: [e.type, e.value],
-      select_merge: ^%{digest: digest, changed_at: dynamic([e], over(max(e.updated_at)))}
+      select:
+        merge(
+          map(e, [:type, :value, :score, :last_seen, :expires_at]),
+          map(v, [:digest, :changed_at])
+        )
   end
 
   defp line(:txt), do: dynamic([e], e.value)
