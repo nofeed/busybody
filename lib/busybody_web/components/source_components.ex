@@ -59,6 +59,9 @@ defmodule BusybodyWeb.SourceComponents do
   def failure(%{"reason" => "unreachable", "detail" => detail}),
     do: "unreachable: " <> excerpt(detail)
 
+  def failure(%{"reason" => "crashed", "detail" => exception}),
+    do: "an error in busybody itself, #{exception}"
+
   def failure(%{"reason" => "taxii", "detail" => detail}), do: excerpt(detail)
   def failure(%{"reason" => reason}), do: excerpt(reason)
 
