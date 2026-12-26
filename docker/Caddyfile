@@ -1,0 +1,14 @@
+{
+	# A firewall may send its token in the address, which Caddy logs whenever busybody is down.
+	log default {
+		format filter {
+			request>uri query {
+				replace token REDACTED
+			}
+		}
+	}
+}
+
+{$BUSYBODY_URL}
+
+reverse_proxy app:4000

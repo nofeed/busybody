@@ -20,6 +20,17 @@ jobs:
       - name: Run every check
         run: devenv test
 
+  # The image, started with compose on empty volumes and again on the same ones.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image and start it
+        run: docker/check.sh
+
   # TAXII against the reference server of OASIS, in containers.
   medallion:
     runs-on: ubuntu-latest
