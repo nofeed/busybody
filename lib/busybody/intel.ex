@@ -453,20 +453,41 @@ defmodule Busybody.Intel do
     Enum.map(reports, &change/1) ++ Enum.map(kept, fn _entry -> :unchanged end)
   end
 
-  # A file has one hash of each type. A sample with more is several files, and is not linked.
+  # A file has one hash of each type. A sample with more is several files, and is not linked. Nor is
+  # a hash that is already linked to another file's: the first file stored keeps it.
   defp link_samples(entries, ids) do
-    links =
+    files =
       for {sample, keys} <- Enum.group_by(entries, &elem(&1, 1)[:sample], &elem(&1, 0)),
           sample != nil,
-          types = Enum.map(keys, &elem(&1, 0)),
-          types == Enum.uniq(types),
-          a <- keys,
-          b <- keys,
+          file = Map.new(keys, fn {type, _value} = key -> {type, Map.fetch!(ids, key)} end),
+          map_size(file) == length(keys),
+          do: file
+
+    siblings =
+      from(l in "observable_links",
+        join: o in Observable,
+        on: o.id == l.linked_id,
+        where: l.observable_id in ^Enum.flat_map(files, &Map.values/1),
+        select: {l.observable_id, {o.type, o.id}}
+      )
+      |> Repo.all()
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    links =
+      for file <- files,
+          free = Enum.reject(Map.values(file), &other_file?(siblings[&1], file)),
+          a <- free,
+          b <- free,
           a != b,
-          do: %{observable_id: Map.fetch!(ids, a), linked_id: Map.fetch!(ids, b)}
+          do: %{observable_id: a, linked_id: b}
 
     Repo.insert_all("observable_links", links, on_conflict: :nothing)
   end
+
+  defp other_file?(nil, _file), do: false
+
+  defp other_file?(siblings, file),
+    do: Enum.any?(siblings, fn {type, id} -> Map.get(file, type, id) != id end)
 
   # Each observable with its siblings, itself first.
   defp groups(ids) do
