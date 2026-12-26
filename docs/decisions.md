@@ -39,7 +39,9 @@ Choices the phase 1 spec left open. Newest first.
 - **A STIX object is stored once**, in `source_objects`, however many values it names. Its reports keep
   its id and a SHA-256 of its content, so a revocation and "unchanged" work as before (implementation).
 - **A sample with two hashes of one type is several files**: its hashes are stored, but not linked. A
-  file has at most four, one of each type.
+  file has at most four, one of each type. A hash that files with different ids share stays with the
+  first one stored, even if a later one is right; the later file's other hashes are linked (Nicholas,
+  2026-12-26).
 - **A pull may take 5 minutes** and holds a database connection meanwhile. The version of a list and its
   rows come from one statement, so they always describe the same data (implementation).
 - **`BUSYBODY_URL` replaces `PHX_HOST`** and is required in production: links are built from its scheme,

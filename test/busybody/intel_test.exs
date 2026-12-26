@@ -134,6 +134,43 @@ defmodule Busybody.IntelTest do
     end
   end
 
+  test "a hash that several files share stays with the first, whose later hashes still join it" do
+    source = source_fixture()
+    sha1 = String.duplicate("c", 40)
+
+    file = fn hashes ->
+      for {type, value} <- hashes, do: entry(type, value, %{sample: inspect(hashes)})
+    end
+
+    md5 = &String.pad_leading("#{&1}", 32, "0")
+
+    others =
+      for n <- 1..50, do: file.(sha1: sha1, md5: md5.(n), sha256: String.duplicate(md5.(n), 2))
+
+    batches =
+      [file.(sha1: sha1, md5: @md5) | others] ++ [file.(sha1: sha1, md5: @md5, sha256: @sha256)]
+
+    items = Enum.flat_map(batches, &(&1 ++ [{:cursor, %{}}]))
+    assert %{new: 103} = Intel.ingest(source, items, @now)
+
+    siblings = fn value ->
+      Repo.all(
+        from l in "observable_links",
+          join: a in Observable,
+          on: a.id == l.observable_id,
+          join: b in Observable,
+          on: b.id == l.linked_id,
+          where: a.value == ^value,
+          order_by: b.type,
+          select: b.value
+      )
+    end
+
+    assert siblings.(sha1) == [@md5, @sha256]
+    assert siblings.(@md5) == [sha1, @sha256]
+    assert siblings.(md5.(50)) == [String.duplicate(md5.(50), 2)]
+  end
+
   test "a sample with several hashes of one type is stored unlinked" do
     entries =
       for n <- 1..2_000,
