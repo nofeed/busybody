@@ -39,7 +39,8 @@ Choices the phase 1 spec left open. Newest first.
 - **The image is Debian slim**, because the start script of a release needs a shell. Compose builds it
   from source, and nothing is published yet.
 - **PostgreSQL has three roles**: the superuser only makes the other two, `busybody_owner` migrates and
-  owns the tables, and `busybody_app` runs busybody.
+  owns the tables, and `busybody_app` runs busybody. After every migration, `Release.migrate/0` leaves
+  that one only `SELECT` and `INSERT` on `audit_events`, and `SELECT` on `schema_migrations`.
 - **A release has no Erlang distribution**, because everybody with the image would know its cookie.
   Server commands use `eval`, and `rpc`, `remote` and `stop` don't work. It writes no crash dumps.
 - **Default sources are installed once each.** Their keys stay in `installed_presets`, so an upgrade
