@@ -42,6 +42,8 @@ defmodule BusybodyWeb.Router do
     end
   end
 
+  get "/healthz", BusybodyWeb.HealthController, :show
+
   # Firewalls authenticate with the token of the blocklist, without a session.
   scope "/feeds", BusybodyWeb do
     pipe_through :feed
