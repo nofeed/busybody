@@ -5,7 +5,10 @@ psql --set ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
   --set owner_password="$BUSYBODY_OWNER_PASSWORD" --set app_password="$BUSYBODY_APP_PASSWORD" <<'SQL'
 CREATE ROLE busybody_owner LOGIN PASSWORD :'owner_password';
 CREATE ROLE busybody_app LOGIN PASSWORD :'app_password';
-CREATE DATABASE busybody OWNER busybody_owner;
+-- The order of text is PostgreSQL's own. With that of the operating system, a newer image could
+-- change it under the indexes, which then miss rows until they are built again.
+CREATE DATABASE busybody OWNER busybody_owner TEMPLATE template0
+  LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' LC_COLLATE 'C' LC_CTYPE 'C';
 REVOKE ALL ON DATABASE busybody, postgres, template1 FROM PUBLIC;
 GRANT CONNECT ON DATABASE busybody TO busybody_app;
 \connect busybody

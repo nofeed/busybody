@@ -50,6 +50,8 @@ as_app "INSERT INTO audit_events (actor, action, subject, inserted_at) VALUES ('
   >/dev/null || fail "the app role cannot add an audit event"
 [ "$(as_app "SELECT rolsuper FROM pg_roles WHERE rolname = current_user")" = f ] ||
   fail "the app role is a superuser"
+[ "$(as_app "SELECT datlocprovider FROM pg_database WHERE datname = 'busybody'")" = b ] ||
+  fail "the order of text comes from the operating system"
 while read -r statement; do
   answer=$(as_app "$statement") && fail "the app role may: $statement"
   grep -q "permission denied\|must be owner" <<<"$answer" || fail "$statement: $answer"
