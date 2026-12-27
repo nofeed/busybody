@@ -188,6 +188,65 @@ defmodule BusybodyWeb.SearchLiveTest do
       assert has_element?(view, "#covered-rows tr", "contains a false positive")
     end
 
+    test "shows what the team decided about a value, in every group", %{conn: conn, scope: scope} do
+      :ok = Allowlist.add(scope, [%{type: :domain, value: "ours.com"}], "Our site")
+      {:ok, list, _token} = Blocklists.create(scope, %{name: "Firewall", slug: "firewall"})
+      always = [%{type: :ipv4, value: "45.9.148.3"}]
+      never = [%{type: :domain, value: "evil.com"}, %{type: :ipv4, value: "10.1.2.3"}]
+      :ok = Blocklists.put_entries(scope, list, :include, always)
+      :ok = Blocklists.put_entries(scope, list, :exclude, never)
+
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "45.9.148.4")
+      assert has_element?(view, "#missing", "No source has reported these.")
+      refute has_element?(view, "#missing", "your team")
+
+      search(view, "45.9.148.3 45.9.148.4 www.ours.com evil.com 10.1.2.3")
+      assert has_element?(view, "#missing", "your team has a rule for some of them")
+
+      for {row, rule} <- [
+            {"#missing-ipv4-45\\.9\\.148\\.3", ~r/Always on\s+Firewall/},
+            {"#missing-domain-www\\.ours\\.com", ~r/Never blocked:\s+Our site/},
+            {"#known-rows tr", ~r/Never on\s+Firewall/},
+            {"#internal-rows tr", ~r/Never on\s+Firewall/}
+          ],
+          do: assert(has_element?(view, row, rule))
+
+      refute has_element?(view, "#missing-ipv4-45\\.9\\.148\\.4", ~r/Always|Never/)
+    end
+
+    test "makes as many queries for 1,000 values as for one", %{conn: conn, scope: scope} do
+      {:ok, list, _token} = Blocklists.create(scope, %{name: "Firewall", slug: "firewall"})
+      values = for a <- 1..4, b <- 1..250, do: %{type: :ipv4, value: "45.9.#{a}.#{b}"}
+      :ok = Blocklists.put_entries(scope, list, :include, values)
+      {:ok, view, _html} = live(conn, ~p"/")
+      test = self()
+
+      :telemetry.attach(
+        test,
+        [:busybody, :repo, :query],
+        fn _event, _measurements, _metadata, _config -> send(test, :query) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(test) end)
+
+      search(view, "45.9.1.1")
+      one = count_queries(0)
+      assert one > 0
+      search(view, Enum.map_join(values, " ", & &1.value))
+      assert count_queries(0) == one
+      assert has_element?(view, "#missing-ipv4-45\\.9\\.4\\.250", "Always on")
+    end
+
+    defp count_queries(count) do
+      receive do
+        :query -> count_queries(count + 1)
+      after
+        0 -> count
+      end
+    end
+
     test "opens a result in a new tab, so that the search stays", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
       assert has_element?(view, "#newest-rows a:not([target])", "evil[.]com")

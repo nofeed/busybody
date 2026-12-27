@@ -8,12 +8,12 @@ defmodule BusybodyWeb.SearchLive do
 
   use BusybodyWeb, :live_view
 
-  import BusybodyWeb.BlocklistComponents, only: [new_token: 1, refusal_text: 1]
+  import BusybodyWeb.BlocklistComponents, only: [new_token: 1, refusal_text: 1, rule: 1]
   import BusybodyWeb.IndicatorComponents
   import BusybodyWeb.SourceComponents, only: [excerpt: 1, status: 1]
 
   alias Busybody.Accounts.Scope
-  alias Busybody.{Blocklists, Extractor, Intel, PrivateTask, Search, Sources}
+  alias Busybody.{Allowlist, Blocklists, Extractor, Intel, PrivateTask, Search, Sources}
   alias Busybody.Blocklists.Blocklist
   alias Busybody.Intel.Normalise
 
@@ -199,6 +199,7 @@ defmodule BusybodyWeb.SearchLive do
               <:col :let={row}><.tick row={row} /></:col>
               <:col :let={row} label="Indicator">
                 <.indicator_value of={row.match} />
+                <.rules of={row} />
               </:col>
               <:col :let={row} label="Network">
                 <.indicator_link of={row.network} target="_blank" />
@@ -211,7 +212,10 @@ defmodule BusybodyWeb.SearchLive do
 
           <section :if={@counts.missing > 0} id="missing">
             <.section_title count={@counts.missing}>Not in our data</.section_title>
-            <p class="mb-3 text-gray-600">No source has reported these.</p>
+            <p class="mb-3 text-gray-600">
+              No source has reported these{if @missing_rules?,
+                do: ", but your team has a rule for some of them"}.
+            </p>
             <.missing_table id="missing-rows" rows={@streams.missing} />
           </section>
 
@@ -246,10 +250,11 @@ defmodule BusybodyWeb.SearchLive do
               Private, documentation and other addresses that are not on the public internet.
             </p>
             <.table id="internal-rows" rows={@streams.internal}>
-              <:col :let={match} label="Indicator">
-                <.indicator_value of={match} />
+              <:col :let={row} label="Indicator">
+                <.indicator_value of={row.match} />
+                <.rules of={row} />
               </:col>
-              <:col :let={match} label="Type">{type_label(match.type)}</:col>
+              <:col :let={row} label="Type">{type_label(row.match.type)}</:col>
             </.table>
           </section>
         </div>
@@ -270,6 +275,7 @@ defmodule BusybodyWeb.SearchLive do
         <.indicator_link of={row.observable} target={@target} />
         <.copy_value of={row.observable} />
         <div class="text-sm text-gray-500">{note(row)}</div>
+        <.rules of={row} />
       </:col>
       <:col :let={row} label="Verdict">
         <.verdict_badge of={row.observable} />
@@ -323,11 +329,22 @@ defmodule BusybodyWeb.SearchLive do
       <:col :let={row}><.tick row={row} /></:col>
       <:col :let={row} label="Indicator">
         <.indicator_value of={row.match} />
+        <.rules of={row} />
       </:col>
       <:col :let={row} label="Type">
         {type_label(row.match.type)}{known_ips(row.known_ips)}
       </:col>
     </.table>
+    """
+  end
+
+  attr :of, :map, required: true
+
+  defp rules(assigns) do
+    ~H"""
+    <div :for={rule <- @of.rules} class="text-sm font-semibold">
+      <.rule of={rule} target="_blank" />
+    </div>
     """
   end
 
@@ -378,7 +395,7 @@ defmodule BusybodyWeb.SearchLive do
      |> stream_configure(:missing, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
      |> stream_configure(:unsure, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
      |> stream_configure(:covered, dom_id: &"covered-#{&1.match.type}-#{&1.match.value}")
-     |> stream_configure(:internal, dom_id: &"internal-#{&1.type}-#{&1.value}")
+     |> stream_configure(:internal, dom_id: &"internal-#{&1.match.type}-#{&1.match.value}")
      |> assign(form: to_form(%{"paste" => ""}, as: "search"))
      |> assign(save_form: empty_form(%{"name" => ""}, "list"), saving?: false, saved: nil)
      |> overview()
@@ -483,12 +500,14 @@ defmodule BusybodyWeb.SearchLive do
       |> Enum.uniq_by(&{&1.type, &1.value})
 
     public = Enum.reject(matches, &internal?/1)
+    allowed = Map.new(Allowlist.covering(matches), fn {key, entry} -> {key, [entry]} end)
 
     %{
       highlights: highlight(text, found),
       matches: matches,
       found: lookup(public),
-      refusals: Blocklists.refusals(public)
+      refusals: Blocklists.refusals(public),
+      rules: Map.merge(Blocklists.entries_for(matches), allowed, fn _key, a, b -> a ++ b end)
     }
   end
 
@@ -528,7 +547,8 @@ defmodule BusybodyWeb.SearchLive do
         highlights: highlight("", []),
         matches: [],
         found: lookup([]),
-        refusals: %{}
+        refusals: %{},
+        rules: %{}
       })
 
   defp overview(socket) do
@@ -541,6 +561,7 @@ defmodule BusybodyWeb.SearchLive do
             relation: :exact,
             known_ips: 0,
             unsure?: false,
+            rules: [],
             place: nil,
             ticked: false
           }
@@ -583,12 +604,18 @@ defmodule BusybodyWeb.SearchLive do
       internal_count: length(internal),
       found: result.found,
       refusals: result.refusals,
+      rules: result.rules,
       places: places,
       ticked: ticked
     )
     |> assign(unsure: for(m <- public, unsure?(m), into: MapSet.new(), do: {m.type, m.value}))
-    |> stream(:internal, Enum.take(internal, @max_rows), reset: true)
+    |> stream(:internal, internal_rows(internal, result.rules), reset: true)
     |> load(:all)
+  end
+
+  defp internal_rows(matches, rules) do
+    for match <- Enum.take(matches, @max_rows),
+        do: %{match: match, rules: Map.get(rules, {match.type, match.value}, [])}
   end
 
   defp internal?(match), do: Normalise.internal?(match.tags)
@@ -638,6 +665,7 @@ defmodule BusybodyWeb.SearchLive do
 
     socket
     |> assign(shown: pasted)
+    |> assign(missing_rules?: Enum.any?(missing, &is_map_key(socket.assigns.rules, pasted(&1))))
     |> assign(left_out: %{count: length(refusals), refusals: Enum.take(refusals, @max_rows)})
     |> count_chosen()
     |> assign(type_options: type_options, verdict_options: verdict_options)
@@ -646,7 +674,7 @@ defmodule BusybodyWeb.SearchLive do
     |> assign(counts: Map.new(groups, fn {group, rows} -> {group, length(rows)} end))
     |> then(
       &Enum.reduce(groups, &1, fn {group, rows}, socket ->
-        stream(socket, group, rows |> Enum.take(@max_rows) |> tickable(socket), reset: true)
+        stream(socket, group, rows |> Enum.take(@max_rows) |> decorate(socket), reset: true)
       end)
     )
   end
@@ -659,10 +687,11 @@ defmodule BusybodyWeb.SearchLive do
 
   defp pasted(%{relation: _related}), do: nil
 
-  defp tickable(rows, %{assigns: %{places: places, ticked: ticked}}) do
+  defp decorate(rows, %{assigns: %{places: places, ticked: ticked, rules: rules}}) do
     for row <- rows do
-      place = places[pasted(row)]
-      Map.merge(row, %{place: place, ticked: place in ticked})
+      key = pasted(row)
+      place = places[key]
+      Map.merge(row, %{place: place, ticked: place in ticked, rules: Map.get(rules, key, [])})
     end
   end
 

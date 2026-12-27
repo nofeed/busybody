@@ -6,7 +6,7 @@ defmodule BusybodyWeb.IndicatorLiveTest do
   import Busybody.SourcesFixtures
   import Phoenix.LiveViewTest
 
-  alias Busybody.Intel
+  alias Busybody.{Blocklists, Intel}
   alias Busybody.Intel.Observable
   alias Busybody.Repo
 
@@ -98,6 +98,33 @@ defmodule BusybodyWeb.IndicatorLiveTest do
 
       view |> form("#add-to-blocklist", add: %{blocklist_id: blocklist.id}) |> render_submit()
       assert has_element?(view, "#on-blocklists a", "Firewall")
+    end
+
+    test "lists what the team decided about it", %{conn: conn, scope: scope} do
+      observable = ingest(source_fixture(%{confidence: 90}), %{})
+      entry = [%{type: :ipv4, value: "8.8.8.8"}]
+      blocklist_fixture(scope, %{name: "By filter"})
+
+      for {name, kind} <- [{"Firewall", :include}, {"Proxy", :exclude}] do
+        {blocklist, _token} = blocklist_fixture(scope, %{name: name})
+        :ok = Blocklists.put_entries(scope, blocklist, kind, entry)
+      end
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      assert has_element?(view, "#on-blocklists > a", "By filter")
+      refute has_element?(view, "#on-blocklists > a", "Firewall")
+      assert has_element?(view, "#on-blocklists > span", ~r/Always on\s+Firewall\s*$/)
+      assert has_element?(view, "#on-blocklists > span", ~r/Never on\s+Proxy/)
+
+      :ok = Busybody.Allowlist.add(scope, entry, "Our office")
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      assert has_element?(view, "#on-blocklists > span", ~r/Never blocked:\s+Our office/)
+
+      assert has_element?(
+               view,
+               "#on-blocklists > span",
+               ~r/Always on\s+Firewall\s+\(not served\)/
+             )
     end
 
     test "marks a false positive, and undoes it", %{conn: conn, scope: scope, user: user} do
