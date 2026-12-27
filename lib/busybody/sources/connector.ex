@@ -83,6 +83,10 @@ defmodule Busybody.Sources.Connector do
   def items(records, nil), do: Stream.map(records, &{:record, &1})
   def items(records, cursor), do: Stream.concat(items(records, nil), [{:cursor, cursor}])
 
+  @doc "Whether a feed of this kind can be a whole list, where a missing value has been removed."
+  @spec whole_list?(String.t()) :: boolean()
+  def whole_list?(name), do: name == "generic_list"
+
   @spec names() :: [String.t()]
   def names, do: Map.keys(@connectors)
 

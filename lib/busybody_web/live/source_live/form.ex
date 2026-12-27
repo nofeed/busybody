@@ -31,6 +31,13 @@ defmodule BusybodyWeb.SourceLive.Form do
         <.input field={@form[:name]} label="Name" />
         <.input field={@form[:interval_minutes]} type="number" label="Fetch every (minutes)" />
         <.input field={@form[:confidence]} type="number" label="Confidence (0–100)" />
+        <div :if={Connector.whole_list?(@source.connector)}>
+          <.input field={@form[:whole_list]} type="checkbox" label="This list is complete" />
+          <p id="whole-list-hint" class="-mt-2 mb-3 text-sm text-gray-600">
+            A value that disappears from it has been removed, and stops counting after two reads without
+            it. Turn this off for a list of only the latest additions.
+          </p>
+        </div>
         <.setting
           :for={field <- @settings}
           field={field}
@@ -125,9 +132,8 @@ defmodule BusybodyWeb.SourceLive.Form do
   @impl true
   def mount(%{"kind" => kind}, _session, socket) do
     if kind in Sources.addable() do
-      connector = Connector.module(kind)
-      source = %Source{connector: kind, interval_minutes: connector.default_interval()}
-      {:ok, socket |> assign(page_title: "Add a #{connector.kind()} source") |> start(source)}
+      page_title = "Add a #{Connector.module(kind).kind()} source"
+      {:ok, socket |> assign(page_title: page_title) |> start(Sources.new(kind))}
     else
       {:ok, socket |> put_flash(:error, "Sources of this kind can't be added.") |> back()}
     end

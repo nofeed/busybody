@@ -168,6 +168,109 @@ defmodule Busybody.SourcesTest do
     assert log =~ "2 records of an unknown shape"
   end
 
+  describe "a whole list" do
+    setup do
+      %{
+        source: source_fixture(%{whole_list: true, config: config("https://lists.example/a.txt")})
+      }
+    end
+
+    defp config(url), do: %{"url" => url, "type" => "ipv4"}
+
+    # Reads the list as it is after that many hours.
+    defp read(source, hour, body, status \\ 200) do
+      respond(status, body)
+      Sources.fetch(Sources.get(source.id), DateTime.add(@now, hour, :hour))
+    end
+
+    test "loses a value that two full reads in a row don't have, until it comes back", %{
+      source: source
+    } do
+      assert %{left: 0} = read(source, 0, "8.8.8.8\n9.9.9.9")
+      assert %{left: 0} = read(source, 1, "9.9.9.9")
+      assert %{score: 80} = observable("8.8.8.8")
+
+      assert %{left: 1} = read(source, 2, "9.9.9.9")
+      left_at = DateTime.add(@now, 2, :hour)
+      gone = Repo.preload(observable("8.8.8.8"), :source_reports)
+      assert %{score: 0, verdict: :unknown, expires_at: ^left_at} = gone
+      assert [%{left_at: ^left_at, expires_at: ^left_at}] = gone.source_reports
+      assert %{score: 80} = observable("9.9.9.9")
+
+      assert %{left: 0} = read(source, 3, "8.8.8.8\n9.9.9.9")
+      back = Repo.preload(observable("8.8.8.8"), :source_reports)
+      assert %{score: 80, source_reports: [%{left_at: nil}]} = back
+    end
+
+    test "loses nothing to reads that failed, were empty or stored nothing", %{source: source} do
+      read(source, 0, "8.8.8.8\n9.9.9.9")
+      assert %{status: :failed, left: nil} = read(source, 1, "", 500)
+      assert %{status: :ok, left: nil} = read(source, 2, "# nothing today")
+      assert %{status: :ok, left: nil} = read(source, 3, "10.0.0.1")
+      assert %{left: 0} = read(source, 4, "9.9.9.9")
+      assert observable("8.8.8.8").score == 80
+      assert %{left: 1} = read(source, 5, "9.9.9.9")
+    end
+
+    test "loses the values of its old address after two reads of the new one", %{source: source} do
+      read(source, 0, "8.8.8.8")
+      source |> Source.changeset(config("https://lists.example/b.txt")) |> Repo.update!()
+
+      assert %{left: 0} = read(source, 1, "9.9.9.9")
+      assert %{left: 1} = read(source, 2, "9.9.9.9")
+    end
+
+    test "does not count a read whose address changed meanwhile", %{source: source} do
+      read(source, 0, "8.8.8.8\n9.9.9.9")
+      read(source, 1, "9.9.9.9")
+
+      Req.Test.stub(HTTP, fn conn ->
+        source |> Source.changeset(config("https://lists.example/b.txt")) |> Repo.update!()
+        Plug.Conn.send_resp(conn, 200, "9.9.9.9")
+      end)
+
+      assert %{status: :ok, left: nil} =
+               Sources.fetch(Sources.get(source.id), DateTime.add(@now, 2, :hour))
+
+      assert observable("8.8.8.8").score == 80
+    end
+
+    test "leaves the score that another source gives", %{source: source} do
+      other = source_fixture(%{confidence: 40, config: config("https://lists.example/c.txt")})
+      read(other, 0, "8.8.8.8")
+
+      read(source, 0, "8.8.8.8\n9.9.9.9")
+      read(source, 1, "9.9.9.9")
+      assert %{left: 1} = read(source, 2, "9.9.9.9")
+      assert observable("8.8.8.8").score == 40
+    end
+
+    test "is one only while it says so", %{source: source} do
+      source
+      |> Source.changeset(Map.put(source.config, "whole_list", "false"))
+      |> Repo.update!()
+
+      read(source, 0, "8.8.8.8\n9.9.9.9")
+      read(source, 1, "9.9.9.9")
+      assert %{left: nil} = read(source, 2, "9.9.9.9")
+      assert observable("8.8.8.8").score == 80
+    end
+
+    test "is what list presets and new lists are, and no other kind can be" do
+      Sources.install_presets()
+
+      for source <- Repo.all(Source),
+          do: assert(source.whole_list == (source.connector == "generic_list"))
+
+      assert Sources.new("generic_list").whole_list
+
+      refute "taxii"
+             |> Sources.new()
+             |> Source.changeset(%{"whole_list" => "true"})
+             |> Ecto.Changeset.get_field(:whole_list)
+    end
+  end
+
   describe "failures" do
     test "a refused key" do
       respond(401, ~s({"error": "Unauthorized"}))

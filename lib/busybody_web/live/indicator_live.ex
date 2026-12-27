@@ -182,6 +182,7 @@ defmodule BusybodyWeb.IndicatorLive do
         <:col :let={report} label="Confidence">{report.confidence}</:col>
         <:col :let={report} label="Marking">{tlp_label(report.tlp)}</:col>
         <:col :let={report} label="Expires">
+          <span :if={report.left_at}>No longer on this list since</span>
           <.local_time id={"report-#{report.id}-expires"} at={report.expires_at} format="date" />
         </:col>
       </.table>
@@ -289,5 +290,6 @@ defmodule BusybodyWeb.IndicatorLive do
 
   defp says(%{description: description}) when is_binary(description), do: description
   defp says(%{labels: [_ | _] = labels}), do: Enum.join(labels, ", ")
+  defp says(%{left_at: %DateTime{}}), do: "Was on its list"
   defp says(_report), do: "On its list"
 end

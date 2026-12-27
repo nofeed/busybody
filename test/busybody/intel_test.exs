@@ -147,6 +147,18 @@ defmodule Busybody.IntelTest do
       assert length(assessed.source_reports) == 2
     end
 
+    test "count with a live report before an expired one of the same source" do
+      source = source_fixture()
+      ended = %{sample: @sha256, confidence: 95, expires_at: @now}
+      live = %{sample: @sha256, confidence: 60}
+      Intel.ingest(source, [entry(:md5, @md5, ended), entry(:sha256, @sha256, live)], @now)
+
+      for observable <- Repo.all(Observable) do
+        assert observable.score == 60
+        assert [{%{score: 60}, _reasons}] = Intel.assess([observable], @now)
+      end
+    end
+
     test "are never split between batches" do
       singles = for n <- 1..999, do: entry(:ipv4, "8.8.#{div(n, 256)}.#{rem(n, 256)}")
       assert %{new: 1001} = Intel.ingest(source_fixture(), singles ++ sample(), @now)

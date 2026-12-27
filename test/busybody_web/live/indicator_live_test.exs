@@ -79,6 +79,19 @@ defmodule BusybodyWeb.IndicatorLiveTest do
       assert has_element?(view, "#report-#{report.id}-partial", "never blocked")
     end
 
+    test "says since when a value is no longer on a list", %{conn: conn} do
+      source = source_fixture()
+      observable = ingest(source, %{}, 2)
+      now = DateTime.utc_now()
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      refute has_element?(view, "#source-reports td", "No longer on this list")
+
+      assert Intel.expire_left(source, DateTime.add(now, -1, :day), now) == 1
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      assert has_element?(view, "#source-reports td", "No longer on this list since")
+      assert has_element?(view, "#source-reports td", "Was on its list")
+    end
+
     test "says when every report has expired", %{conn: conn} do
       observable = ingest(source_fixture(), %{}, 40)
       {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")

@@ -62,7 +62,7 @@ defmodule Busybody.Intel.Score do
   defp provider(report), do: report[:provider] || report.source
 
   defp aged_confidence(%{confidence: confidence} = report, now) do
-    life = DateTime.diff(report.expires_at, report.last_seen)
+    life = report.expires_at |> DateTime.diff(report.last_seen) |> max(1)
     age = now |> DateTime.diff(report.last_seen) |> max(0)
     round(confidence * (1 - (1 - @weights.confidence_at_expiry) * age / life))
   end

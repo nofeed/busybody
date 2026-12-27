@@ -21,6 +21,8 @@ defmodule Busybody.Intel.SourceReport do
     field :first_seen, :utc_datetime_usec
     field :last_seen, :utc_datetime_usec
     field :expires_at, :utc_datetime_usec
+    # When the value was found to be gone from a whole list. A report that comes back has none.
+    field :left_at, :utc_datetime_usec
 
     belongs_to :observable, Observable
     belongs_to :source, Source

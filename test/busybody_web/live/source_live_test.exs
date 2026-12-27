@@ -90,6 +90,9 @@ defmodule BusybodyWeb.SourceLiveTest do
       no_auth_key = source_fixture(%{connector: "threatfox", enabled: true})
       run(no_auth_key, %{status: :failed, error: %{"reason" => "missing_key"}})
 
+      empty = source_fixture(%{enabled: true, whole_list: true})
+      run(empty, %{})
+
       running = source_fixture(%{enabled: true, interval_minutes: 1_440})
       run(running, %{status: :running})
 
@@ -108,6 +111,7 @@ defmodule BusybodyWeb.SourceLiveTest do
         "#status-#{unwanted.id}",
         "Nothing stored. Rejected: 2 of an address that is not public"
       )
+      |> assert_has("#status-#{empty.id}", "The last read was empty")
       |> assert_has("#status-#{limited.id}", "Rate limited, retry")
       |> assert_has("#status-#{refused.id}", "Failed: 401, check the credentials")
       |> assert_has(
@@ -247,6 +251,38 @@ defmodule BusybodyWeb.SourceLiveTest do
                Repo.all(Source)
 
       assert source.config == %{"url" => "https://lists.example/ours.txt", "type" => "domain"}
+    end
+
+    test "takes a new list as complete, until told otherwise", %{conn: conn} do
+      conn
+      |> visit(~p"/sources/new/generic_list")
+      |> fill_in("Name", with: "Latest")
+      |> fill_in("Confidence (0–100)", with: "70")
+      |> fill_in("Address of the list", with: "https://lists.example/latest.txt")
+      |> click_button("Save")
+
+      assert %Source{whole_list: true} = source = Repo.get_by!(Source, name: "Latest")
+
+      conn
+      |> visit(~p"/sources/#{source}/edit")
+      |> uncheck("This list is complete")
+      |> click_button("Save")
+
+      assert %Source{whole_list: false} = Sources.get(source.id)
+      conn |> visit(~p"/sources/new/taxii") |> refute_has("#whole-list-hint")
+    end
+
+    test "sees how many values left a list, and that an empty one lost none", %{conn: conn} do
+      source = source_fixture(%{whole_list: true})
+      full = run(source, %{new: 1, left: 12})
+      empty = run(source, %{})
+
+      conn
+      |> visit(~p"/sources/#{source}")
+      |> assert_has("#run-#{full.id} dt", "Left the list")
+      |> assert_has("#run-#{full.id} dd", "12")
+      |> refute_has("#run-#{empty.id} dt", "Left the list")
+      |> assert_has("#run-#{empty.id} p", "The list was empty")
     end
 
     test "says what is wrong with a source", %{conn: conn} do
