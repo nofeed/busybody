@@ -71,7 +71,9 @@ The first start logs a link to sign in as `admin@example.com`, or the address in
 Feeds that need no key start to download within a minute. To give the abuse.ch sources a key, set
 `ABUSECH_AUTH_KEY` in the environment.
 
-`devenv test` runs every check, and CI runs the same command. `check-medallion`, in
+`devenv test` runs every check, and CI runs the same command. A check that fails is named, with its
+error, on the page of the CI run, and a test that passes the second time is called flaky. Every night
+`check-flaky` runs the tests 10 times on `main`. `check-medallion`, in
 `devenv shell`, tests TAXII against the reference server of OASIS. It needs Docker.
 
 ## Keys
