@@ -55,6 +55,7 @@ defmodule Busybody.Extractor.DefangTest do
   end
 
   test "gives up after the timeout" do
+    stub(Normalise, :types, fn -> Process.sleep(:infinity) end)
     assert Extractor.Defang.extract("evil.com", 0) == {:error, :timeout}
   end
 

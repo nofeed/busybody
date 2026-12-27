@@ -133,12 +133,14 @@ defmodule BusybodyWeb.FeedControllerTest do
 
   test "allows one address 60 pulls of a list a minute", context do
     %{conn: conn, blocklist: blocklist, token: token} = context
+    started = System.monotonic_time(:second)
     for _ <- 1..60, do: assert(conn |> fetch(blocklist, "txt", token) |> response(200))
 
     conn = fetch(conn, blocklist, "txt", token)
+    taken = System.monotonic_time(:second) - started
     assert response(conn, 429) == "Too many requests"
     assert [wait] = get_resp_header(conn, "retry-after")
-    assert String.to_integer(wait) in 59..60
+    assert String.to_integer(wait) in (59 - taken)..60
 
     assert %{context.conn | remote_ip: {9, 9, 9, 9}}
            |> fetch(blocklist, "txt", token)
