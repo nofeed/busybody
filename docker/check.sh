@@ -20,6 +20,8 @@ configure() {
 fail() {
   echo "FAILED: $1"
   docker compose --profile tls ps --all
+  # Only GitHub's machines have `ss`.
+  sudo -n ss --tcp --all --numeric --processes 'sport = :80 or sport = :443' 2>/dev/null || true
   docker compose --profile tls logs --tail 50 | sed 's#log-in/[^ ]*#log-in/...#'
   exit 1
 }
