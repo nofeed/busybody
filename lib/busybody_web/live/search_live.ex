@@ -10,15 +10,17 @@ defmodule BusybodyWeb.SearchLive do
 
   import BusybodyWeb.BlocklistComponents, only: [new_token: 1, refusal_text: 1]
   import BusybodyWeb.IndicatorComponents
-  import BusybodyWeb.SourceComponents, only: [excerpt: 1]
+  import BusybodyWeb.SourceComponents, only: [excerpt: 1, status: 1]
 
-  alias Busybody.{Blocklists, Extractor, PrivateTask, Search}
+  alias Busybody.Accounts.Scope
+  alias Busybody.{Blocklists, Extractor, Intel, PrivateTask, Search, Sources}
   alias Busybody.Blocklists.Blocklist
   alias Busybody.Intel.Normalise
 
   @max_paste 1_000_000
   @read_timeout to_timeout(second: 5)
   @max_rows 1_000
+  @newest 20
   @hashes [:md5, :sha1, :sha256, :sha512]
 
   @verdicts [:malicious, :suspicious, :unknown]
@@ -54,6 +56,54 @@ defmodule BusybodyWeb.SearchLive do
       </.form>
 
       <p :if={@summary} id="search-summary" class="mt-2 text-gray-600">{@summary}</p>
+
+      <div :if={!@summary} id="overview" class="mt-10 space-y-10">
+        <section :if={@sources != []} id="feeds">
+          <div class="mb-3 flex items-baseline justify-between">
+            <h2 class="text-xl font-semibold">Feeds</h2>
+            <.link navigate={~p"/sources"} class="text-blue-700 hover:underline">
+              Turn on more, or add your own
+            </.link>
+          </div>
+          <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <li
+              :for={row <- @sources}
+              id={"feed-#{row.source.id}"}
+              class="rounded-xl border border-gray-200 bg-white p-5"
+            >
+              <div class="flex items-start justify-between gap-3">
+                <.link
+                  navigate={~p"/sources/#{row.source}"}
+                  class="font-semibold text-blue-700 hover:underline"
+                >{row.source.name}</.link>
+                <.status id={"status-#{row.source.id}"} status={row.status} />
+              </div>
+              <p class="mt-3">
+                <span class="text-3xl font-semibold">{row.values}</span>
+                {if row.values == 1, do: "value", else: "values"}
+              </p>
+              <p class="mt-1 text-sm text-gray-600">
+                {row.new_today} new today (UTC)<span :if={row.last_run}>, last run
+                <.local_time
+                  id={"last-run-#{row.source.id}"}
+                  at={row.last_run.started_at}
+                  format="ago"
+                /></span>
+              </p>
+            </li>
+          </ul>
+        </section>
+
+        <section id="newest">
+          <h2 class="text-xl font-semibold">Newest of {count(@live_count, "known value")}</h2>
+          <p :if={@newest == []} id="no-values" class="mt-2 text-gray-600">
+            Nothing yet. The first feeds are read a minute after busybody starts.
+          </p>
+          <div :if={@newest != []} class="mt-3">
+            <.known_table id="newest-rows" rows={@newest} />
+          </div>
+        </section>
+      </div>
 
       <div :if={@saved} id="saved" class="mt-8">
         <p class="mb-3">
@@ -326,6 +376,7 @@ defmodule BusybodyWeb.SearchLive do
      |> stream_configure(:internal, dom_id: &"internal-#{&1.type}-#{&1.value}")
      |> assign(form: to_form(%{"paste" => ""}, as: "search"))
      |> assign(save_form: empty_form(%{"name" => ""}, "list"), saving?: false, saved: nil)
+     |> overview()
      |> clear(nil)}
   end
 
@@ -474,6 +525,27 @@ defmodule BusybodyWeb.SearchLive do
         found: lookup([]),
         refusals: %{}
       })
+
+  defp overview(socket) do
+    now = DateTime.utc_now()
+
+    newest =
+      for observable <- Intel.newest(now, @newest),
+          do: %{observable: observable, relation: :exact, known_ips: 0, place: nil, ticked: false}
+
+    assign(socket,
+      sources: enabled_sources(socket.assigns.current_scope, now),
+      live_count: Intel.count_live(now),
+      newest: newest
+    )
+  end
+
+  # Only admins see how the feeds are doing.
+  defp enabled_sources(scope, now) do
+    if Scope.admin?(scope),
+      do: Enum.filter(Sources.overview(scope, now), & &1.source.enabled),
+      else: []
+  end
 
   defp show(socket, summary, result) do
     {internal, public} = Enum.split_with(result.matches, &internal?/1)

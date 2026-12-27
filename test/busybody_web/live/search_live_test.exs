@@ -9,7 +9,7 @@ defmodule BusybodyWeb.SearchLiveTest do
   import Busybody.SourcesFixtures
   import Phoenix.LiveViewTest
 
-  alias Busybody.{Allowlist, Blocklists, Extractor, Intel, Repo, Search}
+  alias Busybody.{Allowlist, Blocklists, Extractor, Intel, Repo, Search, Sources}
   alias Busybody.Intel.Normalise
 
   test "needs a signed-in user", %{conn: conn} do
@@ -37,6 +37,45 @@ defmodule BusybodyWeb.SearchLiveTest do
     defp search(view, text) do
       view |> form("#search-form", search: %{paste: text}) |> render_submit()
       render_async(view, 10_000)
+    end
+
+    test "shows the feeds and the newest values until somebody searches", context do
+      %{conn: conn, scope: scope} = context
+      off = source_fixture(%{name: "Off", enabled: false})
+
+      {:ok, on} =
+        source_fixture(%{name: "On"}) |> Ecto.Changeset.change(enabled: true) |> Repo.update()
+
+      now = DateTime.utc_now()
+
+      expired = %{
+        type: :domain,
+        value: "old.example",
+        raw: %{},
+        expires_at: DateTime.add(now, -1)
+      }
+
+      Intel.ingest(on, [%{type: :domain, value: "new.example", raw: %{}}, expired], now)
+      assert %{values: 1} = scope |> Sources.overview(now) |> Enum.find(&(&1.source.id == on.id))
+
+      {:ok, view, _html} = live(conn, ~p"/")
+      assert has_element?(view, "#feed-#{on.id}", ~r/1\s+value\s/)
+      assert has_element?(view, "#feed-#{on.id}", "Not run yet")
+      refute has_element?(view, "#feed-#{off.id}")
+      assert has_element?(view, "#newest h2", "Newest of 3 known values")
+      assert has_element?(view, "#newest-rows tr:first-child a", "new[.]example")
+      refute has_element?(view, "#newest-rows", "old[.]example")
+      refute has_element?(view, "#newest-rows input")
+
+      search(view, "evil.com")
+      refute has_element?(view, "#overview")
+    end
+
+    test "shows an analyst the newest values, but not how the feeds do" do
+      analyst = Busybody.AccountsFixtures.user_fixture(%{role: :analyst})
+      {:ok, view, _html} = build_conn() |> log_in_user(analyst) |> live(~p"/")
+      assert has_element?(view, "#newest-rows a", "evil[.]com")
+      refute has_element?(view, "#feeds")
     end
 
     test "notes a value that every source names only with another condition", %{conn: conn} do

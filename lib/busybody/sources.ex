@@ -5,6 +5,7 @@ defmodule Busybody.Sources do
 
   alias Busybody.Accounts.{Scope, User}
   alias Busybody.{Audit, Intel, PrivateTask, Repo, Storable}
+  alias Busybody.Intel.SourceReport
   alias Busybody.Sources.{Connector, FetchRun, FetchWorker, RefusedError, Source, TooLargeError}
   alias Busybody.Sources.Connectors.Taxii
 
@@ -147,12 +148,16 @@ defmodule Busybody.Sources do
           | {:rate_limited, until :: DateTime.t()}
           | {:failed, error :: map()}
 
-  @doc "Every source by name, with its last run and the new indicators its runs found since midnight UTC."
+  @doc """
+  Every source by name, with its last run, how many values it reports now, and how many new ones its
+  runs found since midnight UTC.
+  """
   @spec overview(Scope.t(), DateTime.t()) :: [
           %{
             source: Source.t(),
             last_run: FetchRun.t() | nil,
             status: status(),
+            values: non_neg_integer(),
             new_today: non_neg_integer()
           }
         ]
@@ -173,6 +178,15 @@ defmodule Busybody.Sources do
       |> Repo.all()
       |> Map.new()
 
+    values =
+      from(r in SourceReport,
+        where: r.expires_at > ^now,
+        group_by: r.source_id,
+        select: {r.source_id, count()}
+      )
+      |> Repo.all()
+      |> Map.new()
+
     for source <- Repo.all(from s in Source, order_by: s.name) do
       run = last_runs[source.id]
 
@@ -180,6 +194,7 @@ defmodule Busybody.Sources do
         source: source,
         last_run: run,
         status: status(source, run),
+        values: Map.get(values, source.id, 0),
         new_today: Map.get(new_today, source.id, 0)
       }
     end
