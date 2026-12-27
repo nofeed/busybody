@@ -44,6 +44,14 @@ curl -fsS http://localhost:4000/users/log-in | grep -q 'id="no-email"' ||
   fail "the login page offers email, which cannot be sent"
 step "it starts on empty volumes, and the sign-in link opens"
 
+release() { docker compose exec -T app /app/bin/busybody eval "Busybody.Release.$1(\"admin@example.com\")"; }
+link=$(release sign_in_link | grep -o 'http://localhost:4000/users/log-in/[^ ]*') ||
+  fail "the command prints no sign-in link"
+curl -fsS -o /dev/null "$link" || fail "the link of the command does not open"
+! docker compose logs app | grep -qF "${link##*/}" || fail "the link of the command is in the log"
+release reset_two_step | grep -q "is off for admin@example.com" || fail "two-step sign-in is not reset"
+step "somebody who is locked out can be let in from the server"
+
 docker compose exec -T app sh -c '
   [ "$(id -u)" = 1000 ] && ! touch /app/x 2>/dev/null && [ "$(stat -c %a /data/keys/secret.keys)" = 600 ]
 ' || fail "the user, the file system or the key file is not as it should be"
@@ -113,7 +121,9 @@ step "behind Caddy, it knows the address of the client"
 
 docker compose stop app
 through_caddy -o /dev/null "https://localhost/feeds/none.txt?token=visible-secret"
+through_caddy -o /dev/null "https://localhost/users/log-in/visible-secret"
 log=$(docker compose --profile tls logs caddy)
-grep -q "token=REDACTED" <<<"$log" || fail "Caddy logged no request"
+grep -q "token=REDACTED" <<<"$log" && grep -q "log-in/REDACTED" <<<"$log" ||
+  fail "Caddy logged no request"
 ! grep -q visible-secret <<<"$log" || fail "Caddy logged a token"
-step "Caddy does not log the token of a blocklist while busybody is down"
+step "Caddy logs no token while busybody is down"

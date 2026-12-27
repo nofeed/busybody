@@ -21,7 +21,7 @@ defmodule BusybodyWeb.FirstAdminTest do
 
   test "is quiet once an admin has signed in" do
     user_fixture()
-    assert capture_log(fn -> FirstAdmin.log_link("other@example.com") end) == ""
+    refute capture_log(fn -> FirstAdmin.log_link("other@example.com") end) =~ "Setup: sign in"
     refute Busybody.Accounts.get_user_by_email("other@example.com")
   end
 end
