@@ -30,6 +30,8 @@ services:
       - -cwork_mem=4MB
       - -cmaintenance_work_mem=64MB
       - -cmax_connections=30
+      # Until it has statistics on what was just saved, PostgreSQL can choose a very slow plan.
+      - -cautovacuum_naptime=15s
       # The detail of an error can quote a value that somebody pasted.
       - -clog_error_verbosity=terse
     environment:
