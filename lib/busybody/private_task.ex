@@ -4,37 +4,68 @@ defmodule Busybody.PrivateTask do
   require Logger
 
   @doc """
-  Runs `work`. The message of an exception may hold the text, so only its module is logged, after
-  `name`, with the error code if it comes from PostgreSQL.
+  Runs `work`. The message of an exception may hold the text, and so may the reason of an exit. Only
+  the kind of crash is logged, after `name`, with the lines of busybody that led to it.
   """
   @spec run(String.t(), (-> result)) :: {:ok, result} | {:error, :crashed} when result: term()
   def run(name, work) do
     {:ok, work.()}
   rescue
     error ->
-      log(name, error)
+      log(name, error, __STACKTRACE__)
+      {:error, :crashed}
+  catch
+    :exit, reason ->
+      log(name, {:exit, reason}, __STACKTRACE__)
       {:error, :crashed}
   end
 
   @doc """
   Runs the `work` of a job. A crash is logged as in `run/2`, and is an error that Oban can store: it
-  would keep the message of an exception.
+  would keep the message of an exception. When Oban itself stops the job, it still ends at once.
   """
   @spec run_job(module(), (-> Oban.Worker.result())) :: Oban.Worker.result()
   def run_job(worker, work) do
     work.()
   rescue
-    error -> {:error, log(inspect(worker), error)}
+    error -> {:error, log(inspect(worker), error, __STACKTRACE__)}
+  catch
+    :exit, reason -> {:error, log(inspect(worker), {:exit, reason}, __STACKTRACE__)}
   end
 
-  defp log(name, error) do
-    type = describe(error)
-    Logger.error("#{name} raised #{type}")
-    type
+  defp log(name, crash, stacktrace) do
+    text = describe(crash) <> places(stacktrace)
+    Logger.error("#{name} raised #{text}")
+    text
   end
 
-  @doc "What kind of exception it is, without its message."
-  @spec describe(Exception.t()) :: String.t()
+  @doc """
+  What kind of exception or exit it is, without its message or reason. A call that times out exits
+  with its arguments.
+  """
+  @spec describe(Exception.t() | {:exit, term()}) :: String.t()
+  def describe({:exit, {%{__exception__: true} = error, _stacktrace}}),
+    do: "exit, " <> describe(error)
+
+  def describe({:exit, {reason, _details}}) when is_atom(reason), do: "exit, #{reason}"
+  def describe({:exit, reason}) when is_atom(reason), do: "exit, #{reason}"
+  def describe({:exit, _reason}), do: "exit"
   def describe(%Postgrex.Error{postgres: %{code: code}}), do: "Postgrex.Error, #{code}"
   def describe(error), do: inspect(error.__struct__)
+
+  defp places(stacktrace) do
+    places =
+      for {module, function, arity, location} <- stacktrace,
+          module != __MODULE__ and Application.get_application(module) == :busybody,
+          do: Exception.format_mfa(module, function, arity(arity)) <> line(location[:line])
+
+    if places == [], do: "", else: " at " <> Enum.join(places, ", ")
+  end
+
+  defp line(nil), do: ""
+  defp line(line), do: ":#{line}"
+
+  # The arguments can stand in place of the arity.
+  defp arity(arguments) when is_list(arguments), do: length(arguments)
+  defp arity(arity), do: arity
 end

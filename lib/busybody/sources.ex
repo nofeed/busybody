@@ -112,7 +112,13 @@ defmodule Busybody.Sources do
     %Source{interval_minutes: interval}
     |> Map.merge(Map.delete(preset, :key))
     |> Repo.insert!(on_conflict: :nothing, conflict_target: [:name])
+    |> warn_if_name_taken()
   end
+
+  defp warn_if_name_taken(%Source{id: nil, name: name}),
+    do: Logger.warning("Default source #{name} not added: another source has this name")
+
+  defp warn_if_name_taken(%Source{}), do: :ok
 
   @spec get(integer()) :: Source.t() | nil
   def get(id), do: Repo.get(Source, id)
@@ -310,7 +316,7 @@ defmodule Busybody.Sources do
 
   @doc """
   Fetches a source and stores what it reports. A failure is recorded on the run. So is an
-  exception that no feed should cause, which is then raised again.
+  exception or exit that no feed should cause, which then goes on.
   """
   @spec fetch(Source.t(), DateTime.t()) :: FetchRun.t()
   def fetch(%Source{} = source, now) do
@@ -324,6 +330,10 @@ defmodule Busybody.Sources do
         error ->
           fail_run(source, run, {:crashed, PrivateTask.describe(error)}, %{})
           reraise error, __STACKTRACE__
+      catch
+        :exit, reason ->
+          fail_run(source, run, {:crashed, PrivateTask.describe({:exit, reason})}, %{})
+          :erlang.raise(:exit, reason, __STACKTRACE__)
       end
 
     counts = Map.take(run, [:new, :updated, :unchanged, :rejected, :without_stix_id, :skipped])
