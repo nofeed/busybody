@@ -107,15 +107,13 @@ defmodule Busybody.Blocklists.Contents do
       from f in FalsePositive, join: o in assoc(f, :observable)
 
     # An array, read once: a join would compare every value with every false positive.
-    addresses = from [f, o] in false_positives, where: not is_nil(o.ip), select: o.ip
-
     query
     |> without(false_positives, [
       dynamic([f, o], o.type == parent_as(:item).type and o.value == parent_as(:item).value)
     ])
     |> where(
       as(:item).type not in [:ipv4_cidr, :ipv6_cidr] or
-        not fragment("? >>= ANY (ARRAY(?))", as(:item).ip, subquery(addresses))
+        not fragment("? >>= ANY (ARRAY(?))", as(:item).ip, subquery(FalsePositive.addresses()))
     )
   end
 

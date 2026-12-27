@@ -204,7 +204,7 @@ defmodule BusybodyWeb.SearchLive do
                 <.indicator_link of={row.network} target="_blank" />
               </:col>
               <:col :let={row} label="Verdict of the network">
-                <.verdict_badge verdict={row.network.verdict} score={row.network.score} />
+                <.verdict_badge of={row.network} />
               </:col>
             </.table>
           </section>
@@ -272,7 +272,7 @@ defmodule BusybodyWeb.SearchLive do
         <div class="text-sm text-gray-500">{note(row)}</div>
       </:col>
       <:col :let={row} label="Verdict">
-        <.verdict_badge verdict={row.observable.verdict} score={row.observable.score} />
+        <.verdict_badge of={row.observable} />
       </:col>
       <:col :let={row} label="Linked to">{linked_to(row.observable.source_reports)}</:col>
       <:col :let={row} label="Sources">{length(row.observable.source_reports)}</:col>

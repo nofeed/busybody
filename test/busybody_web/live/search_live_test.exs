@@ -10,7 +10,7 @@ defmodule BusybodyWeb.SearchLiveTest do
   import Phoenix.LiveViewTest
 
   alias Busybody.{Allowlist, Blocklists, Extractor, Intel, Repo, Search, Sources}
-  alias Busybody.Intel.Normalise
+  alias Busybody.Intel.{Normalise, Observable}
 
   test "needs a signed-in user", %{conn: conn} do
     assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(conn, ~p"/")
@@ -156,6 +156,36 @@ defmodule BusybodyWeb.SearchLiveTest do
         assert has_element?(view, "#known-rows tr", "inside 8[.]8[.]8[.]0/24")
         assert has_element?(view, "#known-rows tr", "contains 2a00[:]1450[:][:]1")
       end
+    end
+
+    test "shows a false positive, and a network that contains one", %{conn: conn, scope: scope} do
+      entries = [
+        %{type: :ipv4, value: "45.1.2.3", raw: %{}},
+        %{type: :ipv4_cidr, value: "45.1.0.0/16", raw: %{}}
+      ]
+
+      Intel.ingest(source_fixture(%{confidence: 90}), entries, DateTime.utc_now())
+
+      [address, network] =
+        for %{value: value} <- entries, do: Repo.get_by!(Observable, value: value)
+
+      Intel.mark_false_positive(scope, address)
+      {:ok, view, _html} = live(conn, ~p"/")
+
+      for rows <- ["#newest-rows", "#known-rows"] do
+        if rows == "#known-rows", do: search(view, "45.1.2.3 45.1.9.9")
+        address_row = "#{rows} tr:has(#last-seen-#{address.id})"
+        assert has_element?(view, address_row, ~r/False positive\s+90/)
+        refute has_element?(view, address_row, "Malicious")
+
+        assert has_element?(
+                 view,
+                 "#{rows} tr:has(#last-seen-#{network.id})",
+                 ~r/Malicious · 90\s+contains a false positive/
+               )
+      end
+
+      assert has_element?(view, "#covered-rows tr", "contains a false positive")
     end
 
     test "opens a result in a new tab, so that the search stays", %{conn: conn} do

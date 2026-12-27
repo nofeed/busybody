@@ -9,7 +9,7 @@ defmodule Busybody.Blocklists do
   alias Busybody.Blocklists.{Blocklist, Contents, Entry, Pull}
   alias Busybody.Extractor
   alias Busybody.Intel
-  alias Busybody.Intel.{Normalise, Observable}
+  alias Busybody.Intel.{Inet, Normalise, Observable}
   alias Busybody.Repo
 
   @max_user_agent 200
@@ -268,6 +268,31 @@ defmodule Busybody.Blocklists do
         contents = Contents.query(blocklist, now),
         Repo.exists?(from e in contents, where: e.type == ^type and e.value == ^value),
         do: blocklist
+  end
+
+  @doc "How many networks that contain the observable are on a blocklist."
+  @spec count_networks_around(Scope.t(), Observable.t(), DateTime.t()) :: non_neg_integer()
+  def count_networks_around(%Scope{}, %Observable{ip: nil}, _now), do: 0
+
+  def count_networks_around(%Scope{} = scope, %Observable{ip: ip}, now) do
+    scope
+    |> list()
+    |> Enum.flat_map(fn blocklist ->
+      # The CASE keeps PostgreSQL from casting a domain.
+      Repo.all(
+        from e in Contents.query(blocklist, now),
+          where:
+            fragment(
+              "CASE WHEN ? IN ('ipv4_cidr', 'ipv6_cidr') THEN ?::inet >> ? END",
+              e.type,
+              e.value,
+              type(^ip, Inet)
+            ),
+          select: e.value
+      )
+    end)
+    |> Enum.uniq()
+    |> length()
   end
 
   @doc "Finds the blocklist a client may fetch. It does not say whether the slug or the token is wrong."

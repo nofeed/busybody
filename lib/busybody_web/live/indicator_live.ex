@@ -47,13 +47,32 @@ defmodule BusybodyWeb.IndicatorLive do
               <.button variant="primary" phx-disable-with="Adding…">Add to blocklist</.button>
             </.form>
             <.button
-              :if={!@false_positive}
+              :if={!@false_positive and !@question}
+              id="ask-false-positive"
+              phx-click="ask_false_positive"
+              phx-disable-with="Checking…"
+            >
+              Mark false positive
+            </.button>
+          </div>
+        </div>
+
+        <div
+          :if={@question}
+          id="false-positive-question"
+          class="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-amber-50 p-4 text-amber-900"
+        >
+          <p>{@question} Go on?</p>
+          <div class="flex gap-3">
+            <.button
               id="mark-false-positive"
+              variant="primary"
               phx-click="mark_false_positive"
               phx-disable-with="Marking…"
             >
               Mark false positive
             </.button>
+            <.button id="cancel-false-positive" phx-click="cancel_false_positive">Cancel</.button>
           </div>
         </div>
 
@@ -89,10 +108,22 @@ defmodule BusybodyWeb.IndicatorLive do
         </div>
 
         <div class="mt-6 grid gap-8 lg:grid-cols-[2fr_3fr]">
-          <div id="verdict" class={["rounded-xl p-6", verdict_class(@observable.verdict)]}>
-            <p class="flex items-baseline gap-4">
+          <div
+            id="verdict"
+            class={[
+              "rounded-xl p-6",
+              verdict_class(if(@false_positive, do: :unknown, else: @observable.verdict))
+            ]}
+          >
+            <p :if={@false_positive} class="text-xl font-semibold">
+              False positive. The sources still score it {@observable.score}.
+            </p>
+            <p :if={!@false_positive} class="flex items-baseline gap-4">
               <span class="font-display text-5xl font-bold">{@observable.score}</span>
               <span class="text-xl font-semibold">{verdict_label(@observable.verdict)}</span>
+            </p>
+            <p :if={!@false_positive and @observable.false_positive == :contains} class="mt-3">
+              It contains a false positive, so it is on no blocklist.
             </p>
             <h2 class="mt-3 text-sm font-semibold">Why {@observable.score}</h2>
             <ul class="mt-2 list-disc space-y-1 pl-5">
@@ -192,6 +223,7 @@ defmodule BusybodyWeb.IndicatorLive do
     %{current_scope: scope, observable: observable} = socket.assigns
 
     assign(socket,
+      question: nil,
       false_positive: Intel.get_false_positive(scope, observable),
       allowed_by: Allowlist.covering(observable.type, observable.value),
       on_blocklists: Blocklists.list_with(scope, observable, DateTime.utc_now())
@@ -199,6 +231,22 @@ defmodule BusybodyWeb.IndicatorLive do
   end
 
   @impl true
+  def handle_event("ask_false_positive", _params, socket) do
+    %{current_scope: scope, observable: observable} = socket.assigns
+    now = DateTime.utc_now()
+
+    question =
+      question(
+        length(Blocklists.list_with(scope, observable, now)),
+        Blocklists.count_networks_around(scope, observable, now)
+      )
+
+    {:noreply, assign(socket, question: question)}
+  end
+
+  def handle_event("cancel_false_positive", _params, socket),
+    do: {:noreply, assign(socket, question: nil)}
+
   def handle_event("mark_false_positive", _params, socket) do
     :ok = Intel.mark_false_positive(socket.assigns.current_scope, socket.assigns.observable)
     {:noreply, socket |> clear_flash() |> load_decisions()}
@@ -223,6 +271,14 @@ defmodule BusybodyWeb.IndicatorLive do
         {:noreply, socket |> put_flash(:error, refusal_text(refusal)) |> load_decisions()}
     end
   end
+
+  defp question(0, 0), do: "It is on no blocklist now, and this keeps it off all of them."
+  defp question(lists, 0), do: "This takes it off #{count(lists, "blocklist")}."
+
+  defp question(lists, networks),
+    do:
+      "This takes it off #{count(lists, "blocklist")}, and with it " <>
+        "#{count(networks, "network")} that would block it too."
 
   defp marked_by(%{user: %{email: email}}), do: "Marked by #{email}"
   defp marked_by(%{user: nil}), do: "Marked by a deleted user"
