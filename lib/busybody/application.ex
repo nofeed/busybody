@@ -9,6 +9,7 @@ defmodule Busybody.Application do
   def start(_type, _args) do
     :ok = Busybody.Secrets.load!()
     :ok = BusybodyWeb.ClientIp.check!()
+    :ok = Busybody.CrashLog.install!()
 
     children = [
       BusybodyWeb.Telemetry,

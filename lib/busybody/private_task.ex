@@ -33,11 +33,17 @@ defmodule Busybody.PrivateTask do
     :exit, reason -> {:error, log(inspect(worker), {:exit, reason}, __STACKTRACE__)}
   end
 
-  defp log(name, crash, stacktrace) do
-    text = describe(crash) <> places(stacktrace)
+  @doc "Logs a crash after `name`, and returns the text that describes it."
+  @spec log(String.t(), Exception.t() | {:exit, term()}, Exception.stacktrace()) :: String.t()
+  def log(name, crash, stacktrace) do
+    text = describe(crash, stacktrace)
     Logger.error("#{name} raised #{text}")
     text
   end
+
+  @doc "What `describe/1` says, and the lines of busybody that led to it, without arguments."
+  @spec describe(Exception.t() | {:exit, term()}, Exception.stacktrace()) :: String.t()
+  def describe(crash, stacktrace), do: describe(crash) <> places(stacktrace)
 
   @doc """
   What kind of exception or exit it is, without its message or reason. A call that times out exits

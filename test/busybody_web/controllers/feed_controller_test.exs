@@ -5,6 +5,7 @@ defmodule BusybodyWeb.FeedControllerTest do
   import Busybody.AccountsFixtures
   import Busybody.BlocklistsFixtures
   import Busybody.SourcesFixtures
+  import ExUnit.CaptureLog
 
   alias Busybody.{Blocklists, Intel, Repo}
 
@@ -183,17 +184,18 @@ defmodule BusybodyWeb.FeedControllerTest do
     end
   end
 
-  @tag :capture_log
   test "says it is unavailable when the database is down", context do
     %{conn: conn, blocklist: blocklist, token: token} = context
 
-    conn = without_database(fn -> fetch(conn, blocklist, "txt", token) end)
+    {conn, log} =
+      with_log(fn -> without_database(fn -> fetch(conn, blocklist, "txt", token) end) end)
 
+    assert log =~ "A blocklist pull raised DBConnection.ConnectionError at Busybody."
+    refute log =~ token
     assert response(conn, 503) == "Try again later"
     assert get_resp_header(conn, "retry-after") == ["60"]
   end
 
-  @tag :capture_log
   test "a list that breaks halfway is a failed download, not a short list", context do
     %{scope: scope, blocklist: blocklist, token: token} = context
     values = for n <- 1..600, do: %{type: :ipv4, value: "9.9.#{div(n, 256)}.#{rem(n, 256)}"}
@@ -204,7 +206,8 @@ defmodule BusybodyWeb.FeedControllerTest do
 
     server =
       start_supervised!(
-        {Bandit, plug: BusybodyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
+        {Bandit, plug: BusybodyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false},
+        id: :server
       )
 
     {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
@@ -216,7 +219,15 @@ defmodule BusybodyWeb.FeedControllerTest do
         "GET /feeds/#{blocklist.slug}.txt?token=#{token} HTTP/1.1\r\nhost: localhost\r\n\r\n"
       )
 
-    received = read_all(socket, "")
+    {received, log} =
+      with_log(fn ->
+        received = read_all(socket, "")
+        :ok = stop_supervised!(:server)
+        received
+      end)
+
+    assert log =~ "Crashed: "
+    refute log =~ token
     assert received =~ "HTTP/1.1 200"
     assert received =~ "9.9.0.2\n"
     refute String.ends_with?(received, "0\r\n\r\n")

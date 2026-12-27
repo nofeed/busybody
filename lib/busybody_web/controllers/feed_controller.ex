@@ -8,10 +8,8 @@ defmodule BusybodyWeb.FeedController do
 
   use BusybodyWeb, :controller
 
-  alias Busybody.{Attempts, Blocklists}
+  alias Busybody.{Attempts, Blocklists, PrivateTask}
   alias Busybody.Blocklists.Blocklist
-
-  require Logger
 
   def show(conn, %{"file" => file} = params) do
     now = DateTime.utc_now()
@@ -46,7 +44,7 @@ defmodule BusybodyWeb.FeedController do
     end
   rescue
     error in DBConnection.ConnectionError ->
-      Logger.error(Exception.format(:error, error, __STACKTRACE__))
+      PrivateTask.log("A blocklist pull", error, __STACKTRACE__)
       {:error, :unavailable}
   end
 
