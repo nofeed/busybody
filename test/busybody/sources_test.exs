@@ -249,6 +249,15 @@ defmodule Busybody.SourcesTest do
       assert [%{status: {:failed, _error}}] = Sources.overview(user_scope_fixture(), @now)
     end
 
+    test "so has one that exits" do
+      source = list("ipv4")
+      Req.Test.stub(HTTP, fn _conn -> exit(:noproc) end)
+      assert catch_exit(Sources.fetch(source, @now)) == :noproc
+
+      assert %{status: :failed, error: %{"reason" => "crashed", "detail" => "exit, noproc"}} =
+               Repo.get_by!(FetchRun, source_id: source.id)
+    end
+
     test "a run that was cut short is closed by the next one" do
       source = list("ipv4")
       cut = Repo.insert!(%FetchRun{source_id: source.id, status: :running, started_at: @now})
@@ -362,6 +371,14 @@ defmodule Busybody.SourcesTest do
     Sources.install_presets()
     refute Repo.get_by(Source, name: "IPsum")
     assert Repo.reload!(by_hand) == by_hand
+  end
+
+  test "a preset whose name is taken is not added, and the log says so" do
+    by_hand = source_fixture(%{name: "IPsum"})
+    log = ExUnit.CaptureLog.capture_log(fn -> Sources.install_presets() end)
+    assert log =~ "Default source IPsum not added: another source has this name"
+    assert Repo.get_by!(Source, name: "IPsum") == Repo.reload!(by_hand)
+    assert ExUnit.CaptureLog.capture_log(fn -> Sources.install_presets() end) == ""
   end
 
   test "secrets are encrypted in the database and hidden from inspect" do
