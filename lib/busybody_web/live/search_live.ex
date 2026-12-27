@@ -189,7 +189,7 @@ defmodule BusybodyWeb.SearchLive do
 
           <section :if={@counts.known > 0} id="known">
             <.section_title count={@counts.known}>Known</.section_title>
-            <.known_table id="known-rows" rows={@streams.known} />
+            <.known_table id="known-rows" rows={@streams.known} target="_blank" />
           </section>
 
           <section :if={@counts.covered > 0} id="covered">
@@ -201,10 +201,7 @@ defmodule BusybodyWeb.SearchLive do
                 <.indicator_value of={row.match} />
               </:col>
               <:col :let={row} label="Network">
-                <.link
-                  navigate={~p"/indicators/#{row.network.id}"}
-                  class="font-mono text-blue-700 hover:underline"
-                >{display_value(row.network)}</.link>
+                <.indicator_link of={row.network} target="_blank" />
               </:col>
               <:col :let={row} label="Verdict of the network">
                 <.verdict_badge verdict={row.network.verdict} score={row.network.score} />
@@ -263,16 +260,14 @@ defmodule BusybodyWeb.SearchLive do
 
   attr :id, :string, required: true
   attr :rows, :any, required: true
+  attr :target, :string, default: nil
 
   defp known_table(assigns) do
     ~H"""
     <.table id={@id} rows={@rows}>
       <:col :let={row}><.tick row={row} /></:col>
       <:col :let={row} label="Indicator">
-        <.link
-          navigate={~p"/indicators/#{row.observable.id}"}
-          class="inline-block min-w-48 break-all font-mono text-blue-700 hover:underline"
-        >{display_value(row.observable)}</.link>
+        <.indicator_link of={row.observable} target={@target} />
         <.copy_value of={row.observable} />
         <div class="text-sm text-gray-500">{note(row)}</div>
       </:col>
@@ -296,6 +291,26 @@ defmodule BusybodyWeb.SearchLive do
         />
       </:col>
     </.table>
+    """
+  end
+
+  attr :of, :map, required: true
+  attr :target, :string, default: nil
+
+  # The text and the results live in this page, so leaving it loses them: a result opens in a new tab.
+  defp indicator_link(assigns) do
+    ~H"""
+    <.link
+      navigate={~p"/indicators/#{@of.id}"}
+      target={@target}
+      rel={@target && "noopener"}
+      aria-label={@target && "#{display_value(@of)}, opens in a new tab"}
+      class="inline-block min-w-48 break-all font-mono text-blue-700 hover:underline"
+    >{display_value(@of)}<.icon
+      :if={@target}
+      name="hero-arrow-top-right-on-square"
+      class="ml-1 size-4"
+    /></.link>
     """
   end
 
