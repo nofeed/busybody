@@ -158,6 +158,22 @@ defmodule BusybodyWeb.SearchLiveTest do
       end
     end
 
+    test "opens a result in a new tab, so that the search stays", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      assert has_element?(view, "#newest-rows a:not([target])", "evil[.]com")
+
+      Intel.ingest(
+        source_fixture(),
+        [%{type: :ipv4_cidr, value: "45.1.0.0/16", raw: %{}}],
+        DateTime.utc_now()
+      )
+
+      search(view, "evil.com 45.1.2.3")
+      link = ~s(a[target=_blank][rel=noopener][aria-label$="opens in a new tab"])
+      assert has_element?(view, "#known-rows " <> link, "evil[.]com")
+      assert has_element?(view, "#covered-rows " <> link, "45[.]1[.]0[.]0/16")
+    end
+
     defp save(view, name) do
       view |> form("#save-form", list: %{name: name}) |> render_submit()
       render_async(view, 10_000)
