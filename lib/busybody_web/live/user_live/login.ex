@@ -1,7 +1,7 @@
 defmodule BusybodyWeb.UserLive.Login do
   use BusybodyWeb, :live_view
 
-  alias Busybody.Accounts
+  alias Busybody.{Accounts, Mailer}
 
   @impl true
   def render(assigns) do
@@ -21,7 +21,10 @@ defmodule BusybodyWeb.UserLive.Login do
           </.header>
         </div>
 
-        <div :if={local_mail_adapter?()} class="flex gap-3 rounded-lg bg-blue-50 p-4 text-blue-900">
+        <div
+          :if={@email? and local_mail_adapter?()}
+          class="flex gap-3 rounded-lg bg-blue-50 p-4 text-blue-900"
+        >
           <.icon name="hero-information-circle" class="size-6 shrink-0" />
           <div>
             <p>You are running the local mail adapter.</p>
@@ -31,29 +34,35 @@ defmodule BusybodyWeb.UserLive.Login do
           </div>
         </div>
 
-        <.form
-          :let={f}
-          for={@form}
-          id="login_form_magic"
-          action={~p"/users/log-in"}
-          phx-submit="submit_magic"
-        >
-          <.input
-            readonly={!!@current_scope}
-            field={f[:email]}
-            type="email"
-            label="Email"
-            autocomplete="username"
-            spellcheck="false"
-            required
-            phx-mounted={JS.focus()}
-          />
-          <.button variant="primary" class="w-full">
-            Log in with email <span aria-hidden="true">→</span>
-          </.button>
-        </.form>
+        <%= if @email? do %>
+          <.form
+            :let={f}
+            for={@form}
+            id="login_form_magic"
+            action={~p"/users/log-in"}
+            phx-submit="submit_magic"
+          >
+            <.input
+              readonly={!!@current_scope}
+              field={f[:email]}
+              type="email"
+              label="Email"
+              autocomplete="username"
+              spellcheck="false"
+              required
+              phx-mounted={JS.focus()}
+            />
+            <.button variant="primary" class="w-full">
+              Log in with email <span aria-hidden="true">→</span>
+            </.button>
+          </.form>
 
-        <p class="text-center text-gray-500">or</p>
+          <p class="text-center text-gray-500">or</p>
+        <% else %>
+          <p id="no-email" class="text-center text-gray-700">
+            No password, or forgot it? Ask an admin for a sign-in link.
+          </p>
+        <% end %>
 
         <.form
           :let={f}
@@ -104,7 +113,7 @@ defmodule BusybodyWeb.UserLive.Login do
     ip =
       BusybodyWeb.ip_text(BusybodyWeb.ClientIp.from(peer, get_connect_info(socket, :x_headers)))
 
-    {:ok, assign(socket, form: form, trigger_submit: false, ip: ip)}
+    {:ok, assign(socket, form: form, trigger_submit: false, ip: ip, email?: Mailer.configured?())}
   end
 
   @impl true
@@ -113,6 +122,8 @@ defmodule BusybodyWeb.UserLive.Login do
   end
 
   def handle_event("submit_magic", %{"user" => %{"email" => email}}, socket) do
+    true = socket.assigns.email?
+
     {kind, message} =
       case Accounts.request_sign_in_link(email, socket.assigns.ip, &url(~p"/users/log-in/#{&1}")) do
         :ok ->

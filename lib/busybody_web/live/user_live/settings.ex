@@ -3,7 +3,7 @@ defmodule BusybodyWeb.UserLive.Settings do
 
   on_mount {BusybodyWeb.UserAuth, :require_sudo_mode}
 
-  alias Busybody.Accounts
+  alias Busybody.{Accounts, Mailer}
 
   @impl true
   def render(assigns) do
@@ -11,25 +11,29 @@ defmodule BusybodyWeb.UserLive.Settings do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <div class="mx-auto max-w-md">
         <div class="text-center">
-          <.header>
-            Account Settings
-            <:subtitle>Manage your account email address and password settings</:subtitle>
-          </.header>
+          <.header>Account Settings</.header>
         </div>
 
-        <.form for={@email_form} id="email_form" phx-submit="update_email" phx-change="validate_email">
-          <.input
-            field={@email_form[:email]}
-            type="email"
-            label="Email"
-            autocomplete="username"
-            spellcheck="false"
-            required
-          />
-          <.button variant="primary" phx-disable-with="Changing...">Change Email</.button>
-        </.form>
+        <%= if @email? do %>
+          <.form
+            for={@email_form}
+            id="email_form"
+            phx-submit="update_email"
+            phx-change="validate_email"
+          >
+            <.input
+              field={@email_form[:email]}
+              type="email"
+              label="Email"
+              autocomplete="username"
+              spellcheck="false"
+              required
+            />
+            <.button variant="primary" phx-disable-with="Changing...">Change Email</.button>
+          </.form>
 
-        <hr class="my-8 border-gray-300" />
+          <hr class="my-8 border-gray-300" />
+        <% end %>
 
         <.form
           for={@password_form}
@@ -107,6 +111,7 @@ defmodule BusybodyWeb.UserLive.Settings do
       |> assign(:email_form, to_form(email_changeset))
       |> assign(:password_form, to_form(password_changeset))
       |> assign(:trigger_submit, false)
+      |> assign(:email?, Mailer.configured?())
 
     {:ok, socket}
   end
@@ -125,6 +130,7 @@ defmodule BusybodyWeb.UserLive.Settings do
   end
 
   def handle_event("update_email", params, socket) do
+    true = socket.assigns.email?
     %{"user" => user_params} = params
     user = socket.assigns.current_scope.user
     true = Accounts.sudo_mode?(user)

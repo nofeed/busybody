@@ -35,6 +35,8 @@ docker compose up --build --detach --wait app || fail "it does not start"
 [ "$(curl -fsS http://localhost:4000/healthz)" = ok ] || fail "/healthz does not answer"
 link=$(docker compose logs --no-log-prefix app | grep -o 'http://localhost:4000/users/log-in/[^ ]*' | head -1)
 curl -fsS -o /dev/null "$link" || fail "the sign-in link does not open"
+curl -fsS http://localhost:4000/users/log-in | grep -q 'id="no-email"' ||
+  fail "the login page offers email, which cannot be sent"
 step "it starts on empty volumes, and the sign-in link opens"
 
 docker compose exec -T app sh -c '
