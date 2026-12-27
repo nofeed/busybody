@@ -106,14 +106,50 @@ defmodule BusybodyWeb.IndicatorLiveTest do
       {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
       assert has_element?(view, "#on-blocklists a", "Firewall")
 
+      view |> element("#ask-false-positive") |> render_click()
       view |> element("#mark-false-positive") |> render_click()
       assert has_element?(view, "#false-positive", user.email)
+      assert has_element?(view, "#verdict.bg-gray-100", "The sources still score it 90")
+      assert has_element?(view, "#verdict li", "with confidence 90")
       assert has_element?(view, "#on-blocklists", "None")
       refute has_element?(view, "#add-to-blocklist")
 
       view |> element("#unmark-false-positive") |> render_click()
       refute has_element?(view, "#false-positive")
       assert has_element?(view, "#on-blocklists a", "Firewall")
+    end
+
+    test "says what a false positive takes off the blocklists, before it is marked", context do
+      %{conn: conn, scope: scope} = context
+      source = source_fixture(%{confidence: 90})
+      observable = ingest(source, %{})
+      ingest(source, %{type: :ipv4_cidr, value: "8.8.8.0/24"})
+      ingest(source, %{type: :ipv4_cidr, value: "9.9.9.0/24"})
+      ingest(source, %{type: :domain, value: "evil.com"})
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      view |> element("#ask-false-positive") |> render_click()
+      assert has_element?(view, "#false-positive-question", "on no blocklist now")
+
+      for name <- ["Firewall", "Proxy"], do: blocklist_fixture(scope, %{name: name})
+      view |> element("#cancel-false-positive") |> render_click()
+      refute has_element?(view, "#false-positive-question")
+
+      view |> element("#ask-false-positive") |> render_click()
+
+      assert has_element?(
+               view,
+               "#false-positive-question",
+               "off 2 blocklists, and with it 1 network"
+             )
+
+      refute has_element?(view, "#false-positive")
+
+      view |> element("#mark-false-positive") |> render_click()
+      network = Repo.get_by!(Observable, value: "8.8.8.0/24")
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{network}")
+      assert has_element?(view, "#verdict", "It contains a false positive")
+      assert has_element?(view, "#on-blocklists", "None")
     end
 
     test "an unknown indicator is not found", %{conn: conn} do

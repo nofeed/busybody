@@ -144,8 +144,8 @@ defmodule Busybody.Intel do
   Scores observables as of `now`, and says why.
 
   The stored score is from the last time a source reported the value, and reports have aged since.
-  The observables come back in the same order, with their reports, the most confident first. The
-  reports leave out `raw`.
+  The observables come back in the same order, with their reports, the most confident first, and
+  with `false_positive`. The reports leave out `raw`.
   """
   @spec assess([Observable.t()], DateTime.t()) :: [{Observable.t(), [Score.reason()]}]
   def assess(observables, now) do
@@ -165,10 +165,13 @@ defmodule Busybody.Intel do
       Repo.all(from r in reports, where: r.observable_id in ^ids)
       |> Enum.group_by(& &1.observable_id)
 
+    false_positives = false_positives(Enum.map(observables, & &1.id))
+
     for observable <- observables do
       observable = %{
         observable
-        | source_reports: group_reports(groups[observable.id], reports, & &1.source_id)
+        | source_reports: group_reports(groups[observable.id], reports, & &1.source_id),
+          false_positive: false_positives[observable.id]
       }
 
       {score, verdict, reasons} =
@@ -186,6 +189,21 @@ defmodule Busybody.Intel do
 
       {%{observable | score: score, verdict: verdict}, reasons}
     end
+  end
+
+  defp false_positives(ids) do
+    Repo.all(
+      from o in Observable,
+        left_join: f in FalsePositive,
+        on: f.observable_id == o.id,
+        where: o.id in ^ids,
+        where:
+          not is_nil(f.id) or
+            (o.type in [:ipv4_cidr, :ipv6_cidr] and
+               fragment("? >>= ANY (ARRAY(?))", o.ip, subquery(FalsePositive.addresses()))),
+        select: {o.id, not is_nil(f.id)}
+    )
+    |> Map.new(fn {id, marked?} -> {id, if(marked?, do: :marked, else: :contains)} end)
   end
 
   @doc "How many observables have not expired."

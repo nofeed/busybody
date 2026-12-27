@@ -27,6 +27,9 @@ defmodule Busybody.Intel.Observable do
     field :last_seen, :utc_datetime_usec
     field :expires_at, :utc_datetime_usec
 
+    # Set by `Busybody.Intel.assess/2`: marked itself, or a network that contains a marked value.
+    field :false_positive, Ecto.Enum, values: [:marked, :contains], virtual: true
+
     has_many :source_reports, SourceReport
     timestamps(type: :utc_datetime_usec)
   end

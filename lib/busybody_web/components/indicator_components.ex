@@ -5,7 +5,7 @@ defmodule BusybodyWeb.IndicatorComponents do
 
   import BusybodyWeb.CoreComponents
 
-  alias Busybody.Intel.Normalise
+  alias Busybody.Intel.{Normalise, Observable}
 
   @type_labels %{
     ipv4: "IPv4",
@@ -75,12 +75,21 @@ defmodule BusybodyWeb.IndicatorComponents do
   def count(1, noun), do: "1 #{noun}"
   def count(count, noun), do: "#{count} #{noun}s"
 
-  attr :verdict, :atom, required: true
-  attr :score, :integer, required: true
+  attr :of, Observable, required: true, doc: "an observable from `Busybody.Intel.assess/2`"
+
+  def verdict_badge(%{of: %Observable{false_positive: :marked}} = assigns) do
+    ~H"""
+    <.badge kind={:good}>False positive</.badge>
+    <span class="text-sm text-gray-500">{@of.score}</span>
+    """
+  end
 
   def verdict_badge(assigns) do
     ~H"""
-    <.badge kind={@verdict}>{verdict_label(@verdict)} · {@score}</.badge>
+    <.badge kind={@of.verdict}>{verdict_label(@of.verdict)} · {@of.score}</.badge>
+    <div :if={@of.false_positive == :contains} class="mt-1 text-sm text-gray-500">
+      contains a false positive
+    </div>
     """
   end
 
