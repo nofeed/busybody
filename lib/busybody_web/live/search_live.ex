@@ -219,29 +219,20 @@ defmodule BusybodyWeb.SearchLive do
           </section>
 
           <details
-            :if={@counts.unsure_known + @counts.unsure_missing > 0}
+            :if={@counts.unsure > 0}
             id="unsure"
+            open={@counts.unsure == @counts |> Map.values() |> Enum.sum() and @internal_count == 0}
             phx-mounted={JS.ignore_attributes("open")}
           >
             <summary class="cursor-pointer text-xl font-semibold">
-              Maybe not indicators
-              <span class="font-normal text-gray-500">
-                {@counts.unsure_known + @counts.unsure_missing}, {@counts.unsure_known} known
-              </span>
+              Maybe not indicators <span class="font-normal text-gray-500">{@counts.unsure}</span>
             </summary>
             <p class="my-3 text-gray-600">
-              Names that may be files, and hashes that the text doesn’t call hashes.
+              Names that may be files, and hashes that the text doesn’t call hashes. No source has
+              reported these.
             </p>
-            <div class="space-y-6">
-              <div :if={@counts.unsure_known > 0}>
-                <.cut count={@counts.unsure_known} />
-                <.known_table id="unsure-known-rows" rows={@streams.unsure_known} />
-              </div>
-              <div :if={@counts.unsure_missing > 0}>
-                <.cut count={@counts.unsure_missing} />
-                <.missing_table id="unsure-missing-rows" rows={@streams.unsure_missing} />
-              </div>
-            </div>
+            <.cut count={@counts.unsure} />
+            <.missing_table id="unsure-rows" rows={@streams.unsure} />
           </details>
 
           <p
@@ -369,9 +360,8 @@ defmodule BusybodyWeb.SearchLive do
     {:ok,
      socket
      |> stream_configure(:known, dom_id: &"known-#{&1.observable.id}")
-     |> stream_configure(:unsure_known, dom_id: &"known-#{&1.observable.id}")
      |> stream_configure(:missing, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
-     |> stream_configure(:unsure_missing, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
+     |> stream_configure(:unsure, dom_id: &"missing-#{&1.match.type}-#{&1.match.value}")
      |> stream_configure(:covered, dom_id: &"covered-#{&1.match.type}-#{&1.match.value}")
      |> stream_configure(:internal, dom_id: &"internal-#{&1.type}-#{&1.value}")
      |> assign(form: to_form(%{"paste" => ""}, as: "search"))
@@ -531,7 +521,14 @@ defmodule BusybodyWeb.SearchLive do
 
     newest =
       for observable <- Intel.newest(now, @newest),
-          do: %{observable: observable, relation: :exact, known_ips: 0, place: nil, ticked: false}
+          do: %{
+            observable: observable,
+            relation: :exact,
+            known_ips: 0,
+            unsure?: false,
+            place: nil,
+            ticked: false
+          }
 
     assign(socket,
       sources: enabled_sources(socket.assigns.current_scope, now),
@@ -609,20 +606,16 @@ defmodule BusybodyWeb.SearchLive do
     missing =
       Enum.filter(missing, &(type_label(&1.match.type) in types and "missing" in verdicts))
 
-    {unsure_known, known} =
-      Enum.split_with(
-        known,
-        &({&1.observable.type, &1.observable.value} in socket.assigns.unsure)
-      )
+    known =
+      for row <- known, do: Map.put(row, :unsure?, pasted(row) in socket.assigns.unsure)
 
-    {unsure_missing, missing} = Enum.split_with(missing, &unsure?(&1.match))
+    {unsure, missing} = Enum.split_with(missing, &unsure?(&1.match))
 
     groups = %{
       known: known,
       covered: covered,
       missing: missing,
-      unsure_known: unsure_known,
-      unsure_missing: unsure_missing
+      unsure: unsure
     }
 
     pasted = for {_group, rows} <- groups, row <- rows, key = pasted(row), do: key
@@ -714,12 +707,20 @@ defmodule BusybodyWeb.SearchLive do
     "Found #{count(length(matches), "indicator")}: #{types}."
   end
 
-  defp note(%{observable: observable, relation: relation, known_ips: known_ips}) do
+  defp note(%{observable: observable, relation: relation, known_ips: known_ips} = row) do
     type_label(observable.type) <>
+      unsure(row) <>
       relation(relation) <>
       known_ips(known_ips) <>
       partial(observable.source_reports)
   end
+
+  defp unsure(%{unsure?: false}), do: ""
+
+  defp unsure(%{observable: %{type: type}}) when type in @hashes,
+    do: " · the text doesn’t call it a hash"
+
+  defp unsure(_row), do: " · the text may mean a file or a longer name"
 
   # Blocklists never serve a value on partial reports alone.
   defp partial([_ | _] = reports) do

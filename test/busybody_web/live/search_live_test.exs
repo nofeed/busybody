@@ -146,7 +146,7 @@ defmodule BusybodyWeb.SearchLiveTest do
               {"#missing-rows tr", "8[.]8[.]8[.]0/24", "8.8.8.0/24"},
               {"#missing-rows tr", "anna[@]evil[.]zz", "anna@evil.zz"},
               {"#internal-rows tr", "10[.]1[.]2[.]3", "10.1.2.3"},
-              {"#unsure-missing-rows tr", "setup[.]sh", "setup.sh"}
+              {"#unsure-rows tr", "setup[.]sh", "setup.sh"}
             ] do
           assert has_element?(view, row, shown)
           refute has_element?(view, row, plain)
@@ -495,7 +495,7 @@ defmodule BusybodyWeb.SearchLiveTest do
       refute has_element?(view, "#all-hidden")
     end
 
-    test "keeps what may not be an indicator apart, and still looks it up", %{conn: conn} do
+    test "keeps what may not be an indicator apart, unless a source reports it", %{conn: conn} do
       [known, labelled, bare] = for c <- ~w(a b c), do: String.duplicate(c, 32)
 
       Intel.ingest(
@@ -507,23 +507,33 @@ defmodule BusybodyWeb.SearchLiveTest do
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, "ran setup.sh\nMD5: #{labelled}\nthen #{known}\nthen #{bare}\nand #{labelled}")
 
-      assert has_element?(view, "details#unsure:not([open]) summary", "3, 1 known")
-      assert has_element?(view, "#unsure-known-rows tr", known)
-      assert has_element?(view, "#unsure-missing-rows tr", "setup[.]sh")
-      assert has_element?(view, "#unsure-missing-rows tr", bare)
+      assert has_element?(view, "details#unsure:not([open]) summary", "2")
+      assert has_element?(view, "#known-rows tr", ~r/#{known}.*the text doesn’t call it a hash/s)
+      assert has_element?(view, "#known-rows input:not([checked])")
+      assert has_element?(view, "#unsure-rows tr", "setup[.]sh")
+      assert has_element?(view, "#unsure-rows tr", bare)
       assert has_element?(view, "#missing-rows tr", labelled)
       refute has_element?(view, "#unsure tr", labelled)
       refute has_element?(view, "#missing-rows tr", bare)
+
+      search(view, known)
+      assert has_element?(view, "#known-rows tr", known)
+      refute has_element?(view, "#unsure")
+
+      search(view, bare)
+      assert has_element?(view, "details#unsure[open] tr", bare)
     end
 
-    test "keeps a domain cut from a longer name apart", %{conn: conn} do
+    test "says when a known domain was cut from a longer name", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
       search(view, "see evil.com.zz now")
-      assert has_element?(view, "#unsure-known-rows tr", "evil[.]com")
-      refute has_element?(view, "#known")
+      assert has_element?(view, "#known-rows tr", "the text may mean a file or a longer name")
+      assert has_element?(view, "#known-rows input:not([checked])")
+      refute has_element?(view, "#unsure")
 
       search(view, "see evil.com.zz now, and evil.com")
       assert has_element?(view, "#known-rows tr", "evil[.]com")
+      refute has_element?(view, "#known-rows tr", "the text may mean")
       refute has_element?(view, "#unsure")
     end
 
