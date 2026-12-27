@@ -4,8 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 env=$(mktemp)
-export COMPOSE_PROJECT_NAME=busybody-check COMPOSE_ENV_FILES=$env
-trap 'docker compose --profile tls down --volumes --rmi local >/dev/null 2>&1; rm -f "$env"' EXIT
+ports=$(mktemp)
+export COMPOSE_PROJECT_NAME=busybody-check COMPOSE_ENV_FILES=$env COMPOSE_FILE=compose.yaml:$ports
+# Another program can hold 443, on the machines of GitHub too.
+echo 'services: {caddy: {ports: !override ["127.0.0.1:8443:443"]}}' >"$ports"
+trap 'docker compose --profile tls down --volumes --rmi local >/dev/null 2>&1; rm -f "$env" "$ports"' EXIT
 
 configure() {
   {
@@ -25,6 +28,8 @@ fail() {
 }
 
 step() { echo "ok: $1"; }
+
+through_caddy() { curl -ks --connect-to localhost:443:localhost:8443 "$@"; }
 
 echo >"$env"
 docker compose config >/dev/null 2>&1 && fail "compose starts without its secrets"
@@ -91,12 +96,12 @@ docker compose down
 configure https://localhost
 docker compose --profile tls up --detach --wait || fail "it does not start again, behind Caddy"
 [ "$(key)" = "$before" ] || fail "it has another key"
-healthy() { [ "$(curl -kfsS https://localhost/healthz)" = ok ]; }
+healthy() { [ "$(through_caddy https://localhost/healthz)" = ok ]; }
 for _ in $(seq 30); do healthy 2>/dev/null && break || sleep 1; done
 healthy || fail "Caddy does not reach it"
 step "it starts again on the same volumes, behind Caddy"
 
-curl -ks -o /dev/null -H "X-Forwarded-For: 203.0.113.9" "https://localhost/feeds/none.txt?token=wrong"
+through_caddy -o /dev/null -H "X-Forwarded-For: 203.0.113.9" "https://localhost/feeds/none.txt?token=wrong"
 client=$(docker compose exec -T db psql -U postgres -At busybody -c \
   "SELECT regexp_replace(key, '.*:', '') FROM attempts WHERE key LIKE 'feed-%'")
 caddy=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' \
@@ -107,7 +112,7 @@ grep -Eqx '[0-9.]+' <<<"$client" || fail "it stored no single address for a requ
 step "behind Caddy, it knows the address of the client"
 
 docker compose stop app
-curl -ks -o /dev/null "https://localhost/feeds/none.txt?token=visible-secret"
+through_caddy -o /dev/null "https://localhost/feeds/none.txt?token=visible-secret"
 log=$(docker compose --profile tls logs caddy)
 grep -q "token=REDACTED" <<<"$log" || fail "Caddy logged no request"
 ! grep -q visible-secret <<<"$log" || fail "Caddy logged a token"
