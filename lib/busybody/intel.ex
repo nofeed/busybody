@@ -188,6 +188,20 @@ defmodule Busybody.Intel do
     end
   end
 
+  @doc "How many observables have not expired."
+  @spec count_live(DateTime.t()) :: non_neg_integer()
+  def count_live(now), do: now |> live() |> Repo.aggregate(:count)
+
+  @doc "The `count` observables that sources reported last for the first time, scored as of `now`."
+  @spec newest(DateTime.t(), pos_integer()) :: [Observable.t()]
+  def newest(now, count) do
+    for {observable, _reasons} <-
+          from(o in live(now), order_by: [desc: o.id], limit: ^count) |> Repo.all() |> assess(now),
+        do: observable
+  end
+
+  defp live(now), do: from(o in Observable, where: o.expires_at > ^now)
+
   @doc "Counts the sources that reported the observable on each of the `count` days up to `today`."
   @spec reports_per_day(Observable.t(), Date.t(), pos_integer()) :: [non_neg_integer()]
   def reports_per_day(%Observable{id: id}, today, count) do

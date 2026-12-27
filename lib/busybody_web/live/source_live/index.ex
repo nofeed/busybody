@@ -70,6 +70,7 @@ defmodule BusybodyWeb.SourceLive.Index do
           />
           <span :if={!row.last_run} class="text-gray-500">Never</span>
         </:col>
+        <:col :let={row} label="Values">{row.values}</:col>
         <:col :let={row} label="New today (UTC)">{row.new_today}</:col>
         <:col :let={row} label="Status">
           <.status id={"status-#{row.source.id}"} status={row.status} />
@@ -118,28 +119,6 @@ defmodule BusybodyWeb.SourceLive.Index do
         </:col>
       </.table>
     </Layouts.app>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :status, :any, required: true
-
-  defp status(%{status: {:rate_limited, _until}} = assigns) do
-    ~H"""
-    <span id={@id}>
-      <.badge kind={:suspicious}>
-        Rate limited, retry <.local_time id={"#{@id}-retry"} at={elem(@status, 1)} format="time" />
-      </.badge>
-    </span>
-    """
-  end
-
-  defp status(assigns) do
-    assigns =
-      assign(assigns, kind: status_kind(assigns.status), text: status_text(assigns.status))
-
-    ~H"""
-    <span id={@id}><.badge kind={@kind}>{@text}</.badge></span>
     """
   end
 
@@ -219,26 +198,4 @@ defmodule BusybodyWeb.SourceLive.Index do
 
   defp terms_pending?(%Source{} = source),
     do: !source.terms_accepted_at and Connector.module(source.connector).terms() != nil
-
-  defp status_kind(:working), do: :good
-  defp status_kind({:nothing_stored, _rejections}), do: :unknown
-  defp status_kind(status) when status in [:running, :disabled, :not_run], do: :unknown
-  defp status_kind(_status), do: :malicious
-
-  defp status_text(:working), do: "Working"
-
-  defp status_text({:nothing_stored, rejections}) do
-    reasons =
-      Enum.map_join(rejections, ", ", fn {reason, count} -> "#{count} #{excerpt(reason)}" end)
-
-    "Nothing stored. Rejected: " <> reasons
-  end
-
-  defp status_text(:running), do: "Running"
-  defp status_text(:disabled), do: "Disabled"
-  defp status_text(:not_run), do: "Not run yet"
-  defp status_text(:needs_key), do: "Needs key: no current key reads its secret"
-  defp status_text(:needs_auth_key), do: "Needs an Auth-Key"
-  defp status_text(:needs_credentials), do: "Needs credentials"
-  defp status_text({:failed, error}), do: "Failed: " <> failure(error)
 end

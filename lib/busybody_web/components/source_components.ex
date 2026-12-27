@@ -19,6 +19,51 @@ defmodule BusybodyWeb.SourceComponents do
   def every(minutes) when rem(minutes, 60) == 0, do: count(div(minutes, 60), "hour")
   def every(minutes), do: count(minutes, "minute")
 
+  @doc "Whether a source works, from its status in `Busybody.Sources.overview/2`."
+  attr :id, :string, required: true
+  attr :status, :any, required: true
+
+  def status(%{status: {:rate_limited, _until}} = assigns) do
+    ~H"""
+    <span id={@id}>
+      <.badge kind={:suspicious}>
+        Rate limited, retry <.local_time id={"#{@id}-retry"} at={elem(@status, 1)} format="time" />
+      </.badge>
+    </span>
+    """
+  end
+
+  def status(assigns) do
+    assigns =
+      assign(assigns, kind: status_kind(assigns.status), text: status_text(assigns.status))
+
+    ~H"""
+    <span id={@id}><.badge kind={@kind}>{@text}</.badge></span>
+    """
+  end
+
+  defp status_kind(:working), do: :good
+  defp status_kind({:nothing_stored, _rejections}), do: :unknown
+  defp status_kind(status) when status in [:running, :disabled, :not_run], do: :unknown
+  defp status_kind(_status), do: :malicious
+
+  defp status_text(:working), do: "Working"
+
+  defp status_text({:nothing_stored, rejections}) do
+    reasons =
+      Enum.map_join(rejections, ", ", fn {reason, count} -> "#{count} #{excerpt(reason)}" end)
+
+    "Nothing stored. Rejected: " <> reasons
+  end
+
+  defp status_text(:running), do: "Running"
+  defp status_text(:disabled), do: "Disabled"
+  defp status_text(:not_run), do: "Not run yet"
+  defp status_text(:needs_key), do: "Needs key: no current key reads its secret"
+  defp status_text(:needs_auth_key), do: "Needs an Auth-Key"
+  defp status_text(:needs_credentials), do: "Needs credentials"
+  defp status_text({:failed, error}), do: "Failed: " <> failure(error)
+
   @doc """
   Why a run of `source` failed. A TAXII page too small for the objects of one added date shows
   the source's page limit beside it.
