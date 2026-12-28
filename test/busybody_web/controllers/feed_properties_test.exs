@@ -102,7 +102,8 @@ defmodule BusybodyWeb.FeedPropertiesTest do
                     observable(:ipv6_cidr),
                     filter(
                       feed_candidate(never_block),
-                      &(elem(&1, 0) in [:ipv4_cidr, :ipv6_cidr])
+                      &(elem(&1, 0) in [:ipv4_cidr, :ipv6_cidr]),
+                      100
                     )
                   ]),
                   max_length: 20

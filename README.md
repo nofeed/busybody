@@ -26,7 +26,8 @@ Redis, OpenSearch or message broker.
   or CSV, protected by a token. You can add values by hand, and keep your own addresses off it.
 - **False positives.** Marking one takes it off every blocklist, with every network that contains it.
 - **Expiry.** Addresses expire after 30 days, domains and URLs after 90, hashes after a year,
-  unless a source reports them again.
+  unless a source reports them again. A value that has left a complete list stops counting sooner,
+  after two reads without it.
 - **No self-inflicted outages.** Private and reserved addresses in feeds are rejected. A malware URL
   on a shared host such as GitHub never turns into an entry for the whole host. A “Never block” list
   holds your own addresses and services, next to public DNS servers and large providers.

@@ -51,6 +51,12 @@ defmodule BusybodyWeb.SourceLive.Show do
         <p :if={run.status == :ok and FetchRun.all_rejected?(run)} class="mt-2 text-gray-700">
           Nothing was stored: every record was rejected.
         </p>
+        <p
+          :if={@source.whole_list and run.status == :ok and FetchRun.empty?(run)}
+          class="mt-2 text-gray-700"
+        >
+          The list was empty. That can be a mistake, so nothing was taken off it.
+        </p>
         <dl class="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-6">
           <div :for={{label, count} <- counts(run)}>
             <dt class="text-sm text-gray-600">{label}</dt>
@@ -119,6 +125,6 @@ defmodule BusybodyWeb.SourceLive.Show do
       {"Rejected", run.rejected},
       {"Skipped", run.skipped},
       {"Without STIX id", run.without_stix_id}
-    ]
+    ] ++ if(run.left, do: [{"Left the list", run.left}], else: [])
   end
 end

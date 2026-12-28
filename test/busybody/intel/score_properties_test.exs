@@ -20,6 +20,15 @@ defmodule Busybody.Intel.ScorePropertiesTest do
     end
   end
 
+  property "a report that ends within a second of its last sighting counts until then" do
+    check all report <- report(now: @now, source: constant(%{name: "a", provider: nil})),
+              life <- integer(1..999_999),
+              max_runs: runs(:pure) do
+      brief = %{report | last_seen: @now, expires_at: DateTime.add(@now, life, :microsecond)}
+      assert score([brief]) == brief.confidence
+    end
+  end
+
   property "more evidence never lowers the score" do
     check all reports <- reports(@now),
               extra <- report(now: @now, source: constant(%{name: "extra", provider: "extra"})),

@@ -8,7 +8,8 @@ defmodule Busybody.SourcesPropertiesTest do
 
   alias Busybody.Intel
   alias Busybody.Intel.{Observable, SourceReport}
-  alias Busybody.Sources.Source
+  alias Busybody.Sources
+  alias Busybody.Sources.{HTTP, Source}
 
   @moduletag :property_db
 
@@ -63,6 +64,45 @@ defmodule Busybody.SourcesPropertiesTest do
     end
   end
 
+  describe "a whole list" do
+    property "holds the values of its last two full reads and of what broke off between them" do
+      check all reads <- list_of(read(), min_length: 1, max_length: 8), max_runs: runs(:db) do
+        rolled_back(fn ->
+          source =
+            source_fixture(%{
+              whole_list: true,
+              ttl_days: 1,
+              config: %{"url" => "https://lists.example/a.txt", "type" => "ipv4"}
+            })
+
+          Enum.reduce(reads, {@now, nil, %{}}, fn {kind, hours, values}, {now, full, seen} ->
+            now = DateTime.add(now, hours, :hour)
+            read(kind, source, values, now)
+
+            seen =
+              if kind in [:full, :broken],
+                do: Map.merge(seen, Map.new(values, &{&1, now})),
+                else: seen
+
+            if kind == :full do
+              expected =
+                for {value, at} <- seen,
+                    full == nil or not DateTime.before?(at, full),
+                    DateTime.diff(now, at, :hour) < 24,
+                    into: MapSet.new(),
+                    do: value
+
+              assert live_values(source, now) == expected
+              {now, now, seen}
+            else
+              {now, full, seen}
+            end
+          end)
+        end)
+      end
+    end
+  end
+
   describe "source settings" do
     property "follow the model: a new feed has no cursor, and only a connection test sets the API root" do
       check all steps <- list_of(step(), min_length: 1, max_length: 6), max_runs: runs(:db) do
@@ -96,6 +136,45 @@ defmodule Busybody.SourcesPropertiesTest do
         end)
       end
     end
+  end
+
+  defp read do
+    kind =
+      frequency([
+        {4, constant(:full)}
+        | for(k <- [:broken, :failed, :empty, :rejected], do: {1, constant(k)})
+      ])
+
+    values = list_of(map(integer(1..6), &"93.184.216.#{&1}"), min_length: 1, max_length: 6)
+    tuple({kind, integer(1..15), values})
+  end
+
+  # What a list that broke off after its first batch leaves behind.
+  defp read(:broken, source, values, now) do
+    Intel.ingest(source, Enum.map(values, &%{type: :ipv4, value: &1, raw: %{}}), now)
+  end
+
+  defp read(kind, source, values, now) do
+    {status, body} =
+      case kind do
+        :full -> {200, Enum.join(values, "\n")}
+        :failed -> {500, ""}
+        :empty -> {200, ""}
+        :rejected -> {200, "10.0.0.1"}
+      end
+
+    Req.Test.stub(HTTP, &Plug.Conn.send_resp(&1, status, body))
+    Sources.fetch(Repo.get!(Source, source.id), now)
+  end
+
+  defp live_values(source, now) do
+    from(r in SourceReport,
+      join: o in assoc(r, :observable),
+      where: r.source_id == ^source.id and r.expires_at > ^now,
+      select: o.value
+    )
+    |> Repo.all()
+    |> MapSet.new()
   end
 
   # A feed: reports on a few addresses and samples, so that values repeat, and cursors.

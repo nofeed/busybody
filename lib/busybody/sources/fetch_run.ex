@@ -17,6 +17,9 @@ defmodule Busybody.Sources.FetchRun do
     field :rejected, :integer, default: 0
     field :without_stix_id, :integer, default: 0
     field :skipped, :integer, default: 0
+
+    # How many values left a whole list. Only a full read has it, so nil means that the run was none.
+    field :left, :integer
     field :rejections, :map, default: %{}
     field :by_type, :map, default: %{}
     field :error, :map
@@ -29,4 +32,9 @@ defmodule Busybody.Sources.FetchRun do
   @spec all_rejected?(t() | Busybody.Intel.counts()) :: boolean()
   def all_rejected?(run),
     do: run.rejected > 0 and run.new + run.updated + run.unchanged + run.skipped == 0
+
+  @doc "Whether the run read nothing at all."
+  @spec empty?(t()) :: boolean()
+  def empty?(run),
+    do: run.new + run.updated + run.unchanged + run.skipped + run.rejected == 0
 end
