@@ -3,7 +3,7 @@ defmodule BusybodyWeb.IndicatorLive do
 
   use BusybodyWeb, :live_view
 
-  import BusybodyWeb.BlocklistComponents, only: [refusal_text: 1]
+  import BusybodyWeb.BlocklistComponents, only: [refusal_text: 1, rule: 1]
   import BusybodyWeb.IndicatorComponents
   import BusybodyWeb.SourceComponents, only: [excerpt: 1]
 
@@ -150,13 +150,16 @@ defmodule BusybodyWeb.IndicatorLive do
               </.fact>
               <.fact title="On blocklists">
                 <span id="on-blocklists">
-                  <%= for blocklist <- @on_blocklists do %>
-                    <.link
-                      navigate={~p"/blocklists/#{blocklist}"}
-                      class="block text-blue-700 hover:underline"
-                    >{blocklist.name}</.link>
-                  <% end %>
-                  <span :if={@on_blocklists == []} class="font-normal text-gray-500">None</span>
+                  <.link
+                    :for={blocklist <- @by_filter}
+                    navigate={~p"/blocklists/#{blocklist}"}
+                    class="block text-blue-700 hover:underline"
+                  >{blocklist.name}</.link>
+                  <span :for={rule <- @rules} class="block">
+                    <.rule of={rule} />
+                    <span :if={unserved?(rule, @unserved)} class="font-normal text-gray-500">(not served)</span>
+                  </span>
+                  <span :if={@by_filter == [] and @rules == []} class="font-normal text-gray-500">None</span>
                 </span>
               </.fact>
             </dl>
@@ -221,13 +224,20 @@ defmodule BusybodyWeb.IndicatorLive do
   end
 
   defp load_decisions(socket) do
-    %{current_scope: scope, observable: observable} = socket.assigns
+    %{current_scope: scope, observable: %{type: type, value: value} = observable} = socket.assigns
+
+    allowed_by = Allowlist.covering(type, value)
+    entries = Map.get(Blocklists.entries_for([observable]), {type, value}, [])
+    included = for %{kind: :include} = entry <- entries, do: entry.blocklist_id
+    serving = Blocklists.list_with(scope, observable, DateTime.utc_now())
 
     assign(socket,
       question: nil,
       false_positive: Intel.get_false_positive(scope, observable),
-      allowed_by: Allowlist.covering(observable.type, observable.value),
-      on_blocklists: Blocklists.list_with(scope, observable, DateTime.utc_now())
+      allowed_by: allowed_by,
+      by_filter: Enum.reject(serving, &(&1.id in included)),
+      rules: entries ++ List.wrap(allowed_by),
+      unserved: included -- Enum.map(serving, & &1.id)
     )
   end
 
@@ -280,6 +290,11 @@ defmodule BusybodyWeb.IndicatorLive do
     do:
       "This takes it off #{count(lists, "blocklist")}, and with it " <>
         "#{count(networks, "network")} that would block it too."
+
+  defp unserved?(%Blocklists.Entry{kind: :include, blocklist_id: id}, unserved),
+    do: id in unserved
+
+  defp unserved?(_rule, _unserved), do: false
 
   defp marked_by(%{user: %{email: email}}), do: "Marked by #{email}"
   defp marked_by(%{user: nil}), do: "Marked by a deleted user"

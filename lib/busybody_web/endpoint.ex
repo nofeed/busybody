@@ -42,7 +42,7 @@ defmodule BusybodyWeb.Endpoint do
 
   plug Plug.RequestId
   plug BusybodyWeb.ClientIp
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {__MODULE__, :log_level, []}
 
   plug Plug.Parsers,
     parsers: [:urlencoded, :multipart, :json],
@@ -53,4 +53,13 @@ defmodule BusybodyWeb.Endpoint do
   plug Plug.Head
   plug Plug.Session, @session_options
   plug BusybodyWeb.Router
+
+  @doc false
+  # These addresses hold a token that works until somebody uses it.
+  def log_level(%Plug.Conn{path_info: ["users", "log-in", _token]}), do: false
+
+  def log_level(%Plug.Conn{path_info: ["users", "settings", "confirm-email", _token]}),
+    do: false
+
+  def log_level(%Plug.Conn{}), do: :info
 end

@@ -261,6 +261,25 @@ defmodule Busybody.Blocklists do
   def count(%Blocklist{} = blocklist, now),
     do: blocklist |> Contents.query(now) |> Repo.aggregate(:count)
 
+  @doc "The entries for the values, with their blocklists, by type and value."
+  @spec entries_for([value()]) :: %{{Normalise.type(), String.t()} => [Entry.t()]}
+  def entries_for(values) do
+    Repo.all(
+      from e in Entry,
+        join:
+          i in fragment(
+            "SELECT * FROM unnest(?::text[], ?::text[]) AS item(type, value)",
+            ^Enum.map(values, &Atom.to_string(&1.type)),
+            ^Enum.map(values, & &1.value)
+          ),
+        on: e.type == i.type and e.value == i.value,
+        join: b in assoc(e, :blocklist),
+        order_by: b.name,
+        preload: [blocklist: b]
+    )
+    |> Enum.group_by(&{&1.type, &1.value})
+  end
+
   @doc "The blocklists that an observable is on."
   @spec list_with(Scope.t(), Observable.t(), DateTime.t()) :: [Blocklist.t()]
   def list_with(%Scope{} = scope, %Observable{type: type, value: value}, now) do

@@ -34,7 +34,46 @@
       set -e
       MIX_ENV=test mix compile --warnings-as-errors
       MIX_ENV=test mix xref graph --format cycles --label compile-connected --fail-above 0
-      MIX_ENV=test mix test --cover --warnings-as-errors
+      status=0
+      MIX_ENV=test mix test --cover --warnings-as-errors || status=$?
+      # 2 means that tests failed. Coverage and warnings have other numbers.
+      if [ $status = 2 ]; then
+        if MIX_ENV=test mix test --failed; then
+          echo "FLAKY: what failed passed the second time."
+        else
+          echo "BROKEN: it failed twice."
+        fi
+      fi
+      exit $status
+    '';
+
+    # Every order and every random value is a new chance to find a test that fails now and then.
+    check-flaky.exec = ''
+      failed=0
+      for run in $(seq "$1"); do
+        report "Tests, run $run" env MIX_ENV=test mix test || failed=1
+      done
+      exit $failed
+    '';
+
+    # Runs a command, and says on the page of the CI run why it failed.
+    report.exec = ''
+      set -o pipefail
+      name=$1
+      shift
+      log=$(mktemp)
+      trap 'rm -f "$log"' EXIT
+      "$@" 2>&1 | tee "$log" && exit 0
+      echo "FAILED: $name"
+      sed -i 's/\x1b\[[0-9;]*m//g' "$log"
+      {
+        echo "### $name failed"
+        grep -E '^(FLAKY|BROKEN):' "$log"
+        echo '~~~'
+        { grep -E -A 12 '^ +[0-9]+\) (test|property) ' "$log" || tail -n 40 "$log"; } | head -n 200
+        echo '~~~'
+      } >>"''${GITHUB_STEP_SUMMARY:-/dev/null}"
+      exit 1
     '';
 
     # Not part of `devenv test`, which needs no Docker. PostgreSQL must run (`devenv up`).
@@ -61,13 +100,10 @@
     mix deps.get --check-locked
     mix hex.audit
     MIX_ENV=test mix deps.audit
-    check-format
-    check-tests
-    check-credo
-    check-sobelow
-    check-typescript
-    check-dialyzer
-    check-docs
-    check-workflows
+    failed=
+    for check in format tests credo sobelow typescript dialyzer docs workflows; do
+      report "$check" "check-$check" || failed="$failed $check"
+    done
+    [ -z "$failed" ] || { echo "Failed:$failed"; exit 1; }
   '';
 }

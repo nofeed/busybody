@@ -5,6 +5,7 @@ defmodule BusybodyWeb.BlocklistComponents do
 
   import BusybodyWeb.IndicatorComponents
 
+  alias Busybody.{Allowlist, Blocklists}
   alias Busybody.Blocklists.Blocklist
   alias Busybody.Extractor
   alias Busybody.Intel.Normalise
@@ -59,6 +60,34 @@ defmodule BusybodyWeb.BlocklistComponents do
     {:ok, _type, host, _tags} = Extractor.classify_host(pasted)
     [pasted, network, host] = Enum.map([pasted, network, host], &display_value/1)
     "#{pasted} is one host in #{network}. Enter #{host} or #{network}."
+  end
+
+  attr :of, :any, required: true, doc: "an entry of a blocklist, or of the allowlist"
+  attr :target, :string, default: nil
+
+  @doc "What a person decided about a value, such as \"Always on Firewall\"."
+  def rule(%{of: %Blocklists.Entry{}} = assigns) do
+    ~H"""
+    {if @of.kind == :include, do: "Always on", else: "Never on"}
+    <.link
+      navigate={~p"/blocklists/#{@of.blocklist}"}
+      target={@target}
+      rel={@target && "noopener"}
+      class="text-blue-700 hover:underline"
+    >{@of.blocklist.name}</.link>
+    """
+  end
+
+  def rule(%{of: %Allowlist.Entry{}} = assigns) do
+    ~H"""
+    Never blocked:
+    <.link
+      navigate={~p"/allowlist"}
+      target={@target}
+      rel={@target && "noopener"}
+      class="text-blue-700 hover:underline"
+    >{@of.name}</.link>
+    """
   end
 
   attr :blocklist, Blocklist, required: true
