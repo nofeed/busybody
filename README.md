@@ -74,7 +74,8 @@ Feeds that need no key start to download within a minute. To give the abuse.ch s
 
 `devenv test` runs every check, and CI runs the same command. A check that fails is named, with its
 error, on the page of the CI run, and a test that passes the second time is called flaky. Every night
-`check-flaky` runs the tests 10 times on `main`. `check-medallion`, in
+CI runs the tests 10 times on `main`, looks for security advisories (`check-advisories`) and builds the
+image without a cache. `check-medallion`, in
 `devenv shell`, tests TAXII against the reference server of OASIS. It needs Docker.
 
 ## Locked out

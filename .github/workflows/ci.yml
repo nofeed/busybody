@@ -22,7 +22,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # With the parent, to see what a pull request changes.
+          fetch-depth: 2
       - uses: $/.github/actions/devenv
+      - name: Look for advisories, if the libraries change
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --quiet HEAD^1 HEAD -- mix.lock ||
+            devenv shell -- bash -c 'mix deps.get --check-locked && report advisories check-advisories'
       - name: Run every check
         run: devenv test
 
@@ -34,7 +41,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the image and start it
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: layers
+        with:
+          path: ${{ runner.temp }}/layers
+          key: image-${{ hashFiles('Dockerfile', 'mix.exs', 'mix.lock', 'config/config.exs', 'config/prod.exs') }}
+      # What the build downloads is kept until one of those files changes. The nightly run downloads
+      # it all again.
+      - name: Build the image from the layers that are kept
+        env:
+          LAYERS: ${{ runner.temp }}/layers
+          KEPT: ${{ steps.layers.outputs.cache-hit }}
+        run: |
+          docker buildx create --use --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          if [ "$KEPT" = true ]; then
+            cache=(--cache-from "type=local,src=$LAYERS")
+          else
+            cache=(--cache-to "type=local,dest=$LAYERS,mode=max")
+          fi
+          docker buildx build "${cache[@]}" .
+      - name: Start the image
         run: docker/check.sh
 
   # TAXII against the reference server of OASIS, in containers.
