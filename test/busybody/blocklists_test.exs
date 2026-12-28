@@ -102,6 +102,31 @@ defmodule Busybody.BlocklistsTest do
       assert values(amber) == ["8.8.8.8"]
     end
 
+    test "keeps a value that one source shares, whatever another says about it", %{scope: scope} do
+      {green, _} = blocklist_fixture(scope)
+      amber = %{confidence: 50, tlp: :amber, ttl_days: 1}
+      ingest("8.8.8.8")
+      ingest("8.8.8.8", %{}, source_fixture(amber))
+
+      assert values(green) == ["8.8.8.8"]
+      assert values(green, DateTime.add(@now, 2, :day)) == ["8.8.8.8"]
+    end
+
+    test "needs one report that is both shared and whole", %{scope: scope} do
+      {green, _} = blocklist_fixture(scope)
+      ingest("8.8.8.8", %{partial: true})
+      ingest("8.8.8.8", %{tlp: :amber})
+      assert values(green) == []
+    end
+
+    test "stops when the report that allowed it expires", %{scope: scope} do
+      {green, _} = blocklist_fixture(scope)
+      ingest("8.8.8.8", %{}, source_fixture(%{confidence: 90, ttl_days: 1}))
+      ingest("8.8.8.8", %{tlp: :amber})
+      assert values(green) == ["8.8.8.8"]
+      assert values(green, DateTime.add(@now, 2, :day)) == []
+    end
+
     test "never lists a value on partial reports alone", %{scope: scope} do
       {blocklist, _} = blocklist_fixture(scope)
       ingest("8.8.8.8", %{partial: true})

@@ -277,6 +277,30 @@ defmodule Busybody.IntelTest do
     assert %{score: 70, verdict: :malicious, tlp: :amber} = Repo.one!(Observable)
   end
 
+  test "the marking is the strictest that is live, or the last one when none is" do
+    Intel.ingest(source_fixture(%{ttl_days: 2}), [entry(:ipv4, "8.8.8.8")], @now)
+    amber = source_fixture(%{tlp: :amber, ttl_days: 1})
+    Intel.ingest(amber, [entry(:ipv4, "8.8.8.8")], @now)
+
+    marking = fn days ->
+      now = DateTime.add(@now, days, :day)
+      [{%{tlp: shown}, _reasons}] = Intel.assess([Repo.one!(Observable)], now)
+      Intel.rescore(now)
+      assert Repo.one!(Observable).tlp == shown
+      shown
+    end
+
+    assert marking.(0) == :amber
+    assert marking.(1) == :clear
+    assert marking.(3) == :clear
+  end
+
+  test "a value first reported when it has expired keeps the marking of that report" do
+    expired = %{last_seen: DateTime.add(@now, -40, :day), tlp: :red}
+    Intel.ingest(source_fixture(), [entry(:ipv4, "8.8.8.8", expired)], @now)
+    assert Repo.one!(Observable).tlp == :red
+  end
+
   test "a value repeated in one feed is stored once" do
     entries = [entry(:domain, "evil.com"), entry(:domain, "EVIL.com.")]
     assert %{new: 1, rejected: 0} = Intel.ingest(source_fixture(), entries, @now)
