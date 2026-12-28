@@ -39,6 +39,8 @@ defmodule Busybody.Sources.Source do
     field :cursor, :map
     field :feed_version, :integer, default: 0
     field :terms_accepted_at, :utc_datetime_usec
+    # Nothing it reported counts from then on, until it is restored.
+    field :withdrawn_at, :utc_datetime_usec
     field :next_fetch_at, :utc_datetime_usec
     field :failures, :integer, default: 0
 

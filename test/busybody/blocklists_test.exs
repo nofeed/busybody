@@ -6,7 +6,7 @@ defmodule Busybody.BlocklistsTest do
   import Busybody.BlocklistsFixtures
   import Busybody.SourcesFixtures
 
-  alias Busybody.{Allowlist, Blocklists, Extractor, Intel}
+  alias Busybody.{Allowlist, Blocklists, Extractor, Intel, Sources}
   alias Busybody.Audit.Event
   alias Busybody.Intel.Observable
 
@@ -61,6 +61,81 @@ defmodule Busybody.BlocklistsTest do
     do: Blocklists.put_entries(scope, blocklist, kind, Extractor.extract(text))
 
   defp actions, do: Repo.all(from e in Event, order_by: e.id, select: {e.action, e.subject})
+
+  describe "a withdrawn source" do
+    setup %{scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope, %{types: [:ipv4, :sha256]})
+      %{bad: source_fixture(%{enabled: true, confidence: 90}), blocklist: blocklist}
+    end
+
+    test "takes off at once what only it reported, and gives it back", context do
+      %{scope: scope, bad: bad, blocklist: blocklist} = context
+      ingest("8.8.8.8", %{}, bad)
+      ingest("9.9.9.9", %{}, bad)
+      ingest("9.9.9.9", %{confidence: 80})
+      ingest("8.8.4.4", %{}, bad)
+      :ok = put(scope, blocklist, :include, "8.8.4.4")
+      before = scores()
+
+      assert Sources.withdraw(scope, bad.id, " Sent rubbish ", @now) == :ok
+      assert values(blocklist) == ["8.8.4.4", "9.9.9.9"]
+      assert Intel.rescore_source(bad.id, @now) == :ok
+      assert values(blocklist) == ["8.8.4.4", "9.9.9.9"]
+      assert scores() == %{"8.8.8.8" => 0, "9.9.9.9" => 80, "8.8.4.4" => 0}
+
+      assert {"source.withdraw", %{"reason" => "Sent rubbish", "reports" => 3}} = last_event()
+
+      assert Sources.restore(scope, bad.id) == :ok
+      Intel.rescore_source(bad.id, @now)
+      assert values(blocklist) == ["8.8.4.4", "8.8.8.8", "9.9.9.9"]
+      assert scores() == before
+      assert {"source.restore", %{}} = last_event()
+      refute Sources.get(bad.id).enabled
+    end
+
+    test "matches no label", %{scope: scope, bad: bad} do
+      {labelled, _} = blocklist_fixture(scope, %{labels: ["asyncrat"]})
+      ingest("8.8.8.8", %{labels: ["AsyncRAT"]}, bad)
+      ingest("8.8.8.8")
+      assert values(labelled) == ["8.8.8.8"]
+
+      Sources.withdraw(scope, bad.id, "Wrong labels", @now)
+      assert values(labelled) == []
+    end
+
+    test "leaves a file to the source of its other hash", context do
+      %{scope: scope, bad: bad, blocklist: blocklist} = context
+      [md5, sha256] = for n <- [32, 64], do: String.duplicate("a", n)
+      hash = fn type, value -> %{type: type, value: value, raw: %{}, sample: "s"} end
+      good = source_fixture(%{confidence: 75})
+      Intel.ingest(bad, [hash.(:md5, md5), hash.(:sha256, sha256)], @now)
+      Intel.ingest(good, [hash.(:md5, md5)], @now)
+      assert scores() == %{md5 => 100, sha256 => 100}
+
+      Sources.withdraw(scope, bad.id, "Not malware", @now)
+      Intel.rescore_source(bad.id, @now)
+      assert scores() == %{md5 => 75, sha256 => 75}
+      # Only the withdrawn source named this hash.
+      assert values(blocklist) == []
+    end
+
+    test "counts nothing that a fetch stores after it was withdrawn", context do
+      %{scope: scope, bad: bad, blocklist: blocklist} = context
+      Sources.withdraw(scope, bad.id, "Broken", @now)
+      ingest("8.8.8.8", %{}, bad)
+      assert values(blocklist) == []
+      assert scores() == %{"8.8.8.8" => 0}
+      assert Intel.count_live(@now) == 0
+    end
+
+    defp scores, do: Repo.all(from o in Observable, select: {o.value, o.score}) |> Map.new()
+
+    defp last_event,
+      do:
+        Repo.one!(
+          from e in Event, order_by: [desc: e.id], limit: 1, select: {e.action, e.details}
+        )
+  end
 
   describe "the filter" do
     test "selects by type, verdict and score", %{scope: scope} do

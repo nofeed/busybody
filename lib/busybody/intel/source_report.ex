@@ -3,6 +3,8 @@ defmodule Busybody.Intel.SourceReport do
 
   use Ecto.Schema
 
+  import Ecto.Query
+
   alias Busybody.Intel.{Observable, TLP}
   alias Busybody.Sources.Source
 
@@ -27,5 +29,13 @@ defmodule Busybody.Intel.SourceReport do
     belongs_to :observable, Observable
     belongs_to :source, Source
     timestamps(type: :utc_datetime_usec)
+  end
+
+  @doc "The reports that count: not expired, and from a source that is not withdrawn."
+  @spec live(DateTime.t()) :: Ecto.Query.t()
+  def live(now) do
+    from r in __MODULE__,
+      join: s in assoc(r, :source),
+      where: r.expires_at > ^now and is_nil(s.withdrawn_at)
   end
 end

@@ -20,6 +20,7 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
       # Goes up when a source moves to another feed, so a fetch of the old one stops.
       add :feed_version, :integer, null: false, default: 0
       add :terms_accepted_at, :utc_datetime_usec
+      add :withdrawn_at, :utc_datetime_usec
       add :next_fetch_at, :utc_datetime_usec
       add :failures, :integer, null: false, default: 0
       timestamps(type: :utc_datetime_usec)

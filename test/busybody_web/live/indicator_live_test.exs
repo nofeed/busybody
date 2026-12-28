@@ -92,6 +92,16 @@ defmodule BusybodyWeb.IndicatorLiveTest do
       assert page_title(view) =~ "8[.]8[.]8[.]8"
     end
 
+    test "says that a source was withdrawn", %{conn: conn, scope: scope} do
+      source = source_fixture(%{name: "Feed"})
+      observable = ingest(source, %{})
+      Busybody.Sources.withdraw(scope, source.id, "Bad", DateTime.utc_now())
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      assert has_element?(view, "#source-reports td", "Source withdrawn, does not count since")
+      assert has_element?(view, "#why", "No source reports this address now.")
+    end
+
     test "cuts what a source says to 200 characters", %{conn: conn} do
       ingest(source_fixture(), %{description: String.duplicate("d", 201)})
       observable = ingest(source_fixture(), %{labels: [String.duplicate("l", 201)]})

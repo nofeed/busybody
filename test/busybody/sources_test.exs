@@ -3,13 +3,14 @@ defmodule Busybody.SourcesTest do
   use Mimic
   use Oban.Testing, repo: Busybody.Repo
 
-  import Busybody.AccountsFixtures, only: [user_scope_fixture: 0]
+  import Busybody.AccountsFixtures, only: [user_fixture: 1, user_scope_fixture: 0]
   import Busybody.SecretsFixtures
   import Busybody.SourcesFixtures
 
+  alias Busybody.Accounts.Scope
   alias Busybody.Audit.Event
   alias Busybody.Intel
-  alias Busybody.Intel.Observable
+  alias Busybody.Intel.{Observable, RescoreSourceWorker}
   alias Busybody.{Release, Secrets, Sources}
   alias Busybody.Sources.{FetchRun, FetchWorker, HTTP, Scheduler, Source}
 
@@ -168,6 +169,73 @@ defmodule Busybody.SourcesTest do
       end)
 
     assert log =~ "2 records of an unknown shape"
+  end
+
+  describe "withdrawing" do
+    setup do
+      %{scope: user_scope_fixture(), source: source_fixture(%{enabled: true})}
+    end
+
+    test "turns a source off until it is restored", %{scope: scope, source: source} do
+      assert Sources.withdraw(scope, source.id, "Bad", @now) == :ok
+      assert %{enabled: false, withdrawn_at: @now} = Sources.get(source.id)
+      assert [%{status: :withdrawn, recalculating?: true}] = Sources.overview(scope, @now)
+
+      assert Sources.enable(scope, source.id) == {:error, :withdrawn}
+      assert Sources.run_now(scope, source.id) == {:error, :disabled}
+      assert Sources.withdraw(scope, source.id, "Again", @now) == {:error, :changed}
+
+      assert :ok = perform_job(RescoreSourceWorker, %{source_id: source.id})
+      Repo.delete_all(Oban.Job)
+      assert [%{recalculating?: false}] = Sources.overview(scope, @now)
+
+      assert Sources.restore(scope, source.id) == :ok
+      assert Sources.restore(scope, source.id) == {:error, :changed}
+      assert %{enabled: false, withdrawn_at: nil} = Sources.get(source.id)
+      assert Sources.enable(scope, source.id) == :ok
+    end
+
+    test "needs a reason that can be stored", %{scope: scope, source: source} do
+      for reason <- ["", "  ", String.duplicate("x", 501), "a\0b"],
+          do: assert(Sources.withdraw(scope, source.id, reason, @now) == {:error, :no_reason})
+
+      assert %{enabled: true, withdrawn_at: nil} = Sources.get(source.id)
+    end
+
+    test "is refused to an analyst", %{source: source} do
+      analyst = Scope.for_user(user_fixture(%{role: :analyst}))
+
+      for change <- [
+            &Sources.withdraw(&1, source.id, "Bad", @now),
+            &Sources.restore(&1, source.id)
+          ],
+          do: assert_raise(FunctionClauseError, fn -> change.(analyst) end)
+    end
+
+    test "queues another job when one already runs, and one when it waits", context do
+      %{scope: scope, source: source} = context
+      Sources.withdraw(scope, source.id, "Bad", @now)
+      Sources.restore(scope, source.id)
+      assert [_waiting] = all_enqueued(worker: RescoreSourceWorker)
+
+      Repo.update_all(Oban.Job, set: [state: "executing"])
+      Sources.withdraw(scope, source.id, "Bad", @now)
+      assert [_waiting] = all_enqueued(worker: RescoreSourceWorker)
+      assert Repo.aggregate(Oban.Job, :count) == 2
+    end
+
+    test "during a fetch leaves nothing of it counting", %{scope: scope, source: source} do
+      source |> Source.changeset(config("https://lists.example/a.txt")) |> Repo.update!()
+
+      Req.Test.stub(HTTP, fn conn ->
+        Sources.withdraw(scope, source.id, "Bad", @now)
+        Plug.Conn.send_resp(conn, 200, "8.8.8.8")
+      end)
+
+      assert %{status: :ok, new: 1} = Sources.fetch(Sources.get(source.id), @now)
+      assert %{score: 0} = observable("8.8.8.8")
+      assert [%{values: 0}] = Sources.overview(scope, @now)
+    end
   end
 
   describe "a whole list" do

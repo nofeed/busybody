@@ -229,7 +229,8 @@ defmodule BusybodyWeb.IndicatorLive do
           <.local_time id={"report-#{report.id}-last"} at={report.last_seen} format="exact" />
         </:col>
         <:col :let={report} label="Expires">
-          <span :if={report.left_at}>No longer on this list since</span>
+          <span :if={report.source.withdrawn_at}>Source withdrawn, does not count since</span>
+          <span :if={!report.source.withdrawn_at and report.left_at}>No longer on this list since</span>
           <.local_time id={"report-#{report.id}-expires"} at={report.expires_at} format="exact" />
         </:col>
       </.table>
