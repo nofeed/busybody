@@ -296,9 +296,68 @@ defmodule BusybodyWeb.IndicatorLiveTest do
       assert has_element?(view, "#on-blocklists", "None")
     end
 
-    test "an unknown indicator is not found", %{conn: conn} do
-      for id <- [0, 2 ** 63],
-          do: assert_raise(Ecto.NoResultsError, fn -> live(conn, ~p"/indicators/#{id}") end)
+    test "says that an indicator is gone, on the page with the search box", %{conn: conn} do
+      for id <- [0, 2 ** 63, "abc"] do
+        assert {:ok, view, _html} =
+                 conn |> live(~p"/indicators/#{id}") |> follow_redirect(conn, ~p"/")
+
+        assert has_element?(view, "#flash-error", "That indicator is gone.")
+        assert has_element?(view, "#search_paste")
+      end
+    end
+
+    test "shows the record of a source as text, with nothing in it to click", %{conn: conn} do
+      raw = %{"url" => "http://evil.example/a", "note" => "<b>10.1.2.3</b>", "none" => nil}
+      observable = ingest(source_fixture(%{name: "Feed"}), %{raw: raw})
+      ingest(source_fixture(%{name: "Long"}), %{raw: %{"line" => String.duplicate("x", 100_001)}})
+      reports = Repo.preload(observable, source_reports: :source).source_reports
+      [feed, long] = Enum.sort_by(reports, & &1.source.name)
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      refute has_element?(view, "#record")
+      view |> element("#show-record-#{feed.id}") |> render_click()
+      assert has_element?(view, "#record h2", "What Feed sent")
+      assert has_element?(view, "#record pre", ~s("url": "hxxp://evil[.]example/a"))
+      assert has_element?(view, "#record pre", "<b>10[.]1[.]2[.]3</b>")
+      assert has_element?(view, "#record pre", ~s("none": null))
+      refute has_element?(view, "#record pre *")
+      refute has_element?(view, "#record", "Only the first")
+
+      view |> element("#show-record-#{long.id}") |> render_click()
+      assert has_element?(view, "#record", "Only the first 100000 characters")
+
+      view |> element("#hide-record") |> render_click()
+      refute has_element?(view, "#record")
+    end
+
+    test "shows no record of another indicator", %{conn: conn} do
+      source = source_fixture()
+      observable = ingest(source, %{})
+      Intel.ingest(source, [%{type: :domain, value: "evil.com", raw: %{}}], DateTime.utc_now())
+
+      [other] =
+        Repo.preload(Repo.get_by!(Observable, value: "evil.com"), :source_reports).source_reports
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      render_click(view, "show_record", %{"id" => to_string(other.id)})
+      refute has_element?(view, "#record")
+    end
+
+    test "links the other hashes of the same file", %{conn: conn} do
+      hashes = [md5: String.duplicate("a", 32), sha256: String.duplicate("b", 64)]
+
+      entries =
+        for {type, value} <- hashes, do: %{type: type, value: value, raw: %{}, sample: "s"}
+
+      Intel.ingest(source_fixture(), entries, DateTime.utc_now())
+      [md5, sha256] = for {_type, value} <- hashes, do: Repo.get_by!(Observable, value: value)
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{md5}")
+      assert has_element?(view, "#same-file a[href='/indicators/#{sha256.id}']", sha256.value)
+      refute has_element?(view, "#same-file a[href='/indicators/#{md5.id}']")
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{ingest(source_fixture(), %{})}")
+      refute has_element?(view, "#same-file")
     end
 
     test "says when the allowlist covers it, and cannot block it", %{conn: conn, scope: scope} do

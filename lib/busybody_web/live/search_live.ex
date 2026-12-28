@@ -290,26 +290,6 @@ defmodule BusybodyWeb.SearchLive do
     """
   end
 
-  attr :of, :map, required: true
-  attr :target, :string, default: nil
-
-  # The text and the results live in this page, so leaving it loses them: a result opens in a new tab.
-  defp indicator_link(assigns) do
-    ~H"""
-    <.link
-      navigate={~p"/indicators/#{@of.id}"}
-      target={@target}
-      rel={@target && "noopener"}
-      aria-label={@target && "#{display_value(@of)}, opens in a new tab"}
-      class="inline-block min-w-48 break-all font-mono text-blue-700 hover:underline"
-    >{display_value(@of)}<.icon
-      :if={@target}
-      name="hero-arrow-top-right-on-square"
-      class="ml-1 size-4"
-    /></.link>
-    """
-  end
-
   attr :id, :string, required: true
   attr :rows, :any, required: true
 
