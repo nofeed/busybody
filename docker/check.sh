@@ -21,7 +21,7 @@ configure() {
 }
 
 fail() {
-  echo "FAILED: $1"
+  echo "FAILED: $1" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
   docker compose --profile tls ps --all
   docker compose --profile tls logs --tail 50 | sed 's#log-in/[^ ]*#log-in/...#'
   exit 1
