@@ -10,10 +10,15 @@ defmodule Busybody.Release do
      running still write with the old key, which stays in the ring.
   2. Restart the servers.
   3. `retire_keys/0` encrypts again what they wrote meanwhile, and removes the old keys.
+
+  `sign_in_link/1` and `reset_two_step/1` let in somebody who is locked out.
   """
+
+  use BusybodyWeb, :verified_routes
 
   import Ecto.Query
 
+  alias Busybody.Accounts
   alias Busybody.Accounts.User
   alias Busybody.{Allowlist, EncryptedMap, Repo, Secrets, Sources}
   alias Busybody.Sources.Source
@@ -93,6 +98,45 @@ defmodule Busybody.Release do
         {:set, text} ->
           IO.puts("Set BUSYBODY_SECRET_KEYS to this and restart:\n#{text}")
           {:set_env, text}
+      end
+    end)
+  end
+
+  @doc """
+  Prints a link to sign in with, for an account that exists. It works once, for 15 minutes, and
+  two-step sign-in is still asked for.
+  """
+  @spec sign_in_link(email :: String.t()) :: :ok | {:error, :not_found}
+  def sign_in_link(email) do
+    for_account(email, &Accounts.create_server_sign_in_token/1, fn token ->
+      # The endpoint, which knows its address, doesn't run in a command.
+      address = struct!(URI, Application.fetch_env!(:busybody, BusybodyWeb.Endpoint)[:url])
+
+      "Sign in as #{email} within 15 minutes. The link works once:\n" <>
+        url(address, ~p"/users/log-in/#{token}")
+    end)
+  end
+
+  @doc "Turns off two-step sign-in for an account. An admin has to set it up again."
+  @spec reset_two_step(email :: String.t()) :: :ok | {:error, :not_found}
+  def reset_two_step(email) do
+    for_account(email, &Accounts.reset_two_step_from_server/1, fn _user ->
+      "Two-step sign-in is off for #{email}. An admin sets it up again at the next page they open."
+    end)
+  end
+
+  defp for_account(email, change, message) do
+    with_repo(fn ->
+      # Reading an account decrypts its two-step secret.
+      Secrets.load!()
+
+      case change.(email) do
+        {:ok, result} ->
+          IO.puts(message.(result))
+
+        {:error, :not_found} = error ->
+          IO.puts("No account has the address #{email}.")
+          error
       end
     end)
   end

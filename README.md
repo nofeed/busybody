@@ -74,6 +74,17 @@ Feeds that need no key start to download within a minute. To give the abuse.ch s
 `devenv test` runs every check, and CI runs the same command. `check-medallion`, in
 `devenv shell`, tests TAXII against the reference server of OASIS. It needs Docker.
 
+## Locked out
+
+These commands run on the server, for an account that exists. The first prints a link to sign in,
+which works once, for 15 minutes. The second turns off two-step sign-in for somebody who lost their
+phone and their backup codes. Both go in the audit log.
+
+```console
+$ docker compose exec app /app/bin/busybody eval 'Busybody.Release.sign_in_link("you@example.com")'
+$ docker compose exec app /app/bin/busybody eval 'Busybody.Release.reset_two_step("you@example.com")'
+```
+
 ## Keys
 
 The keys of sources and the two-step secrets of users are encrypted in the database. The keys that

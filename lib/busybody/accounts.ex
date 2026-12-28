@@ -116,6 +116,30 @@ defmodule Busybody.Accounts do
     end)
   end
 
+  @doc "Lets somebody with access to the server sign in as the user, once and for 15 minutes."
+  @spec create_server_sign_in_token(email :: String.t()) ::
+          {:ok, token :: String.t()} | {:error, :not_found}
+  def create_server_sign_in_token(email),
+    do: change_from_server(email, "user.sign_in_link", &insert_email_token(&1, "login"))
+
+  @doc "Turns off the two-step sign-in of a user whom no admin can help, such as the last admin."
+  @spec reset_two_step_from_server(email :: String.t()) ::
+          {:ok, User.t()} | {:error, :not_found}
+  def reset_two_step_from_server(email),
+    do: change_from_server(email, "user.two_step_reset", &clear_two_step/1)
+
+  defp change_from_server(email, action, change) do
+    Repo.transact(fn ->
+      if user = get_user_by_email(email) do
+        result = change.(user)
+        Audit.log!(:server, action, user.email)
+        {:ok, result}
+      else
+        {:error, :not_found}
+      end
+    end)
+  end
+
   @doc "Returns the sessions of the user, to disconnect."
   @spec update_role(Scope.t(), id :: String.t(), :admin | :analyst) ::
           {:ok, [UserToken.t()]} | {:error, :not_allowed}
@@ -560,10 +584,12 @@ defmodule Busybody.Accounts do
           {:ok, [UserToken.t()]} | {:error, :not_allowed}
   def reset_two_step(%Scope{} = scope, id) do
     change_other_user(scope, id, "user.two_step_reset", %{}, fn user ->
-      user |> Ecto.Changeset.change(two_step: nil) |> Repo.update!()
+      clear_two_step(user)
       sessions(user)
     end)
   end
+
+  defp clear_two_step(user), do: user |> Ecto.Changeset.change(two_step: nil) |> Repo.update!()
 
   @doc """
   Deletes the signed token with the given context.

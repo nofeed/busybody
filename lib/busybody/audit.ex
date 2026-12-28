@@ -7,14 +7,20 @@ defmodule Busybody.Audit do
 
   @doc """
   Records an action. Call it in the transaction of the change itself. Without a scope, the actor
-  is someone who has not signed in.
+  is someone who has not signed in, or a command that somebody ran on the server.
   """
-  @spec log!(Scope.t() | nil, action :: String.t(), subject :: String.t(), details :: map()) ::
+  @spec log!(
+          Scope.t() | :server | nil,
+          action :: String.t(),
+          subject :: String.t(),
+          details :: map()
+        ) ::
           Event.t()
   def log!(scope, action, subject, details \\ %{}) do
     {user_id, actor} =
       case scope do
         %Scope{user: user} -> {user.id, user.email}
+        :server -> {nil, "server command"}
         nil -> {nil, "not signed in"}
       end
 
