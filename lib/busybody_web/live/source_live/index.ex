@@ -25,12 +25,7 @@ defmodule BusybodyWeb.SourceLive.Index do
         </:actions>
       </.header>
 
-      <section
-        :if={@terms}
-        id="terms"
-        class="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-6"
-      >
-        <h2 class="text-lg font-semibold">Terms of {@terms.name}</h2>
+      <.question :if={@terms} id="terms" title={"Terms of #{@terms.name}"}>
         <p class="mt-1 text-gray-700">
           Read them before you turn this source on: <.outside url={@terms.url} />
         </p>
@@ -48,7 +43,30 @@ defmodule BusybodyWeb.SourceLive.Index do
           </.button>
           <.button id="cancel-terms" phx-click="cancel_terms">Cancel</.button>
         </div>
-      </section>
+      </.question>
+
+      <.question
+        :if={@shrunk}
+        id="shrunk"
+        title={"Accept the smaller list of #{@shrunk.source.name}?"}
+      >
+        <p class="mt-1 text-gray-700">
+          The last read had {@shrunk.run.shrunk_to} values, and {@shrunk.run.shrunk_from} counted before
+          it. That can be a mistake of the feed, so nothing was taken off. If you accept it, the values that the next read doesn't have either stop counting, and leave
+          your blocklists unless another source or a person keeps them there.
+        </p>
+        <div class="mt-4 flex gap-3">
+          <.button
+            id="accept-shrunk"
+            variant="primary"
+            phx-click="accept_shrunk"
+            phx-disable-with="Saving…"
+          >
+            Accept the smaller list
+          </.button>
+          <.button id="cancel-shrunk" phx-click="cancel_shrunk">Cancel</.button>
+        </div>
+      </.question>
 
       <.table id="sources" rows={@streams.sources}>
         <:col :let={row} label="Source">
@@ -74,6 +92,14 @@ defmodule BusybodyWeb.SourceLive.Index do
         <:col :let={row} label="New today (UTC)">{row.new_today}</:col>
         <:col :let={row} label="Status">
           <.status id={"status-#{row.source.id}"} status={row.status} />
+          <.button
+            :if={match?({:shrunk, _run}, row.status)}
+            id={"shrunk-#{row.source.id}"}
+            phx-click="show_shrunk"
+            phx-value-id={row.source.id}
+          >
+            Accept smaller list…
+          </.button>
         </:col>
         <:col :let={row} label="">
           <div class="flex justify-end gap-2">
@@ -122,6 +148,19 @@ defmodule BusybodyWeb.SourceLive.Index do
     """
   end
 
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  slot :inner_block, required: true
+
+  defp question(assigns) do
+    ~H"""
+    <section id={@id} class="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-6">
+      <h2 class="text-lg font-semibold">{@title}</h2>
+      {render_slot(@inner_block)}
+    </section>
+    """
+  end
+
   attr :url, :string, required: true
 
   defp outside(assigns) do
@@ -134,7 +173,7 @@ defmodule BusybodyWeb.SourceLive.Index do
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(page_title: "Sources", terms: nil)
+     |> assign(page_title: "Sources", terms: nil, shrunk: nil)
      |> stream_configure(:sources, dom_id: &"source-#{&1.source.id}")
      |> load()}
   end
@@ -181,18 +220,49 @@ defmodule BusybodyWeb.SourceLive.Index do
     |> done(assign(socket, terms: nil), "Terms accepted. You can now enable the source.")
   end
 
+  def handle_event("show_shrunk", %{"id" => id}, socket) do
+    shrunk =
+      Enum.find_value(overview(socket), fn
+        %{status: {:shrunk, run}, source: source} ->
+          if to_string(source.id) == id, do: %{run: run, source: source}
+
+        _row ->
+          nil
+      end)
+
+    if shrunk,
+      do: {:noreply, assign(socket, shrunk: shrunk)},
+      else: done({:error, :changed}, socket, nil)
+  end
+
+  def handle_event("cancel_shrunk", _params, socket), do: {:noreply, assign(socket, shrunk: nil)}
+
+  def handle_event("accept_shrunk", _params, %{assigns: %{shrunk: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("accept_shrunk", _params, socket) do
+    %{source: source, run: run} = socket.assigns.shrunk
+
+    socket.assigns.current_scope
+    |> Sources.accept_shrunk(source.id, run.id)
+    |> done(
+      assign(socket, shrunk: nil),
+      "Accepted. The next read takes off what it doesn't have."
+    )
+  end
+
   defp done(:ok, socket, message), do: {:noreply, socket |> put_flash(:info, message) |> load()}
 
   defp done({:error, reason}, socket, _message),
     do: {:noreply, socket |> put_flash(:error, error_text(reason)) |> load()}
 
-  defp load(socket) do
-    rows = Sources.overview(socket.assigns.current_scope, DateTime.utc_now())
-    stream(socket, :sources, rows, reset: true)
-  end
+  defp load(socket), do: stream(socket, :sources, overview(socket), reset: true)
+
+  defp overview(socket), do: Sources.overview(socket.assigns.current_scope, DateTime.utc_now())
 
   defp error_text(:not_found), do: "That source is gone."
   defp error_text(:terms_not_accepted), do: "Accept the terms of this source first."
+  defp error_text(:changed), do: "This source changed since. Look at its new state first."
   defp error_text(:disabled), do: "Enable the source first."
   defp error_text(:already_queued), do: "A fetch of this source is already queued or running."
 

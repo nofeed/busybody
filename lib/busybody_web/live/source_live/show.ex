@@ -57,6 +57,11 @@ defmodule BusybodyWeb.SourceLive.Show do
         >
           The list was empty. That can be a mistake, so nothing was taken off it.
         </p>
+        <p :if={run.shrunk_to} class="mt-2 text-gray-700">
+          It had {run.shrunk_to} values, when {run.shrunk_from} counted. {if run.left,
+            do: "An admin accepted the smaller list.",
+            else: "That can be a mistake, so nothing was taken off the list."}
+        </p>
         <dl class="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-6">
           <div :for={{label, count} <- counts(run)}>
             <dt class="text-sm text-gray-600">{label}</dt>

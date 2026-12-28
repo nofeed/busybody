@@ -7,6 +7,8 @@ defmodule Busybody.SourcesTest do
   import Busybody.SecretsFixtures
   import Busybody.SourcesFixtures
 
+  alias Busybody.Audit.Event
+  alias Busybody.Intel
   alias Busybody.Intel.Observable
   alias Busybody.{Release, Secrets, Sources}
   alias Busybody.Sources.{FetchRun, FetchWorker, HTTP, Scheduler, Source}
@@ -233,6 +235,66 @@ defmodule Busybody.SourcesTest do
                Sources.fetch(Sources.get(source.id), DateTime.add(@now, 2, :hour))
 
       assert observable("8.8.8.8").score == 80
+    end
+
+    defp addresses(range), do: Enum.map_join(range, "\n", &"9.9.9.#{&1}")
+    defp live(hour), do: Intel.count_live(DateTime.add(@now, hour, :hour))
+
+    test "loses nothing while it has less than half of its values, but takes new ones", %{
+      source: source
+    } do
+      assert %{left: 0, shrunk_to: nil} = read(source, 0, addresses(1..40))
+
+      for hour <- 1..3 do
+        assert %{status: :ok, new: new, left: nil, shrunk_from: from, shrunk_to: 19} =
+                 read(source, hour, addresses(23..41))
+
+        assert {new, from} == if(hour == 1, do: {1, 40}, else: {0, 41})
+        assert live(hour) == 41
+      end
+
+      # Half is enough, and the last full read was the first one.
+      assert %{left: 0, shrunk_to: nil} = read(source, 4, addresses(1..21))
+      assert %{left: 20} = read(source, 5, addresses(1..21))
+    end
+
+    test "counts a value that a read repeats once", %{source: source} do
+      read(source, 0, addresses(1..40))
+      repeated = Enum.map_join(1..1_100, "\n", fn _ -> "9.9.9.1" end)
+      assert %{shrunk_from: 40, shrunk_to: 1} = read(source, 1, repeated)
+    end
+
+    test "with fewer than 20 live values may lose most of them", %{source: source} do
+      read(source, 0, addresses(1..19))
+      assert %{left: 0, shrunk_to: nil} = read(source, 1, addresses(1..1))
+      assert %{left: 18} = read(source, 2, addresses(1..1))
+
+      other = source_fixture(%{whole_list: true, config: config("https://lists.example/o.txt")})
+      read(other, 0, addresses(1..20))
+      assert %{left: nil, shrunk_from: 20, shrunk_to: 9} = read(other, 1, addresses(1..9))
+    end
+
+    test "loses the others one read after an admin accepts the smaller list", %{source: source} do
+      scope = user_scope_fixture()
+      Sources.enable(scope, source.id)
+      read(source, 0, addresses(1..40))
+      %{id: first} = read(source, 1, addresses(1..10))
+      %{id: second} = read(source, 2, addresses(1..10))
+
+      assert Sources.accept_shrunk(scope, source.id, first) == {:error, :changed}
+      assert Sources.accept_shrunk(scope, source.id, second) == :ok
+      assert Sources.accept_shrunk(scope, source.id, second) == {:error, :changed}
+      assert hd(Sources.recent_runs(scope, source)).left == 0
+      assert live(2) == 40
+
+      assert %{details: %{"from" => 40, "to" => 10}} =
+               Repo.get_by!(Event, action: "source.accept_shrunk")
+
+      # The accepted size is what the next read is measured against.
+      assert %{left: nil, shrunk_from: 40, shrunk_to: 4} = read(source, 3, addresses(1..4))
+      assert %{left: 30, shrunk_to: nil} = read(source, 4, addresses(1..9))
+      assert live(4) == 10
+      assert %{left: 1} = read(source, 5, addresses(1..9))
     end
 
     test "leaves the score that another source gives", %{source: source} do

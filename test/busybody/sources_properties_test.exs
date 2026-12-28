@@ -3,6 +3,7 @@ defmodule Busybody.SourcesPropertiesTest do
   use Busybody.DataCase, async: false
   use ExUnitProperties
 
+  import Busybody.AccountsFixtures, only: [user_scope_fixture: 0]
   import Busybody.Generators
   import Busybody.SourcesFixtures
 
@@ -102,6 +103,49 @@ defmodule Busybody.SourcesPropertiesTest do
       end
     end
   end
+
+  property "a whole list keeps at least half of its values, unless an admin accepts fewer" do
+    check all reads <-
+                list_of(tuple({integer(1..40), integer(0..20), rarely()}),
+                  min_length: 1,
+                  max_length: 8
+                ),
+              max_runs: runs(:db) do
+      rolled_back(fn ->
+        scope = user_scope_fixture()
+
+        source =
+          source_fixture(%{
+            enabled: true,
+            whole_list: true,
+            config: %{"url" => "https://lists.example/a.txt", "type" => "ipv4"}
+          })
+
+        reads
+        |> Enum.with_index()
+        |> Enum.reduce(nil, fn {{size, first, accept?}, hour}, accepted ->
+          now = DateTime.add(@now, hour, :hour)
+          values = for n <- first..(first + size - 1), do: "93.184.216.#{n}"
+          before = live_values(source, now)
+          run = read(:full, source, values, now)
+          live = live_values(source, now)
+
+          assert MapSet.subset?(MapSet.new(values), live)
+          shrunk? = MapSet.size(before) >= 20 and size * 2 < (accepted || MapSet.size(before))
+          assert shrunk? == (run.shrunk_to != nil)
+          if shrunk?, do: assert(live == MapSet.union(before, MapSet.new(values)))
+
+          cond do
+            not shrunk? -> nil
+            accept? and Sources.accept_shrunk(scope, source.id, run.id) == :ok -> size
+            true -> accepted
+          end
+        end)
+      end)
+    end
+  end
+
+  defp rarely, do: frequency([{2, constant(false)}, {1, constant(true)}])
 
   describe "source settings" do
     property "follow the model: a new feed has no cursor, and only a connection test sets the API root" do

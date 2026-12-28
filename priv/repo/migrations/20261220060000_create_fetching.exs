@@ -16,6 +16,8 @@ defmodule Busybody.Repo.Migrations.CreateFetching do
       add :without_stix_id, :integer, null: false, default: 0
       add :skipped, :integer, null: false, default: 0
       add :left, :integer
+      add :shrunk_from, :integer
+      add :shrunk_to, :integer
       # How many records were rejected for each reason a connector or a decoder gave.
       add :rejections, :map, null: false, default: %{}
       # Skipped and rejected STIX objects, by their type: whether 1b needs more of stix.
