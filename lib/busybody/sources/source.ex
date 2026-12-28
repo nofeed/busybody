@@ -32,6 +32,9 @@ defmodule Busybody.Sources.Source do
 
     field :tlp, Ecto.Enum, values: TLP.levels(), default: :clear
     field :ttl_days, :integer
+
+    # A value that disappears from the list has been removed. Some lists hold only the latest ones.
+    field :whole_list, :boolean, default: false
     field :secrets, EncryptedMap, redact: true
     field :cursor, :map
     field :feed_version, :integer, default: 0
@@ -43,8 +46,8 @@ defmodule Busybody.Sources.Source do
   end
 
   @doc """
-  Changes a source from the Sources page. `params` holds its name, interval and confidence, and
-  the connector's settings and secrets under their keys in `config_schema/0`.
+  Changes a source from the Sources page. `params` holds its name, interval and confidence,
+  whether a list is whole, and the connector's settings and secrets under their keys in `config_schema/0`.
 
   Secrets are write-only: an empty one keeps the stored value. A URL on another host drops the
   stored secrets, so a key is never sent to a server it was not entered for.
@@ -59,7 +62,7 @@ defmodule Busybody.Sources.Source do
 
     source
     |> config_changeset(filled(settings, params))
-    |> cast(params, [:name, :interval_minutes, :confidence])
+    |> cast(params, [:name, :interval_minutes, :confidence | whole_list(source)])
     |> validate_required([:name, :interval_minutes, :confidence])
     |> validate_length(:name, max: 100)
     |> validate_number(:interval_minutes, greater_than: 0, less_than_or_equal_to: @max_interval)
@@ -70,6 +73,9 @@ defmodule Busybody.Sources.Source do
     |> put_secrets(source, filled(secrets, params))
     |> refuse_http_with_secret()
   end
+
+  defp whole_list(source),
+    do: if(Connector.whole_list?(source.connector), do: [:whole_list], else: [])
 
   defp filled(fields, params),
     do:

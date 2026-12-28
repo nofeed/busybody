@@ -108,12 +108,21 @@ defmodule Busybody.Sources do
   end
 
   defp install(preset) do
-    interval = Connector.module(preset.connector).default_interval()
-
-    %Source{interval_minutes: interval}
+    preset.connector
+    |> new()
     |> Map.merge(Map.delete(preset, :key))
     |> Repo.insert!(on_conflict: :nothing, conflict_target: [:name])
     |> warn_if_name_taken()
+  end
+
+  @doc "A source of this kind, with its defaults, that is not saved yet."
+  @spec new(String.t()) :: Source.t()
+  def new(connector) do
+    %Source{
+      connector: connector,
+      interval_minutes: Connector.module(connector).default_interval(),
+      whole_list: Connector.whole_list?(connector)
+    }
   end
 
   defp warn_if_name_taken(%Source{id: nil, name: name}),
@@ -142,6 +151,7 @@ defmodule Busybody.Sources do
           | :not_run
           | :running
           | :working
+          | :empty
           | {:nothing_stored, rejections :: %{String.t() => pos_integer()}}
           | :needs_auth_key
           | :needs_credentials
@@ -205,8 +215,13 @@ defmodule Busybody.Sources do
   defp status(_source, nil), do: :not_run
   defp status(_source, %FetchRun{status: :running}), do: :running
 
-  defp status(_source, %FetchRun{status: :ok} = run),
-    do: if(FetchRun.all_rejected?(run), do: {:nothing_stored, run.rejections}, else: :working)
+  defp status(source, %FetchRun{status: :ok} = run) do
+    cond do
+      FetchRun.all_rejected?(run) -> {:nothing_stored, run.rejections}
+      source.whole_list and FetchRun.empty?(run) -> :empty
+      true -> :working
+    end
+  end
 
   defp status(_source, %FetchRun{status: :rate_limited, retry_at: at}), do: {:rate_limited, at}
 
@@ -236,7 +251,7 @@ defmodule Busybody.Sources do
       when connector in @addable do
     Repo.transact(fn ->
       with {:ok, source} <-
-             %Source{connector: connector} |> Source.changeset(params) |> Repo.insert() do
+             connector |> new() |> Source.changeset(params) |> Repo.insert() do
         Audit.log!(scope, "source.create", source.name, %{kind: connector})
         {:ok, source}
       end
@@ -429,12 +444,37 @@ defmodule Busybody.Sources do
     if FetchRun.all_rejected?(counts) and not Intel.any_readable?(counts.rejections) do
       fail_run(source, run, :no_record_read, counts)
     else
+      left = remove_left(source, run, counts)
       plan(source, failures: 0)
-      update_run(run, Map.put(counts, :status, :ok))
+      update_run(run, Map.merge(counts, %{status: :ok, left: left}))
     end
   end
 
   defp finish_run(source, run, {:error, reason}), do: fail_run(source, run, reason, %{})
+
+  # A value has left when two full reads in a row didn't have it. A read that stored nothing, or that
+  # began before the feed changed, is not a full one. It runs before the run is marked `ok`, so a
+  # crash halfway leaves the rest to the next full read.
+  defp remove_left(source, run, counts) do
+    whole? =
+      counts.new + counts.updated + counts.unchanged > 0 and
+        Repo.exists?(
+          from s in Source,
+            where: s.id == ^source.id and s.feed_version == ^source.feed_version and s.whole_list
+        )
+
+    if whole?, do: Intel.expire_left(source, previous_full_read(source), run.started_at)
+  end
+
+  defp previous_full_read(source) do
+    Repo.one(
+      from r in FetchRun,
+        where: r.source_id == ^source.id and not is_nil(r.left),
+        order_by: [desc: r.started_at, desc: r.id],
+        limit: 1,
+        select: r.started_at
+    )
+  end
 
   defp fail_run(source, run, reason, counts) do
     retry_at = DateTime.add(DateTime.utc_now(), retry_seconds(reason, source.failures))

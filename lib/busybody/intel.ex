@@ -97,6 +97,35 @@ defmodule Busybody.Intel do
     end)
   end
 
+  @doc """
+  Ends the reports of a source that no fetch has repeated since `since`, and returns how many. Without
+  a `since` there is nothing to compare with.
+  """
+  @spec expire_left(Source.t(), since :: DateTime.t() | nil, DateTime.t()) :: non_neg_integer()
+  def expire_left(%Source{}, nil, _now), do: 0
+
+  def expire_left(%Source{id: source_id} = source, since, now) do
+    {:ok, count} =
+      scoring(fn ->
+        left =
+          from r in SourceReport,
+            where: r.source_id == ^source_id and r.updated_at < ^since and r.expires_at > ^now,
+            limit: @batch_size,
+            select: r.id
+
+        {count, ids} =
+          Repo.update_all(
+            from(r in SourceReport, where: r.id in subquery(left), select: r.observable_id),
+            set: [expires_at: now, left_at: now]
+          )
+
+        score(ids, now)
+        {:ok, count}
+      end)
+
+    if count == 0, do: 0, else: count + expire_left(source, since, now)
+  end
+
   @doc "Whether some of the rejected records could be read, and only their value was not wanted."
   @spec any_readable?(rejections :: %{String.t() => pos_integer()}) :: boolean()
   def any_readable?(rejections),
@@ -144,8 +173,8 @@ defmodule Busybody.Intel do
   Scores observables as of `now`, and says why.
 
   The stored score is from the last time a source reported the value, and reports have aged since.
-  The observables come back in the same order, with their reports, the most confident first, and
-  with `false_positive`. The reports leave out `raw`.
+  The observables come back in the same order, with their reports, live ones first, then the most
+  confident, and with `false_positive`. The reports leave out `raw`.
   """
   @spec assess([Observable.t()], DateTime.t()) :: [{Observable.t(), [Score.reason()]}]
   def assess(observables, now) do
@@ -170,7 +199,7 @@ defmodule Busybody.Intel do
     for observable <- observables do
       observable = %{
         observable
-        | source_reports: group_reports(groups[observable.id], reports, & &1.source_id),
+        | source_reports: group_reports(groups[observable.id], reports, now, & &1.source_id),
           false_positive: false_positives[observable.id]
       }
 
@@ -548,11 +577,12 @@ defmodule Busybody.Intel do
     end
   end
 
-  # One report for each source, the most confident: siblings often come from the same one.
-  defp group_reports(group, reports, source) do
+  # One report for each source, live before expired, then the most confident: siblings often come from
+  # the same one.
+  defp group_reports(group, reports, now, source) do
     group
     |> Enum.flat_map(&Map.get(reports, &1, []))
-    |> Enum.sort_by(& &1.confidence, :desc)
+    |> Enum.sort_by(&{DateTime.after?(&1.expires_at, now), &1.confidence}, :desc)
     |> Enum.uniq_by(source)
   end
 
@@ -664,7 +694,7 @@ defmodule Busybody.Intel do
 
     rows =
       for observable <- Repo.all(from o in Observable, where: o.id in ^ids, order_by: o.id),
-          group_reports = group_reports(groups[observable.id], reports, & &1.source),
+          group_reports = group_reports(groups[observable.id], reports, now, & &1.source),
           group_reports != [],
           do: scored(observable, group_reports, now)
 

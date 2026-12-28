@@ -15,6 +15,7 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
       add :ttl_days, :integer
       add :min_ipv4_prefix, :integer, null: false, default: 16
       add :accepted_tags, {:array, :text}, null: false, default: []
+      add :whole_list, :boolean, null: false, default: false
       add :cursor, :map
       # Goes up when a source moves to another feed, so a fetch of the old one stops.
       add :feed_version, :integer, null: false, default: 0
@@ -80,6 +81,7 @@ defmodule Busybody.Repo.Migrations.CreateIntelTables do
       add :first_seen, :utc_datetime_usec, null: false
       add :last_seen, :utc_datetime_usec, null: false
       add :expires_at, :utc_datetime_usec, null: false
+      add :left_at, :utc_datetime_usec
       timestamps(type: :utc_datetime_usec)
     end
 
