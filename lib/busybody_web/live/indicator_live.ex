@@ -95,7 +95,7 @@ defmodule BusybodyWeb.IndicatorLive do
           <p>
             <strong>False positive.</strong>
             {marked_by(@false_positive)} on
-            <.local_time id="marked-at" at={@false_positive.inserted_at} format="date" />. It is off
+            <.local_time id="marked-at" at={@false_positive.inserted_at} format="exact" />. It is off
             every blocklist, and so is any network that contains it.
           </p>
           <.button
@@ -133,15 +133,15 @@ defmodule BusybodyWeb.IndicatorLive do
           </div>
 
           <div class="min-w-0">
-            <dl class="grid grid-cols-2 gap-6 sm:grid-cols-4">
+            <dl class="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
               <.fact title="First seen">
-                <.local_time id="first-seen" at={@observable.first_seen} format="date" />
+                <.local_time id="first-seen" at={@observable.first_seen} format="exact" />
               </.fact>
               <.fact title="Last seen">
-                <.local_time id="last-seen" at={@observable.last_seen} format="date" />
+                <.local_time id="last-seen" at={@observable.last_seen} format="exact" />
               </.fact>
               <.fact title="Expires">
-                <.local_time id="expires" at={@observable.expires_at} format="date" />
+                <.local_time id="expires" at={@observable.expires_at} format="exact" />
               </.fact>
               <.fact title="Marking">
                 <span class="rounded bg-gray-900 px-2 py-1 text-sm text-white">
@@ -184,9 +184,15 @@ defmodule BusybodyWeb.IndicatorLive do
         </:col>
         <:col :let={report} label="Confidence">{report.confidence}</:col>
         <:col :let={report} label="Marking">{tlp_label(report.tlp)}</:col>
+        <:col :let={report} label="First seen">
+          <.local_time id={"report-#{report.id}-first"} at={report.first_seen} format="exact" />
+        </:col>
+        <:col :let={report} label="Last seen">
+          <.local_time id={"report-#{report.id}-last"} at={report.last_seen} format="exact" />
+        </:col>
         <:col :let={report} label="Expires">
           <span :if={report.left_at}>No longer on this list since</span>
-          <.local_time id={"report-#{report.id}-expires"} at={report.expires_at} format="date" />
+          <.local_time id={"report-#{report.id}-expires"} at={report.expires_at} format="exact" />
         </:col>
       </.table>
     </Layouts.app>

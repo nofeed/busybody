@@ -250,7 +250,9 @@ defmodule Busybody.Intel do
   defp live(now), do: from(o in Observable, where: o.expires_at > ^now)
 
   @doc "Counts the sources that reported the observable on each of the `count` days up to `today`."
-  @spec reports_per_day(Observable.t(), Date.t(), pos_integer()) :: [non_neg_integer()]
+  @spec reports_per_day(Observable.t(), Date.t(), pos_integer()) :: [
+          {Date.t(), non_neg_integer()}
+        ]
   def reports_per_day(%Observable{id: id}, today, count) do
     first = Date.add(today, 1 - count)
 
@@ -263,7 +265,7 @@ defmodule Busybody.Intel do
       )
       |> Map.new()
 
-    for day <- Date.range(first, today), do: Map.get(counts, day, 0)
+    for day <- Date.range(first, today), do: {day, Map.get(counts, day, 0)}
   end
 
   @doc "The decision that the observable is harmless, with who took it, or nil."

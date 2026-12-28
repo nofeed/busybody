@@ -50,6 +50,37 @@ defmodule BusybodyWeb.IndicatorLiveTest do
              )
     end
 
+    test "shows every time to the minute in UTC, before any script runs", %{conn: conn} do
+      ingest(source_fixture(%{name: "Old", confidence: 90}), %{}, 40)
+      observable = ingest(source_fixture(%{name: "New", confidence: 10}), %{})
+      utc = &Calendar.strftime(&1, "%-d %b %Y, %H:%M UTC")
+
+      html = conn |> get(~p"/indicators/#{observable}") |> html_response(200)
+      page = LazyHTML.from_document(html)
+      text = &(page |> LazyHTML.query(&1) |> LazyHTML.text())
+
+      assert text.("#first-seen") == utc.(observable.first_seen)
+      assert text.("#last-seen") == utc.(observable.last_seen)
+      assert text.("#expires") == utc.(observable.expires_at)
+
+      for report <- Repo.preload(observable, :source_reports).source_reports do
+        assert text.("#report-#{report.id}-first") == utc.(report.first_seen)
+        assert text.("#report-#{report.id}-last") == utc.(report.last_seen)
+      end
+    end
+
+    test "says whose report has aged, and what each bar of the chart stands for", %{conn: conn} do
+      ingest(source_fixture(%{name: "Old", confidence: 90}), %{}, 10)
+      observable = ingest(source_fixture(%{name: "New", confidence: 10}), %{})
+      day = &(DateTime.utc_now() |> DateTime.add(&1, :day) |> Calendar.strftime("%-d %b %Y"))
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      assert has_element?(view, "#verdict li", "Old last reported it 10 days ago")
+      assert has_element?(view, "#reports-chart title", "#{day.(-10)}: 1 report")
+      assert has_element?(view, "#reports-chart-ends span:first-child", day.(-59))
+      assert has_element?(view, "#reports-chart-ends span:last-child", day.(0))
+    end
+
     test "shows the value defanged, also in the title, and copies the plain one", %{conn: conn} do
       observable = ingest(source_fixture(), %{})
       {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
@@ -214,6 +245,9 @@ defmodule BusybodyWeb.IndicatorLiveTest do
     for days_ago <- [0, 2, 2, 70], do: ingest(source, %{}, days_ago)
     observable = ingest(source_fixture(), %{}, 2)
 
-    assert Intel.reports_per_day(observable, Date.utc_today(), 4) == [0, 2, 0, 1]
+    today = Date.utc_today()
+
+    assert Intel.reports_per_day(observable, today, 4) ==
+             Enum.zip(Date.range(Date.add(today, -3), today), [0, 2, 0, 1])
   end
 end

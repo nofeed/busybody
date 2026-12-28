@@ -1,6 +1,5 @@
 import type {Hook} from "phoenix_live_view"
 
-const date = new Intl.DateTimeFormat("en-GB", {day: "numeric", month: "short", year: "numeric"})
 const relative = new Intl.RelativeTimeFormat("en", {numeric: "auto"})
 const clock = new Intl.DateTimeFormat("en-GB", {hour: "2-digit", minute: "2-digit"})
 
@@ -26,7 +25,6 @@ function formatAgo(time: Date): string {
 }
 
 const formats: Record<string, (time: Date) => string> = {
-  date: time => date.format(time),
   relative: formatRelative,
   ago: formatAgo,
   time: time => clock.format(time),
@@ -34,8 +32,8 @@ const formats: Record<string, (time: Date) => string> = {
 
 function show(el: HTMLTimeElement) {
   const time = new Date(el.dateTime)
-  el.textContent = formats[el.dataset.format!](time)
-  el.title = time.toLocaleString()
+  if (el.dataset.format === "exact") el.title = `${time.toLocaleString()} (local time)`
+  else el.textContent = formats[el.dataset.format!](time)
 }
 
 export const LocalTime: Hook<object, HTMLTimeElement> = {
