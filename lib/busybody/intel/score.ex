@@ -31,7 +31,7 @@ defmodule Busybody.Intel.Score do
   @typedoc "The lines under \"Why\" on the indicator page, for the web layer to word."
   @type reason ::
           {:confidence, source :: String.t(), 0..100}
-          | {:age, days :: pos_integer(), lost :: pos_integer()}
+          | {:age, source :: String.t(), days :: pos_integer(), lost :: pos_integer()}
           | {:extra_sources, count :: pos_integer(), bonus :: pos_integer()}
 
   @doc "Expects one report per source."
@@ -70,7 +70,10 @@ defmodule Busybody.Intel.Score do
   defp age_reason(%{confidence: confidence}, confidence, _now), do: []
 
   defp age_reason(best, aged, now),
-    do: [{:age, max(DateTime.diff(now, best.last_seen, :day), 1), best.confidence - aged}]
+    do: [
+      {:age, best.source, max(DateTime.diff(now, best.last_seen, :day), 1),
+       best.confidence - aged}
+    ]
 
   defp extra_reason(0, _bonus), do: []
   defp extra_reason(count, bonus), do: [{:extra_sources, count, bonus}]

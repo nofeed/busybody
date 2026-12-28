@@ -65,7 +65,8 @@ defmodule BusybodyWeb.IndicatorComponents do
   def reason_text({:confidence, source, confidence}),
     do: "#{source} reports it with confidence #{confidence}"
 
-  def reason_text({:age, days, lost}), do: "Last reported #{count(days, "day")} ago: −#{lost}"
+  def reason_text({:age, source, days, lost}),
+    do: "#{source} last reported it #{count(days, "day")} ago: −#{lost}"
 
   def reason_text({:extra_sources, 1, bonus}), do: "1 more source reports it: +#{bonus}"
 
@@ -93,11 +94,18 @@ defmodule BusybodyWeb.IndicatorComponents do
     """
   end
 
-  attr :days, :list, required: true, doc: "a count for each day, the oldest first"
+  attr :days, :list, required: true, doc: "each day with its count, the oldest first"
 
   def reports_chart(assigns) do
+    counts = Enum.map(assigns.days, &elem(&1, 1))
+
     assigns =
-      assign(assigns, peak: Enum.max([1 | assigns.days]), width: length(assigns.days) * 10)
+      assign(assigns,
+        total: Enum.sum(counts),
+        peak: Enum.max([1 | counts]),
+        width: length(counts) * 10,
+        ends: for({day, _count} <- [hd(assigns.days), List.last(assigns.days)], do: day_text(day))
+      )
 
     ~H"""
     <svg
@@ -105,10 +113,12 @@ defmodule BusybodyWeb.IndicatorComponents do
       viewBox={"0 0 #{@width} 50"}
       preserveAspectRatio="none"
       role="img"
-      aria-label={"Reports per day: #{Enum.sum(@days)} in the last #{length(@days)} days"}
+      aria-label={"Reports per day: #{@total} in the last #{length(@days)} days"}
       class="h-20 w-full"
     >
-      <%= for {count, index} <- Enum.with_index(@days) do %>
+      <g :for={{{day, count}, index} <- Enum.with_index(@days)}>
+        <title>{day_text(day)}: {count(count, "report")}</title>
+        <rect x={index * 10} y="0" width="10" height="50" class="fill-transparent" />
         <rect :if={count == 0} x={index * 10 + 1} y="49" width="8" height="1" class="fill-gray-300" />
         <rect
           :if={count > 0}
@@ -118,8 +128,13 @@ defmodule BusybodyWeb.IndicatorComponents do
           height={48 * count / @peak}
           class="fill-red-700"
         />
-      <% end %>
+      </g>
     </svg>
+    <p id="reports-chart-ends" class="mt-1 flex justify-between text-sm text-gray-600">
+      <span :for={day <- @ends}>{day}</span>
+    </p>
     """
   end
+
+  defp day_text(day), do: Calendar.strftime(day, "%-d %b %Y")
 end

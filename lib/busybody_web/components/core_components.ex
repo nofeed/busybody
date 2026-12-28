@@ -419,24 +419,28 @@ defmodule BusybodyWeb.CoreComponents do
   end
 
   @doc """
-  Renders a time in the time zone of the browser: as a date, in days from now (`relative`), in
-  minutes and hours since then (`ago`), or as the time of day (`time`).
+  Renders a time: to the minute in UTC (`exact`), in days from now (`relative`), in minutes and hours
+  since then (`ago`), or as the time of day in the time zone of the browser (`time`).
 
-  It shows the UTC date until the script has run.
+  Its title is the local time for `exact`, and the exact time for the others. Until the script has
+  run, all of them show the exact time.
   """
   attr :id, :string, required: true
   attr :at, DateTime, required: true
-  attr :format, :string, values: ~w(date relative ago time), required: true
+  attr :format, :string, values: ~w(exact relative ago time), required: true
 
   def local_time(assigns) do
+    assigns = assign(assigns, exact: Calendar.strftime(assigns.at, "%-d %b %Y, %H:%M UTC"))
+
     ~H"""
     <time
       id={@id}
       datetime={DateTime.to_iso8601(@at)}
       data-format={@format}
       phx-hook="LocalTime"
+      title={@exact}
       class="whitespace-nowrap"
-    >{Calendar.strftime(@at, "%-d %b %Y")}</time>
+    >{@exact}</time>
     """
   end
 
