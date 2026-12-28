@@ -29,6 +29,9 @@
     check-docs.exec = "mix docs --warnings-as-errors";
     check-workflows.exec = "zizmor --offline .github";
 
+    # Not part of `devenv test`: a new advisory is news about a library, not about the code tested.
+    check-advisories.exec = "mix hex.audit && MIX_ENV=test mix deps.audit";
+
     # The compiler's type checker reports violations as warnings.
     check-tests.exec = ''
       set -e
@@ -98,8 +101,6 @@
     mix local.hex --force --if-missing
     mix local.rebar --force --if-missing
     mix deps.get --check-locked
-    mix hex.audit
-    MIX_ENV=test mix deps.audit
     failed=
     for check in format tests credo sobelow typescript dialyzer docs workflows; do
       report "$check" "check-$check" || failed="$failed $check"
