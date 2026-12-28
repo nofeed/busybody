@@ -161,7 +161,7 @@ defmodule Busybody.Intel do
     )
   end
 
-  @doc "Raises `Ecto.NoResultsError` when there is none."
+  @doc "Nil when there is none, also for an id that is not a number."
   @spec get_observable(String.t()) :: Observable.t() | nil
   def get_observable(id) do
     case Ecto.Type.cast(:id, id) do
