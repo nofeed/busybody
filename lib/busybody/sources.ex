@@ -21,6 +21,7 @@ defmodule Busybody.Sources do
   @presets [
     %{
       key: "spamhaus_drop",
+      about: "lists networks run by criminals",
       name: "Spamhaus DROP",
       connector: "generic_list",
       config: %{"url" => "https://www.spamhaus.org/drop/drop.txt", "type" => "ipv4_cidr"},
@@ -33,6 +34,7 @@ defmodule Busybody.Sources do
     },
     %{
       key: "feodo_tracker",
+      about: "lists servers that control botnets",
       name: "Feodo Tracker",
       connector: "generic_list",
       config: %{
@@ -46,6 +48,7 @@ defmodule Busybody.Sources do
     },
     %{
       key: "ipsum",
+      about: "collects addresses found on at least three public blocklists",
       name: "IPsum",
       connector: "generic_list",
       config: %{
@@ -58,6 +61,7 @@ defmodule Busybody.Sources do
     },
     %{
       key: "threatfox",
+      about: "collects traces of malware that researchers share",
       name: "ThreatFox",
       connector: "threatfox",
       provider: "abuse.ch",
@@ -65,6 +69,7 @@ defmodule Busybody.Sources do
     },
     %{
       key: "urlhaus",
+      about: "lists URLs that spread malware",
       name: "URLhaus",
       connector: "urlhaus",
       provider: "abuse.ch",
@@ -72,6 +77,7 @@ defmodule Busybody.Sources do
     },
     %{
       key: "malware_bazaar",
+      about: "collects samples of malware",
       name: "MalwareBazaar",
       connector: "malware_bazaar",
       provider: "abuse.ch",
@@ -110,7 +116,7 @@ defmodule Busybody.Sources do
   defp install(preset) do
     preset.connector
     |> new()
-    |> Map.merge(Map.delete(preset, :key))
+    |> Map.merge(Map.drop(preset, [:key, :about]))
     |> Repo.insert!(on_conflict: :nothing, conflict_target: [:name])
     |> warn_if_name_taken()
   end
@@ -129,6 +135,18 @@ defmodule Busybody.Sources do
     do: Logger.warning("Default source #{name} not added: another source has this name")
 
   defp warn_if_name_taken(%Source{}), do: :ok
+
+  @doc """
+  What a default source holds, such as "lists URLs that spread malware". Nil for any other, also for
+  a default one that has another address now.
+  """
+  @spec about(Source.t()) :: String.t() | nil
+  def about(%Source{connector: connector, config: config}) do
+    Enum.find_value(@presets, fn preset ->
+      if preset.connector == connector and preset[:config]["url"] == config["url"],
+        do: preset.about
+    end)
+  end
 
   @spec get(integer()) :: Source.t() | nil
   def get(id), do: Repo.get(Source, id)

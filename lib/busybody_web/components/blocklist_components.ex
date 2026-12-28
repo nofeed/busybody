@@ -90,6 +90,26 @@ defmodule BusybodyWeb.BlocklistComponents do
     """
   end
 
+  attr :form, Phoenix.HTML.Form, required: true
+
+  @doc "The name of a new blocklist, with the errors of the address made from it."
+  def list_name(assigns) do
+    ~H"""
+    <div class="grow">
+      <.input
+        field={@form[:name]}
+        aria-label="Name of the blocklist"
+        placeholder="Name"
+        autocomplete="off"
+        required
+      />
+      <.error :for={error <- translate_errors(@form.errors, :slug)}>
+        Address made from the name: {error}
+      </.error>
+    </div>
+    """
+  end
+
   attr :blocklist, Blocklist, required: true
   attr :token, :string, required: true
 

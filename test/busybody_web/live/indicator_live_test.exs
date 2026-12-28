@@ -4,11 +4,13 @@ defmodule BusybodyWeb.IndicatorLiveTest do
 
   import Busybody.BlocklistsFixtures
   import Busybody.SourcesFixtures
+  import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
 
+  alias Busybody.Audit.Event
   alias Busybody.{Blocklists, Intel}
   alias Busybody.Intel.Observable
-  alias Busybody.Repo
+  alias Busybody.{Repo, Sources}
 
   defp ingest(source, attrs, days_ago \\ 0) do
     seen = DateTime.add(DateTime.utc_now(), -days_ago, :day)
@@ -129,19 +131,90 @@ defmodule BusybodyWeb.IndicatorLiveTest do
 
       assert has_element?(view, "#verdict", "Unknown")
       assert has_element?(view, "#verdict li", "Every report about it has expired")
+      assert has_element?(view, "#why", "No source reports this address now.")
     end
 
     test "puts the indicator on a blocklist", %{conn: conn, scope: scope} do
       observable = ingest(source_fixture(%{confidence: 40}), %{})
-      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
-      refute has_element?(view, "#add-to-blocklist")
-
       {blocklist, _token} = blocklist_fixture(scope, %{name: "Firewall"})
       {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
       assert has_element?(view, "#on-blocklists", "None")
 
+      view |> element("#ask-block") |> render_click()
+
+      assert has_element?(
+               view,
+               "#add-to-blocklist p",
+               "always be on this list, whatever its score"
+             )
+
+      refute has_element?(view, "#block-on-new-list")
+
       view |> form("#add-to-blocklist", add: %{blocklist_id: blocklist.id}) |> render_submit()
       assert has_element?(view, "#on-blocklists a", "Firewall")
+    end
+
+    test "blocks it on a new list when there is none, and shows its address once", %{
+      conn: conn,
+      scope: scope
+    } do
+      observable = ingest(source_fixture(%{confidence: 40}), %{})
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      view |> element("#ask-block") |> render_click()
+      assert has_element?(view, "#block-on-new-list p", "There is no blocklist yet")
+
+      view |> form("#block-on-new-list", new: %{name: "!!"}) |> render_submit()
+      assert has_element?(view, "#block-on-new-list", "Address made from the name")
+      assert Blocklists.list(scope) == []
+
+      view |> form("#block-on-new-list", new: %{name: "By hand"}) |> render_submit()
+      assert has_element?(view, "#on-blocklists a", "By hand")
+      assert has_element?(view, "#token-url", "/feeds/by-hand.txt?token=")
+      assert [%{types: [], verdicts: []} = blocklist] = Blocklists.list(scope)
+      assert Blocklists.count(blocklist, DateTime.utc_now()) == 1
+
+      assert ["blocklist.create", "blocklist.include"] =
+               Repo.all(
+                 from e in Event, where: e.subject == "by-hand", order_by: e.id, select: e.action
+               )
+    end
+
+    test "says why a network can't be blocked, instead of asking where", %{conn: conn} do
+      drop = source_fixture(%{min_ipv4_prefix: 12})
+      now = DateTime.utc_now()
+      Intel.ingest(drop, [%{type: :ipv4_cidr, value: "45.16.0.0/12", raw: %{}}], now)
+      network = Repo.get_by!(Observable, value: "45.16.0.0/12")
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{network}")
+      view |> element("#ask-block") |> render_click()
+      assert has_element?(view, "#flash-error", "too large to block")
+      refute has_element?(view, "#block-question")
+    end
+
+    test "says in a sentence who reports it, and what each feed holds", %{conn: conn} do
+      Sources.install_presets()
+      observable = ingest(Repo.get_by!(Sources.Source, name: "IPsum"), %{})
+      ipsum = "IPsum, which collects addresses found on at least three public blocklists."
+
+      {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
+      assert has_element?(view, "#why", "One source reports this address: #{ipsum}")
+
+      own = %{name: "Ours", confidence: 95, config: %{"url" => "https://lists.example/a?key=k"}}
+      ingest(source_fixture(own), %{})
+      ingest(source_fixture(%{name: "Past"}), %{}, 40)
+
+      {:ok, view, html} = live(conn, ~p"/indicators/#{observable}")
+      ours = "2 sources report this address. The surest is Ours, which comes from lists.example."
+      assert has_element?(view, "#why", ours)
+
+      assert has_element?(
+               view,
+               "#source-reports td p",
+               "Collects addresses found on at least three"
+             )
+
+      assert has_element?(view, "#source-reports td p", "Comes from lists.example.")
+      refute html =~ "key=k"
     end
 
     test "lists what the team decided about it", %{conn: conn, scope: scope} do
@@ -183,7 +256,7 @@ defmodule BusybodyWeb.IndicatorLiveTest do
       assert has_element?(view, "#verdict.bg-gray-100", "The sources still score it 90")
       assert has_element?(view, "#verdict li", "with confidence 90")
       assert has_element?(view, "#on-blocklists", "None")
-      refute has_element?(view, "#add-to-blocklist")
+      refute has_element?(view, "#ask-block")
 
       view |> element("#unmark-false-positive") |> render_click()
       refute has_element?(view, "#false-positive")
@@ -236,7 +309,7 @@ defmodule BusybodyWeb.IndicatorLiveTest do
       {:ok, view, _html} = live(conn, ~p"/indicators/#{observable}")
       assert has_element?(view, "#allowed-by", "Our office")
       assert has_element?(view, "#allowed-by", "8[.]8[.]8[.]8")
-      refute has_element?(view, "#add-to-blocklist")
+      refute has_element?(view, "#ask-block")
     end
   end
 
