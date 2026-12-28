@@ -199,18 +199,18 @@ defmodule Busybody.BlocklistsTest do
     end
 
     test "a list made with values is not made when one is refused", %{scope: scope} do
-      list = %{name: "A", slug: "a", types: [], verdicts: []}
       values = Extractor.extract("8.8.8.8 45.0.0.0/8")
       before = actions()
 
-      assert Blocklists.create_with(scope, list, values) == {:error, {:too_large, "45.0.0.0/8"}}
+      assert Blocklists.create_with(scope, "A", values) == {:error, {:too_large, "45.0.0.0/8"}}
       assert Blocklists.list(scope) == []
       assert actions() == before
 
-      assert {:ok, blocklist, token} = Blocklists.create_with(scope, list, [hd(values)])
+      assert {:ok, blocklist, token} = Blocklists.create_with(scope, "A", [hd(values)])
+      assert %{name: "A", types: [], verdicts: []} = blocklist
       assert {:ok, _blocklist} = Blocklists.authenticate("a", token)
       assert values(blocklist) == ["8.8.8.8"]
-      assert {:error, %Ecto.Changeset{}} = Blocklists.create_with(scope, list, [hd(values)])
+      assert {:error, %Ecto.Changeset{}} = Blocklists.create_with(scope, "A", [hd(values)])
     end
 
     test "a value added during a pull is in neither the version nor the rows", %{scope: scope} do

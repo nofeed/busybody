@@ -3,9 +3,11 @@ defmodule BusybodyWeb.IndicatorLive do
 
   use BusybodyWeb, :live_view
 
-  import BusybodyWeb.BlocklistComponents, only: [refusal_text: 1, rule: 1]
+  import BusybodyWeb.BlocklistComponents,
+    only: [list_name: 1, new_token: 1, refusal_text: 1, rule: 1]
+
   import BusybodyWeb.IndicatorComponents
-  import BusybodyWeb.SourceComponents, only: [excerpt: 1]
+  import BusybodyWeb.SourceComponents, only: [about: 1, excerpt: 1, sentence: 1]
 
   alias Busybody.{Allowlist, Blocklists, Intel}
 
@@ -31,23 +33,16 @@ defmodule BusybodyWeb.IndicatorLive do
             </p>
           </div>
           <div class="flex flex-wrap items-start gap-3">
-            <.form
-              :if={@blocklists != [] and !@false_positive and !@allowed_by}
-              for={@add_form}
-              id="add-to-blocklist"
-              phx-submit="add_to_blocklist"
-              class="flex items-start gap-2"
-            >
-              <.input
-                field={@add_form[:blocklist_id]}
-                type="select"
-                aria-label="Blocklist"
-                options={for blocklist <- @blocklists, do: {blocklist.name, blocklist.id}}
-              />
-              <.button variant="primary" phx-disable-with="Adding…">Add to blocklist</.button>
-            </.form>
             <.button
-              :if={!@false_positive and !@question}
+              :if={!@false_positive and !@allowed_by and @asking != :block}
+              id="ask-block"
+              variant="primary"
+              phx-click="ask_block"
+            >
+              Block it
+            </.button>
+            <.button
+              :if={!@false_positive and !match?({:false_positive, _question}, @asking)}
               id="ask-false-positive"
               phx-click="ask_false_positive"
               phx-disable-with="Checking…"
@@ -57,12 +52,53 @@ defmodule BusybodyWeb.IndicatorLive do
           </div>
         </div>
 
+        <div :if={@asking == :block} id="block-question" class="mt-6 rounded-xl bg-blue-50 p-4">
+          <.form
+            :if={@blocklists != []}
+            for={@add_form}
+            id="add-to-blocklist"
+            phx-submit="add_to_blocklist"
+          >
+            <p>It will always be on this list, whatever its score becomes.</p>
+            <div class="mt-3 flex flex-wrap items-start gap-3">
+              <.input
+                field={@add_form[:blocklist_id]}
+                type="select"
+                aria-label="Blocklist"
+                options={for blocklist <- @blocklists, do: {blocklist.name, blocklist.id}}
+              />
+              <.button variant="primary" phx-disable-with="Blocking…">Block it</.button>
+              <.button type="button" phx-click="cancel">Cancel</.button>
+            </div>
+          </.form>
+          <.form
+            :if={@blocklists == []}
+            for={@new_form}
+            id="block-on-new-list"
+            phx-submit="block_on_new_list"
+          >
+            <p>
+              There is no blocklist yet. This makes one that holds only the values you add, starting with
+              this one, at an address for your firewall. Nothing is blocked until the firewall reads it.
+            </p>
+            <div class="mt-3 flex flex-wrap items-start gap-3">
+              <.list_name form={@new_form} />
+              <.button variant="primary" phx-disable-with="Making…">Make the list and block it</.button>
+              <.button type="button" phx-click="cancel">Cancel</.button>
+            </div>
+          </.form>
+        </div>
+
+        <div :if={@made} class="mt-6">
+          <.new_token blocklist={@made.blocklist} token={@made.token} />
+        </div>
+
         <div
-          :if={@question}
+          :if={match?({:false_positive, _question}, @asking)}
           id="false-positive-question"
           class="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-amber-50 p-4 text-amber-900"
         >
-          <p>{@question} Go on?</p>
+          <p>{elem(@asking, 1)} Go on?</p>
           <div class="flex gap-3">
             <.button
               id="mark-false-positive"
@@ -72,7 +108,7 @@ defmodule BusybodyWeb.IndicatorLive do
             >
               Mark false positive
             </.button>
-            <.button id="cancel-false-positive" phx-click="cancel_false_positive">Cancel</.button>
+            <.button id="cancel-false-positive" phx-click="cancel">Cancel</.button>
           </div>
         </div>
 
@@ -125,6 +161,7 @@ defmodule BusybodyWeb.IndicatorLive do
             <p :if={!@false_positive and @observable.false_positive == :contains} class="mt-3">
               It contains a false positive, so it is on no blocklist.
             </p>
+            <p id="why" class="mt-3">{@why}</p>
             <h2 class="mt-3 text-sm font-semibold">Why {@observable.score}</h2>
             <ul class="mt-2 list-disc space-y-1 pl-5">
               <li :for={reason <- @reasons}>{reason_text(reason)}</li>
@@ -175,6 +212,7 @@ defmodule BusybodyWeb.IndicatorLive do
       <.table id="source-reports" rows={@observable.source_reports} row_id={&"report-#{&1.id}"}>
         <:col :let={report} label="Source">
           <span class="font-semibold">{report.source.name}</span>
+          <p class="text-sm text-gray-600">{report.source |> about() |> sentence()}</p>
         </:col>
         <:col :let={report} label="Says">
           {report |> says() |> excerpt()}
@@ -222,9 +260,11 @@ defmodule BusybodyWeb.IndicatorLive do
        page_title: display_value(observable),
        observable: observable,
        reasons: reasons,
+       why: why(observable, reasons, now),
        days: Intel.reports_per_day(observable, DateTime.to_date(now), @chart_days),
-       blocklists: Blocklists.list(socket.assigns.current_scope),
-       add_form: to_form(%{}, as: "add")
+       add_form: to_form(%{}, as: "add"),
+       new_form: to_form(%{"name" => "Blocked by hand"}, as: "new"),
+       made: nil
      )
      |> load_decisions()}
   end
@@ -238,7 +278,8 @@ defmodule BusybodyWeb.IndicatorLive do
     serving = Blocklists.list_with(scope, observable, DateTime.utc_now())
 
     assign(socket,
-      question: nil,
+      asking: nil,
+      blocklists: Blocklists.list(scope),
       false_positive: Intel.get_false_positive(scope, observable),
       allowed_by: allowed_by,
       by_filter: Enum.reject(serving, &(&1.id in included)),
@@ -258,11 +299,17 @@ defmodule BusybodyWeb.IndicatorLive do
         Blocklists.count_networks_around(scope, observable, now)
       )
 
-    {:noreply, assign(socket, question: question)}
+    {:noreply, assign(socket, asking: {:false_positive, question})}
   end
 
-  def handle_event("cancel_false_positive", _params, socket),
-    do: {:noreply, assign(socket, question: nil)}
+  def handle_event("ask_block", _params, socket) do
+    case Map.values(Blocklists.refusals([socket.assigns.observable])) do
+      [] -> {:noreply, socket |> clear_flash() |> assign(asking: :block)}
+      [refusal] -> {:noreply, put_flash(socket, :error, refusal_text(refusal))}
+    end
+  end
+
+  def handle_event("cancel", _params, socket), do: {:noreply, assign(socket, asking: nil)}
 
   def handle_event("mark_false_positive", _params, socket) do
     :ok = Intel.mark_false_positive(socket.assigns.current_scope, socket.assigns.observable)
@@ -288,6 +335,44 @@ defmodule BusybodyWeb.IndicatorLive do
         {:noreply, socket |> put_flash(:error, refusal_text(refusal)) |> load_decisions()}
     end
   end
+
+  def handle_event("block_on_new_list", %{"new" => %{"name" => name} = params}, socket) do
+    %{current_scope: scope, observable: observable} = socket.assigns
+
+    case Blocklists.create_with(scope, name, [Map.take(observable, [:type, :value])]) do
+      {:ok, blocklist, token} ->
+        {:noreply,
+         socket |> assign(made: %{blocklist: blocklist, token: token}) |> load_decisions()}
+
+      {:error, %Ecto.Changeset{errors: errors}} ->
+        form = to_form(params, as: "new", errors: errors, action: :insert)
+        {:noreply, assign(socket, new_form: form)}
+
+      {:error, refusal} ->
+        {:noreply, socket |> put_flash(:error, refusal_text(refusal)) |> load_decisions()}
+    end
+  end
+
+  # The first reason names the surest source.
+  defp why(observable, [], _now), do: "No source reports this #{noun(observable.type)} now."
+
+  defp why(observable, [{:confidence, surest, _confidence} | _reasons], now) do
+    reports = Enum.filter(observable.source_reports, &DateTime.after?(&1.expires_at, now))
+    source = Enum.find_value(reports, &(&1.source.name == surest && &1.source))
+    which = "#{surest}, which #{about(source)}"
+
+    case length(reports) do
+      1 -> "One source reports this #{noun(observable.type)}: #{which}."
+      count -> "#{count} sources report this #{noun(observable.type)}. The surest is #{which}."
+    end
+  end
+
+  defp noun(type) when type in [:ipv4, :ipv6], do: "address"
+  defp noun(type) when type in [:ipv4_cidr, :ipv6_cidr], do: "network"
+  defp noun(type) when type in [:md5, :sha1, :sha256, :sha512], do: "file"
+  defp noun(:email), do: "email address"
+  defp noun(:url), do: "URL"
+  defp noun(:domain), do: "domain"
 
   defp question(0, 0), do: "It is on no blocklist now, and this keeps it off all of them."
   defp question(lists, 0), do: "This takes it off #{count(lists, "blocklist")}."

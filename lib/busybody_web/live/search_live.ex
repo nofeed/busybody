@@ -8,13 +8,14 @@ defmodule BusybodyWeb.SearchLive do
 
   use BusybodyWeb, :live_view
 
-  import BusybodyWeb.BlocklistComponents, only: [new_token: 1, refusal_text: 1, rule: 1]
+  import BusybodyWeb.BlocklistComponents,
+    only: [list_name: 1, new_token: 1, refusal_text: 1, rule: 1]
+
   import BusybodyWeb.IndicatorComponents
   import BusybodyWeb.SourceComponents, only: [excerpt: 1, status: 1]
 
   alias Busybody.Accounts.Scope
   alias Busybody.{Allowlist, Blocklists, Extractor, Intel, PrivateTask, Search, Sources}
-  alias Busybody.Blocklists.Blocklist
   alias Busybody.Intel.Normalise
 
   @max_paste 1_000_000
@@ -159,18 +160,7 @@ defmodule BusybodyWeb.SearchLive do
               phx-submit="save_values"
               class="mt-3 flex flex-wrap items-start gap-3"
             >
-              <div class="grow">
-                <.input
-                  field={@save_form[:name]}
-                  aria-label="Name of the blocklist"
-                  placeholder="Name"
-                  autocomplete="off"
-                  required
-                />
-                <.error :for={error <- translate_errors(@save_form.errors, :slug)}>
-                  Address made from the name: {error}
-                </.error>
-              </div>
+              <.list_name form={@save_form} />
               <.button variant="primary" disabled={@saving? or @chosen == 0}>
                 {if @saving?, do: "Saving…", else: "Save #{count(@chosen, "value")}"}
               </.button>
@@ -433,7 +423,6 @@ defmodule BusybodyWeb.SearchLive do
 
   def handle_event("save_values", %{"list" => %{"name" => name} = params}, socket) do
     scope = socket.assigns.current_scope
-    list = %{name: name, slug: Blocklist.slug(name), types: [], verdicts: []}
 
     case chosen(socket) do
       [] ->
@@ -446,7 +435,7 @@ defmodule BusybodyWeb.SearchLive do
          |> assign(save_form: to_form(params, as: "list"), saving?: true)
          |> start_async(:save, fn ->
            PrivateTask.run("Saving a blocklist", fn ->
-             Blocklists.create_with(scope, list, values)
+             Blocklists.create_with(scope, name, values)
            end)
          end)}
     end

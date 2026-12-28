@@ -179,7 +179,7 @@ defmodule Busybody.Intel do
   @spec assess([Observable.t()], DateTime.t()) :: [{Observable.t(), [Score.reason()]}]
   def assess(observables, now) do
     # Not the whole source, which has its password.
-    sources = from s in Source, select: struct(s, [:id, :name, :provider])
+    sources = from s in Source, select: struct(s, [:id, :name, :provider, :connector, :config])
 
     reports =
       from r in SourceReport,

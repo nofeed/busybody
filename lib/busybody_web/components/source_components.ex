@@ -13,6 +13,11 @@ defmodule BusybodyWeb.SourceComponents do
   @spec kind(Source.t()) :: String.t()
   def kind(%Source{connector: connector}), do: Connector.module(connector).kind()
 
+  @doc "What a source holds, or for one that somebody added, where it comes from."
+  @spec about(Source.t()) :: String.t()
+  def about(%Source{config: config} = source),
+    do: Sources.about(source) || "comes from #{Source.host(config["url"])}"
+
   @doc "How often a source is fetched, such as \"1 hour\"."
   @spec every(pos_integer()) :: String.t()
   def every(minutes) when rem(minutes, 1_440) == 0, do: count(div(minutes, 1_440), "day")
@@ -208,5 +213,6 @@ defmodule BusybodyWeb.SourceComponents do
     """
   end
 
-  defp sentence(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest <> "."
+  @spec sentence(String.t()) :: String.t()
+  def sentence(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest <> "."
 end
