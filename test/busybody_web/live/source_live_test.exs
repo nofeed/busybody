@@ -5,7 +5,17 @@ defmodule BusybodyWeb.SourceLiveTest do
   import Busybody.AccountsFixtures
   import Ecto.Query, only: [from: 2]
   import Busybody.SourcesFixtures
-  import Phoenix.LiveViewTest, only: [live: 2, render_click: 3, has_element?: 3]
+
+  import Phoenix.LiveViewTest,
+    only: [
+      element: 2,
+      has_element?: 3,
+      has_element?: 2,
+      live: 2,
+      render_click: 1,
+      render_click: 3
+    ]
+
   import PhoenixTest
 
   alias Busybody.Accounts.Scope
@@ -283,6 +293,47 @@ defmodule BusybodyWeb.SourceLiveTest do
       |> assert_has("#run-#{full.id} dd", "12")
       |> refute_has("#run-#{empty.id} dt", "Left the list")
       |> assert_has("#run-#{empty.id} p", "The list was empty")
+    end
+
+    test "accepts a list that shrank, after a question", %{conn: conn} do
+      source = source_fixture(%{name: "Short", enabled: true, whole_list: true})
+      run = run(source, %{unchanged: 9, shrunk_from: 40, shrunk_to: 9})
+
+      session =
+        conn
+        |> visit(~p"/sources")
+        |> assert_has("#status-#{source.id}", "Shrank: 9 of 40 values")
+        |> click_button("#shrunk-#{source.id}", "Accept smaller list…")
+        |> assert_has("#shrunk p", "The last read had 9 values, and 40 counted before it.")
+
+      assert actions() == []
+
+      session
+      |> click_button("#accept-shrunk", "Accept the smaller list")
+      |> assert_has("#status-#{source.id}", "Working")
+      |> refute_has("#shrunk")
+      |> refute_has("#shrunk-#{source.id}")
+
+      assert actions() == [{"source.accept_shrunk", "Short"}]
+
+      conn
+      |> visit(~p"/sources/#{source}")
+      |> assert_has("#run-#{run.id} p", "An admin accepted the smaller list.")
+    end
+
+    test "does not accept a smaller list that was read again since", %{conn: conn} do
+      source = source_fixture(%{enabled: true, whole_list: true})
+      run(source, %{unchanged: 9, shrunk_from: 40, shrunk_to: 9})
+      {:ok, view, _html} = live(conn, ~p"/sources")
+      render_click(view, "accept_shrunk", %{})
+      view |> element("#shrunk-#{source.id}") |> render_click()
+      run(source, %{unchanged: 40, left: 0})
+
+      view |> element("#accept-shrunk") |> render_click()
+      assert has_element?(view, "#flash-error", "changed since")
+      render_click(view, "show_shrunk", %{"id" => "#{source.id}"})
+      refute has_element?(view, "#shrunk")
+      assert actions() == []
     end
 
     test "says what is wrong with a source", %{conn: conn} do

@@ -20,6 +20,11 @@ defmodule Busybody.Sources.FetchRun do
 
     # How many values left a whole list. Only a full read has it, so nil means that the run was none.
     field :left, :integer
+
+    # Set when a read had less than half of the values that count: how many counted, and how many it
+    # had. It is a full read only once an admin accepts it.
+    field :shrunk_from, :integer
+    field :shrunk_to, :integer
     field :rejections, :map, default: %{}
     field :by_type, :map, default: %{}
     field :error, :map

@@ -90,6 +90,9 @@ defmodule Busybody.Sources do
 
   @recent_runs 20
 
+  # A source with fewer live values may lose most of them at once.
+  @min_guarded 20
+
   @first_retry_minutes 5
   @max_retry_minutes 1_440
 
@@ -170,6 +173,7 @@ defmodule Busybody.Sources do
           | :running
           | :working
           | :empty
+          | {:shrunk, run :: FetchRun.t()}
           | {:nothing_stored, rejections :: %{String.t() => pos_integer()}}
           | :needs_auth_key
           | :needs_credentials
@@ -207,8 +211,7 @@ defmodule Busybody.Sources do
       |> Map.new()
 
     values =
-      from(r in SourceReport,
-        where: r.expires_at > ^now,
+      from(r in live_reports(now),
         group_by: r.source_id,
         select: {r.source_id, count()}
       )
@@ -228,6 +231,8 @@ defmodule Busybody.Sources do
     end
   end
 
+  defp live_reports(now), do: from(r in SourceReport, where: r.expires_at > ^now)
+
   defp status(%Source{secrets: secrets}, _run) when secrets == %{}, do: :needs_key
   defp status(%Source{enabled: false}, _run), do: :disabled
   defp status(_source, nil), do: :not_run
@@ -237,6 +242,7 @@ defmodule Busybody.Sources do
     cond do
       FetchRun.all_rejected?(run) -> {:nothing_stored, run.rejections}
       source.whole_list and FetchRun.empty?(run) -> :empty
+      source.whole_list and run.shrunk_to != nil and run.left == nil -> {:shrunk, run}
       true -> :working
     end
   end
@@ -327,6 +333,25 @@ defmodule Busybody.Sources do
     end)
   end
 
+  @doc """
+  Takes the last read of a source as a full one, although it had less than half of the values. What
+  it didn't have stops counting when the next full read doesn't have it either. If `run_id` is
+  no longer the last run, or the source is off, it is `:changed`.
+  """
+  @spec accept_shrunk(Scope.t(), integer(), integer()) ::
+          :ok | {:error, :not_found | :changed}
+  def accept_shrunk(%Scope{user: %User{role: :admin}} = scope, id, run_id) do
+    change_source(scope, id, "source.accept_shrunk", fn source ->
+      with [%FetchRun{id: ^run_id} = run | _] <- recent_runs(scope, source),
+           {:shrunk, run} <- status(source, run) do
+        Repo.update!(Ecto.Changeset.change(run, left: 0))
+        {:ok, %{from: run.shrunk_from, to: run.shrunk_to}}
+      else
+        _other -> {:error, :changed}
+      end
+    end)
+  end
+
   @doc "Queues a fetch of a source that is on, unless one is already queued or running."
   @spec run_now(Scope.t(), integer()) :: :ok | {:error, :not_found | :disabled | :already_queued}
   def run_now(%Scope{user: %User{role: :admin}} = scope, id) do
@@ -373,7 +398,8 @@ defmodule Busybody.Sources do
 
     run =
       try do
-        finish_run(source, run, fetch_and_store(source, connector, now))
+        live = now |> live_reports() |> where(source_id: ^source.id) |> Repo.aggregate(:count)
+        finish_run(source, run, live, fetch_and_store(source, connector, now))
       rescue
         error ->
           fail_run(source, run, {:crashed, PrivateTask.describe(error)}, %{})
@@ -458,30 +484,53 @@ defmodule Busybody.Sources do
     end
   end
 
-  defp finish_run(source, run, {:ok, counts}) do
+  defp finish_run(source, run, live, {:ok, counts}) do
     if FetchRun.all_rejected?(counts) and not Intel.any_readable?(counts.rejections) do
       fail_run(source, run, :no_record_read, counts)
     else
-      left = remove_left(source, run, counts)
+      changes = remove_left(source, run, live, counts)
       plan(source, failures: 0)
-      update_run(run, Map.merge(counts, %{status: :ok, left: left}))
+      update_run(run, counts |> Map.merge(changes) |> Map.put(:status, :ok))
     end
   end
 
-  defp finish_run(source, run, {:error, reason}), do: fail_run(source, run, reason, %{})
+  defp finish_run(source, run, _live, {:error, reason}), do: fail_run(source, run, reason, %{})
 
-  # A value has left when two full reads in a row didn't have it. A read that stored nothing, or that
-  # began before the feed changed, is not a full one. It runs before the run is marked `ok`, so a
-  # crash halfway leaves the rest to the next full read.
-  defp remove_left(source, run, counts) do
-    whole? =
-      counts.new + counts.updated + counts.unchanged > 0 and
-        Repo.exists?(
-          from s in Source,
-            where: s.id == ^source.id and s.feed_version == ^source.feed_version and s.whole_list
-        )
+  # A value has left when two full reads in a row didn't have it. A read that stored nothing, that
+  # began before the feed changed, or that lost most values, is not a full one. This runs before the
+  # run is marked `ok`, so a crash halfway leaves the rest to the next full read.
+  defp remove_left(source, run, live, counts) do
+    previous = previous_full_read(source)
 
-    if whole?, do: Intel.expire_left(source, previous_full_read(source), run.started_at)
+    with true <- counts.new + counts.updated + counts.unchanged > 0,
+         true <- still_whole?(source),
+         :enough <- compare(source, run, live, previous) do
+      %{left: Intel.expire_left(source, previous && previous.started_at, run.started_at)}
+    else
+      false -> %{}
+      {:shrunk, read} -> %{shrunk_from: live, shrunk_to: read}
+    end
+  end
+
+  defp still_whole?(source) do
+    Repo.exists?(
+      from s in Source,
+        where: s.id == ^source.id and s.feed_version == ^source.feed_version and s.whole_list
+    )
+  end
+
+  defp compare(source, run, live, previous) do
+    read =
+      Repo.aggregate(
+        from(r in SourceReport,
+          where: r.source_id == ^source.id and r.updated_at == ^run.started_at
+        ),
+        :count
+      )
+
+    # After an accepted smaller list, the values that are about to leave still count.
+    expected = (previous && previous.shrunk_to) || live
+    if live >= @min_guarded and read * 2 < expected, do: {:shrunk, read}, else: :enough
   end
 
   defp previous_full_read(source) do
@@ -489,8 +538,7 @@ defmodule Busybody.Sources do
       from r in FetchRun,
         where: r.source_id == ^source.id and not is_nil(r.left),
         order_by: [desc: r.started_at, desc: r.id],
-        limit: 1,
-        select: r.started_at
+        limit: 1
     )
   end
 
