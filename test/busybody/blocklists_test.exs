@@ -344,10 +344,12 @@ defmodule Busybody.BlocklistsTest do
         :ok = Blocklists.put_entries(scope, blocklist, :include, Extractor.extract("9.9.9.9"))
       end
 
+      md5 = &Base.encode16(:crypto.hash(:md5, &1), case: :lower)
+
       assert {digest, ["8.8.8.8"]} = pull.(add)
-      assert digest == Base.encode16(:crypto.hash(:md5, "8.8.8.8"), case: :lower)
+      assert digest == md5.(md5.("8.8.8.8"))
       assert {later, ["8.8.8.8", "9.9.9.9"]} = pull.(fn -> :ok end)
-      assert later == Base.encode16(:crypto.hash(:md5, "8.8.8.8\n9.9.9.9"), case: :lower)
+      assert later == md5.(md5.("8.8.8.8\n9.9.9.9"))
     end
 
     test "a slow client may take longer than a query", %{scope: scope} do
@@ -357,15 +359,13 @@ defmodule Busybody.BlocklistsTest do
       impatient =
         start_supervised!({Repo, name: nil, pool: DBConnection.ConnectionPool, timeout: 100})
 
-      sandbox = Repo.put_dynamic_repo(impatient)
+      pull_from(impatient)
 
       assert Blocklists.reduce_while(blocklist, :txt, DateTime.utc_now(), nil, fn
                {:version, _version}, nil ->
                  Process.sleep(300)
                  {:cont, :finished}
              end) == :finished
-
-      Repo.put_dynamic_repo(sandbox)
     end
 
     test "says which includes are not served, and why", %{scope: scope} do

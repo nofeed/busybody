@@ -41,16 +41,18 @@ defmodule BusybodyWeb.ConnCase do
 
   @doc "Runs `fun` while PostgreSQL can't be reached."
   def without_database(fun) do
-    down =
-      ExUnit.Callbacks.start_supervised!(
-        {Repo,
-         name: nil, port: 1, pool: DBConnection.ConnectionPool, queue_target: 1, queue_interval: 1}
-      )
-
-    sandbox = Repo.put_dynamic_repo(down)
+    sandbox = Repo.put_dynamic_repo(pool_without_connections())
     result = fun.()
     Repo.put_dynamic_repo(sandbox)
     result
+  end
+
+  @doc "Starts a pool that never has a connection to give."
+  def pool_without_connections do
+    ExUnit.Callbacks.start_supervised!(
+      {Repo,
+       name: nil, port: 1, pool: DBConnection.ConnectionPool, queue_target: 1, queue_interval: 1}
+    )
   end
 
   @doc """
