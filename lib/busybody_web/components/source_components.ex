@@ -181,6 +181,10 @@ defmodule BusybodyWeb.SourceComponents do
         The server's default API root is on another host, <span class="font-mono">{excerpt(@root)}</span>.
         Your credentials were not sent there.
       </p>
+      <p id="behind-a-proxy" class="mt-2">
+        If the server is behind a proxy, this may be its internal address. Enter its API root URL
+        above instead, for OpenCTI <span class="font-mono">{"https://<host>/taxii2/root/"}</span>.
+      </p>
       <.use_url url={@root} current={@url} />
     </div>
     """
