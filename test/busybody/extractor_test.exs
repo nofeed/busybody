@@ -29,6 +29,19 @@ defmodule Busybody.ExtractorTest do
     end
   end
 
+  test "a URL keeps its commas, and other values are split at them" do
+    assert extract("http://evil.com/a,b 8.8.8.8,evil.com") == [
+             %{type: :url, value: "http://evil.com/a,b", raw: "http://evil.com/a,b"},
+             %{type: :ipv4, value: "8.8.8.8", raw: "8.8.8.8"},
+             %{type: :domain, value: "evil.com", raw: "evil.com"}
+           ]
+  end
+
+  test "keeps a network written as one of its hosts beside the network itself" do
+    assert [%{value: "1.2.3.0/24", tags: []}, %{value: "1.2.3.0/24", tags: [:host_bits]}] =
+             Extractor.extract("1.2.3.0/24 1.2.3.4/24 1.2.3.0/24")
+  end
+
   test "finds nothing in empty text" do
     assert extract(" \n,") == []
   end

@@ -325,7 +325,7 @@ defmodule Busybody.Generators do
     end
   end
 
-  # Spellings that both defang 0.2.1 (its README) and `Busybody.Extractor.Simple` undo.
+  # Spellings that defang undoes.
   @spellings %{
     "." => ["[.]", "(.)", "{.}", "[dot]", "(dot)"],
     "@" => ["[@]", "(@)", "[at]", "(at)"],
@@ -357,7 +357,8 @@ defmodule Busybody.Generators do
   defp spell(part), do: constant(part)
 
   @noise ["the", "and", "über", "日本語", "—", "!", ";", "(", "…", "→", "🙂", "ok?"]
-  @separators [" ", "\n", "\t", ",", ", ", "\r\n", "  "]
+  # Without a bare comma, which can be part of the URL before it.
+  @separators [" ", "\n", "\t", ", ", "\r\n", "  "]
 
   @doc """
   A paste of the raw texts, some defanged, between noise words, punctuation and Unicode, all
