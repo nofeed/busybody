@@ -8,6 +8,7 @@ defmodule Busybody.BlocklistsTest do
 
   alias Busybody.{Allowlist, Blocklists, Extractor, Intel, Sources}
   alias Busybody.Audit.Event
+  alias Busybody.Blocklists.Pull
   alias Busybody.Intel.Observable
 
   @now ~U[2026-12-20 12:00:00.000000Z]
@@ -478,6 +479,50 @@ defmodule Busybody.BlocklistsTest do
 
       assert [%{actor: actor} | _] = Repo.all(Event)
       assert actor == scope.user.email
+    end
+  end
+
+  describe "prune_pulls/1" do
+    defp pull(blocklist, client, days_ago),
+      do:
+        Blocklists.record_pull(blocklist, client, "8.8.4.4", DateTime.add(@now, -days_ago, :day))
+
+    defp clients(scope, blocklist),
+      do: Enum.map(Blocklists.get!(scope, "#{blocklist.id}").pulls, & &1.user_agent)
+
+    test "deletes pulls older than 90 days, but never the latest of a list", %{scope: scope} do
+      {busy, _token} = blocklist_fixture(scope)
+      {quiet, _token} = blocklist_fixture(scope)
+      for days <- [1, 89, 91], do: pull(busy, "busy #{days}", days)
+      for days <- [100, 101], do: pull(quiet, "quiet #{days}", days)
+
+      assert Blocklists.prune_pulls(@now) == 2
+      assert clients(scope, busy) == ["busy 1", "busy 89"]
+      assert clients(scope, quiet) == ["quiet 100"]
+    end
+
+    test "keeps the newest 1,000 of each list, and a page loads no more", %{scope: scope} do
+      {busy, _token} = blocklist_fixture(scope)
+      {quiet, _token} = blocklist_fixture(scope)
+
+      rows =
+        for n <- 1..1002 do
+          %{
+            blocklist_id: busy.id,
+            user_agent: "client #{n}",
+            ip: "8.8.4.4",
+            pulled_at: DateTime.add(@now, -n, :second)
+          }
+        end
+
+      Repo.insert_all(Pull, rows)
+      pull(quiet, "quiet", 1)
+      newest = for n <- 1..1000, do: "client #{n}"
+
+      assert clients(scope, busy) == newest
+      assert Blocklists.prune_pulls(@now) == 2
+      assert clients(scope, busy) == newest
+      assert clients(scope, quiet) == ["quiet"]
     end
   end
 
