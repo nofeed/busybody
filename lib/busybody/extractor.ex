@@ -5,6 +5,29 @@ defmodule Busybody.Extractor do
   """
 
   alias Busybody.Intel.Normalise
+  alias Busybody.PrivateTask
+
+  @max_bytes 1_000_000
+
+  @doc "How long a page lets the reading of a text take, in milliseconds."
+  @spec timeout() :: timeout()
+  def timeout, do: to_timeout(second: 5)
+
+  @doc "Refuses a text that is too long to read."
+  @spec check_size(String.t()) :: :ok | {:error, :too_long}
+  def check_size(text), do: if(byte_size(text) > @max_bytes, do: {:error, :too_long}, else: :ok)
+
+  @doc """
+  Reads a list as `extract/1` does, or gives up after `timeout` milliseconds.
+
+  The text may be private, so a crash is logged without it.
+  """
+  @spec extract(String.t(), timeout()) ::
+          {:ok, [Defang.Match.t()]} | {:error, :too_long | :timeout | :crashed}
+  def extract(text, timeout) do
+    with :ok <- check_size(text),
+         do: PrivateTask.run("Reading a list of values", timeout, fn -> extract(text) end)
+  end
 
   @doc """
   Returns each indicator in the text once, in the order they appear. A network written as one of

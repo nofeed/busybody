@@ -6,7 +6,7 @@ defmodule BusybodyWeb.AllowlistLive do
   import BusybodyWeb.BlocklistComponents, only: [refusal_text: 1]
   import BusybodyWeb.IndicatorComponents
 
-  alias Busybody.Accounts.Scope
+  alias Busybody.Accounts.{Scope, User}
   alias Busybody.{Allowlist, Extractor}
 
   @impl true
@@ -103,16 +103,23 @@ defmodule BusybodyWeb.AllowlistLive do
   end
 
   @impl true
-  def handle_event("add", %{"entry" => %{"text" => text, "name" => name}}, socket) do
-    case {Extractor.extract(text), String.trim(name)} do
-      {[], _name} ->
+  def handle_event(
+        "add",
+        %{"entry" => %{"text" => text, "name" => name}},
+        %{assigns: %{current_scope: %Scope{user: %User{role: :admin}} = scope}} = socket
+      ) do
+    case {Extractor.extract(text, Extractor.timeout()), String.trim(name)} do
+      {{:error, reason}, _name} ->
+        {:noreply, put_flash(socket, :error, refusal_text(reason))}
+
+      {{:ok, []}, _name} ->
         {:noreply, put_flash(socket, :error, "No indicator found in this text.")}
 
-      {_matches, ""} ->
+      {{:ok, _matches}, ""} ->
         {:noreply, put_flash(socket, :error, "Give it a name, so others know why it is here.")}
 
-      {matches, name} ->
-        case Allowlist.add(socket.assigns.current_scope, matches, name) do
+      {{:ok, matches}, name} ->
+        case Allowlist.add(scope, matches, name) do
           :ok ->
             {:noreply, socket |> clear_flash() |> load()}
 

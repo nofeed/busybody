@@ -20,6 +20,19 @@ defmodule Busybody.PrivateTask do
       {:error, :crashed}
   end
 
+  @doc "Runs `work` as `run/2` does, in a task that is stopped after `timeout` milliseconds."
+  @spec run(String.t(), timeout(), (-> result)) ::
+          {:ok, result} | {:error, :timeout | :crashed}
+        when result: term()
+  def run(name, timeout, work) do
+    task = Task.async(fn -> run(name, work) end)
+
+    case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      nil -> {:error, :timeout}
+    end
+  end
+
   @doc """
   Runs the `work` of a job. A crash is logged as in `run/2`, and is an error that Oban can store: it
   would keep the message of an exception. When Oban itself stops the job, it still ends at once.

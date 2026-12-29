@@ -62,6 +62,10 @@ defmodule BusybodyWeb.BlocklistComponents do
     "#{pasted} is one host in #{network}. Enter #{host} or #{network}."
   end
 
+  def refusal_text(:too_long), do: "Too much text at once. Paste fewer values."
+  def refusal_text(:timeout), do: "This text took too long to read. Paste a smaller part."
+  def refusal_text(:crashed), do: "Something went wrong, and this text could not be read."
+
   attr :of, :any, required: true, doc: "an entry of a blocklist, or of the allowlist"
   attr :target, :string, default: nil
 
