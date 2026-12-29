@@ -51,8 +51,8 @@ defmodule Busybody.Sources.Source do
   Changes a source from the Sources page. `params` holds its name, interval and confidence,
   whether a list is whole, and the connector's settings and secrets under their keys in `config_schema/0`.
 
-  Secrets are write-only: an empty one keeps the stored value. A URL on another host drops the
-  stored secrets, so a key is never sent to a server it was not entered for.
+  Secrets are write-only: an empty one keeps the stored value. A URL on another host or port drops
+  the stored secrets, so a key is never sent to a server it was not entered for.
 
   A plain http URL needs the connector's `allow_http` setting, which no source with a secret may
   have.
@@ -118,7 +118,7 @@ defmodule Busybody.Sources.Source do
     do: config["allow_http"] == true and secrets != nil
 
   defp put_secrets(changeset, source, new) do
-    moved? = host(get_field(changeset, :config)["url"]) != host(source.config["url"])
+    moved? = not same_server?(get_field(changeset, :config)["url"], source.config["url"])
 
     cond do
       moved? -> put_change(changeset, :secrets, if(new == %{}, do: nil, else: new))
@@ -127,7 +127,13 @@ defmodule Busybody.Sources.Source do
     end
   end
 
-  @doc "The host of a URL, in lower case. Secrets stay with it."
+  @doc "Whether two URLs have the same host and port. Secrets stay with them."
+  @spec same_server?(String.t() | nil, String.t() | nil) :: boolean()
+  def same_server?(a, b), do: server(a) == server(b)
+
+  defp server(url), do: {host(url), url && URI.parse(url).port}
+
+  @doc "The host of a URL, in lower case."
   @spec host(String.t() | nil) :: String.t() | nil
   def host(nil), do: nil
 

@@ -46,13 +46,16 @@ defmodule Busybody.Sources.SourceTest do
              }
     end
 
-    test "a URL on another host drops the stored secrets" do
+    test "a URL on another host or port drops the stored secrets" do
       source = taxii()
       other = form(source, %{"url" => "https://elsewhere.example/api1/"})
       assert secrets(Source.changeset(source, other)) == nil
 
       assert secrets(Source.changeset(source, Map.put(other, "secret", "new"))) ==
                %{"secret" => "new"}
+
+      other_port = form(source, %{"url" => "https://taxii.example:8443/api1/"})
+      assert secrets(Source.changeset(source, other_port)) == nil
 
       # The same host, another path or another case, is the same server.
       same = form(source, %{"url" => "https://TAXII.example/api2/"})

@@ -101,6 +101,14 @@ defmodule BusybodyWeb.UserLive.TwoStepTest do
     assert has_element?(lv, ~s(#two-step a[href="/users/two-step/setup"]))
   end
 
+  test "setting it up needs a recent sign-in", %{conn: conn} do
+    long_ago = DateTime.add(DateTime.utc_now(:second), -11, :minute)
+    analyst = user_fixture(%{role: :analyst})
+    conn = log_in_user(conn, analyst, token_authenticated_at: long_ago)
+
+    assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(conn, ~p"/users/two-step/setup")
+  end
+
   test "an admin resets it for another user", %{conn: conn} do
     other = user_fixture()
     {:ok, lv, _html} = conn |> log_in_user(user_fixture()) |> live(~p"/users")

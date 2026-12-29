@@ -2,6 +2,7 @@ defmodule Busybody.AccountsTest do
   use Busybody.DataCase
 
   alias Busybody.Accounts
+  alias Busybody.Audit.Event
 
   import Busybody.AccountsFixtures
   alias Busybody.Accounts.{User, UserToken}
@@ -152,6 +153,11 @@ defmodule Busybody.AccountsTest do
       assert changed_user.email != user.email
       assert changed_user.email == email
       refute Repo.get_by(UserToken, user_id: user.id)
+
+      assert %{actor: actor, subject: ^email, details: %{"from" => actor}} =
+               Repo.get_by!(Event, action: "user.change_email")
+
+      assert actor == user.email
     end
 
     test "does not update email with invalid token", %{user: user} do
@@ -239,6 +245,7 @@ defmodule Busybody.AccountsTest do
       assert expired_tokens == []
       assert is_nil(user.password)
       assert Accounts.get_user_by_email_and_password(user.email, "new valid password")
+      assert Repo.get_by!(Event, action: "user.change_password").subject == user.email
     end
 
     test "deletes all tokens for the given user", %{user: user} do

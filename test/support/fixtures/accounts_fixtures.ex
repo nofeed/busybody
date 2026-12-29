@@ -68,11 +68,11 @@ defmodule Busybody.AccountsFixtures do
     Scope.for_user(user)
   end
 
+  @doc "Gives the user `valid_user_password/0`, without an audit event."
   def set_password(user) do
-    {:ok, {user, _expired_tokens}} =
-      Accounts.update_user_password(user, %{password: valid_user_password()})
-
     user
+    |> Accounts.User.password_changeset(%{password: valid_user_password()})
+    |> Busybody.Repo.update!()
   end
 
   def extract_user_token(fun) do

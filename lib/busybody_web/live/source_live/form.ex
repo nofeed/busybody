@@ -80,7 +80,7 @@ defmodule BusybodyWeb.SourceLive.Form do
       label={"#{@field.label} (#{if @set?, do: "set", else: "not set"})"}
     />
     <p id={"#{@field.key}-hint"} class="-mt-2 mb-3 text-sm text-gray-600">
-      Leave it empty to keep the stored one. A URL on another host clears it.
+      Leave it empty to keep the stored one. A URL on another host or port clears it.
     </p>
     """
   end
@@ -187,7 +187,7 @@ defmodule BusybodyWeb.SourceLive.Form do
 
   defp save(scope, %Source{id: id}, params), do: Sources.update(scope, id, params)
 
-  # The form as it is now, with its secrets, unsaved. A URL on another host has none stored.
+  # The form as it is now, with its secrets, unsaved. A URL on another host or port has none stored.
   defp test(socket) do
     source =
       socket.assigns.source
