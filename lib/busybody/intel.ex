@@ -241,7 +241,8 @@ defmodule Busybody.Intel do
         )
         |> Score.compute(now)
 
-      {%{observable | score: score, verdict: verdict}, reasons}
+      tlp = marking(observable, observable.source_reports, now)
+      {%{observable | score: score, verdict: verdict, tlp: tlp}, reasons}
     end
   end
 
@@ -513,7 +514,7 @@ defmodule Busybody.Intel do
   defp store(_source, [], _now), do: []
 
   defp store(source, entries, now) do
-    ids = lock_observables(entries, now)
+    ids = lock_observables(source, entries, now)
 
     previous =
       Repo.all(
@@ -614,11 +615,11 @@ defmodule Busybody.Intel do
   end
 
   # Touching existing rows locks them, and returns their ids along with the new ones.
-  defp lock_observables(entries, now) do
+  defp lock_observables(source, entries, now) do
     rows =
       for {{type, value}, entry} <- entries do
         %{type: type, value: value, ip: ip(type, value), tags: entry.tags, stix_id: entry.stix_id}
-        |> Map.merge(%{inserted_at: now, updated_at: now})
+        |> Map.merge(%{tlp: tlp(source, entry), inserted_at: now, updated_at: now})
       end
 
     {_count, observables} =
@@ -646,7 +647,7 @@ defmodule Busybody.Intel do
       observable_id: observable_id,
       source_id: source.id,
       confidence: Map.get(entry, :confidence, source.confidence),
-      tlp: Map.get(entry, :tlp, source.tlp),
+      tlp: tlp(source, entry),
       labels: Map.get(entry, :labels, []),
       description: entry |> Map.get(:description) |> shorten(),
       raw: entry.raw,
@@ -662,6 +663,8 @@ defmodule Busybody.Intel do
       updated_at: now
     }
   end
+
+  defp tlp(source, entry), do: Map.get(entry, :tlp, source.tlp)
 
   defp shorten(nil), do: nil
   defp shorten(text), do: String.slice(text, 0, @max_description)
@@ -732,6 +735,14 @@ defmodule Busybody.Intel do
     )
   end
 
+  # The strictest of the live reports. When all have expired, the last one stays.
+  defp marking(observable, reports, now) do
+    case Enum.filter(reports, &DateTime.after?(&1.expires_at, now)) do
+      [] -> observable.tlp
+      live -> live |> Enum.map(& &1.tlp) |> TLP.strictest()
+    end
+  end
+
   defp scored(%Observable{} = observable, reports, now) do
     {score, verdict, _reasons} = Score.compute(reports, now)
 
@@ -742,7 +753,7 @@ defmodule Busybody.Intel do
       ip: observable.ip,
       score: score,
       verdict: verdict,
-      tlp: reports |> Enum.map(& &1.tlp) |> TLP.strictest(),
+      tlp: marking(observable, reports, now),
       first_seen: reports |> Enum.map(& &1.first_seen) |> Enum.min(DateTime),
       last_seen: reports |> Enum.map(& &1.last_seen) |> latest(),
       expires_at: reports |> Enum.map(& &1.expires_at) |> latest(),
