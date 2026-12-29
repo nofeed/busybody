@@ -21,6 +21,16 @@ defmodule Busybody.Intel do
   @not_public "of an address that is not public"
   @too_large "of a network too large for this source"
 
+  # A withdrawn source's reports count as expired from then on. LEAST ignores a NULL.
+  defmacrop counts_until(report, source) do
+    quote do
+      type(
+        fragment("LEAST(?, ?)", unquote(report).expires_at, unquote(source).withdrawn_at),
+        :utc_datetime_usec
+      )
+    end
+  end
+
   @typedoc """
   One entry of a feed. What it leaves out comes from the source. Hashes of one file share a
   `sample`, and must follow each other: they are linked, and scored together.
@@ -204,11 +214,15 @@ defmodule Busybody.Intel do
   @spec assess([Observable.t()], DateTime.t()) :: [{Observable.t(), [Score.reason()]}]
   def assess(observables, now) do
     # Not the whole source, which has its password.
-    sources = from s in Source, select: struct(s, [:id, :name, :provider, :connector, :config])
+    sources =
+      from s in Source,
+        select: struct(s, [:id, :name, :provider, :connector, :config, :withdrawn_at])
 
     reports =
       from r in SourceReport,
+        join: s in assoc(r, :source),
         select: struct(r, ^(SourceReport.__schema__(:fields) -- [:raw])),
+        select_merge: %{expires_at: counts_until(r, s)},
         order_by: [desc: r.confidence, asc: r.source_id],
         preload: [source: ^sources]
 
@@ -340,15 +354,29 @@ defmodule Busybody.Intel do
 
   @doc "Scores every observable again, because reports lose weight as they age."
   @spec rescore(DateTime.t()) :: :ok
-  def rescore(now), do: rescore(0, now)
+  def rescore(now) do
+    observables =
+      from o in Observable, where: o.expires_at > ^now or o.score > 0, select: %{id: o.id}
 
-  defp rescore(last_id, now) do
+    rescore(observables, 0, now)
+  end
+
+  @doc "Scores again every observable that the source reported, also those that count nothing."
+  @spec rescore_source(integer(), DateTime.t()) :: :ok
+  def rescore_source(source_id, now) do
+    observables =
+      from r in SourceReport, where: r.source_id == ^source_id, select: %{id: r.observable_id}
+
+    rescore(observables, 0, now)
+  end
+
+  defp rescore(observables, last_id, now) do
     {:ok, ids} =
       scoring(fn ->
         ids =
           Repo.all(
-            from o in Observable,
-              where: o.id > ^last_id and (o.expires_at > ^now or o.score > 0),
+            from o in subquery(observables),
+              where: o.id > ^last_id,
               order_by: o.id,
               limit: @batch_size,
               select: o.id
@@ -358,7 +386,7 @@ defmodule Busybody.Intel do
         {:ok, ids}
       end)
 
-    if ids == [], do: :ok, else: ids |> List.last() |> rescore(now)
+    if ids == [], do: :ok, else: rescore(observables, List.last(ids), now)
   end
 
   # Scoring a hash also writes its siblings, which another batch may hold: two transactions that
@@ -714,7 +742,7 @@ defmodule Busybody.Intel do
              tlp: r.tlp,
              first_seen: r.first_seen,
              last_seen: r.last_seen,
-             expires_at: r.expires_at,
+             expires_at: counts_until(r, s),
              source: s.name,
              provider: s.provider
            }}

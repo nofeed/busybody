@@ -51,7 +51,10 @@ defmodule BusybodyWeb.SourceComponents do
   defp status_kind({:nothing_stored, _rejections}), do: :unknown
   defp status_kind(:empty), do: :suspicious
   defp status_kind({:shrunk, _run}), do: :suspicious
-  defp status_kind(status) when status in [:running, :disabled, :not_run], do: :unknown
+
+  defp status_kind(status) when status in [:running, :disabled, :withdrawn, :not_run],
+    do: :unknown
+
   defp status_kind(_status), do: :malicious
 
   defp status_text(:working), do: "Working"
@@ -70,6 +73,7 @@ defmodule BusybodyWeb.SourceComponents do
 
   defp status_text(:running), do: "Running"
   defp status_text(:disabled), do: "Disabled"
+  defp status_text(:withdrawn), do: "Withdrawn"
   defp status_text(:not_run), do: "Not run yet"
   defp status_text(:needs_key), do: "Needs key: no current key reads its secret"
   defp status_text(:needs_auth_key), do: "Needs an Auth-Key"

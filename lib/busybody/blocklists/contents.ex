@@ -35,8 +35,8 @@ defmodule Busybody.Blocklists.Contents do
     # One report is enough, and it must name the value alone, allow sharing it and have the label. A
     # stricter or a partial one from another source takes nothing off, and adds no label.
     allowing =
-      from(r in SourceReport,
-        where: r.observable_id == parent_as(:item).id and r.expires_at > ^now and not r.partial,
+      from(r in SourceReport.live(now),
+        where: r.observable_id == parent_as(:item).id and not r.partial,
         where: r.tlp in ^TLP.up_to(blocklist.max_tlp)
       )
       |> with_labels(blocklist.labels)

@@ -5,7 +5,7 @@ defmodule Busybody.Sources do
 
   alias Busybody.Accounts.{Scope, User}
   alias Busybody.{Audit, Intel, PrivateTask, Repo, Storable}
-  alias Busybody.Intel.SourceReport
+  alias Busybody.Intel.{RescoreSourceWorker, SourceReport}
   alias Busybody.Sources.{Connector, FetchRun, FetchWorker, RefusedError, Source, TooLargeError}
   alias Busybody.Sources.Connectors.Taxii
 
@@ -89,6 +89,7 @@ defmodule Busybody.Sources do
   @addable ["taxii", "generic_list"]
 
   @recent_runs 20
+  @max_reason 500
 
   # A source with fewer live values may lose most of them at once.
   @min_guarded 20
@@ -167,7 +168,8 @@ defmodule Busybody.Sources do
   (see `Busybody.EncryptedMap`), so the source needs its key again.
   """
   @type status ::
-          :needs_key
+          :withdrawn
+          | :needs_key
           | :disabled
           | :not_run
           | :running
@@ -182,7 +184,8 @@ defmodule Busybody.Sources do
 
   @doc """
   Every source by name, with its last run, how many values it reports now, and how many new ones its
-  runs found since midnight UTC.
+  runs found since midnight UTC. `recalculating?` is whether scores still follow a withdrawal or
+  its undoing.
   """
   @spec overview(Scope.t(), DateTime.t()) :: [
           %{
@@ -190,7 +193,8 @@ defmodule Busybody.Sources do
             last_run: FetchRun.t() | nil,
             status: status(),
             values: non_neg_integer(),
-            new_today: non_neg_integer()
+            new_today: non_neg_integer(),
+            recalculating?: boolean()
           }
         ]
   def overview(%Scope{user: %User{role: :admin}}, now) do
@@ -211,12 +215,14 @@ defmodule Busybody.Sources do
       |> Map.new()
 
     values =
-      from(r in live_reports(now),
+      from(r in SourceReport.live(now),
         group_by: r.source_id,
         select: {r.source_id, count()}
       )
       |> Repo.all()
       |> Map.new()
+
+    recalculating = recalculating()
 
     for source <- Repo.all(from s in Source, order_by: s.name) do
       run = last_runs[source.id]
@@ -226,13 +232,22 @@ defmodule Busybody.Sources do
         last_run: run,
         status: status(source, run),
         values: Map.get(values, source.id, 0),
-        new_today: Map.get(new_today, source.id, 0)
+        new_today: Map.get(new_today, source.id, 0),
+        recalculating?: source.id in recalculating
       }
     end
   end
 
-  defp live_reports(now), do: from(r in SourceReport, where: r.expires_at > ^now)
+  defp recalculating do
+    Repo.all(
+      from j in Oban.Job,
+        where: j.worker == ^inspect(RescoreSourceWorker),
+        where: j.state in ^Enum.map(Oban.Job.unique_states(:incomplete), &to_string/1),
+        select: type(j.args["source_id"], :integer)
+    )
+  end
 
+  defp status(%Source{withdrawn_at: %DateTime{}}, _run), do: :withdrawn
   defp status(%Source{secrets: secrets}, _run) when secrets == %{}, do: :needs_key
   defp status(%Source{enabled: false}, _run), do: :disabled
   defp status(_source, nil), do: :not_run
@@ -303,15 +318,21 @@ defmodule Busybody.Sources do
     Ecto.StaleEntryError -> {:error, :stale}
   end
 
-  @doc "Turns a source on. One with terms stays off until an admin accepts them."
-  @spec enable(Scope.t(), integer()) :: :ok | {:error, :not_found | :terms_not_accepted}
+  @doc "Turns a source on. One with terms stays off until an admin accepts them, and a withdrawn one."
+  @spec enable(Scope.t(), integer()) ::
+          :ok | {:error, :not_found | :withdrawn | :terms_not_accepted}
   def enable(%Scope{user: %User{role: :admin}} = scope, id) do
     change_source(scope, id, "source.enable", fn source ->
-      if source.terms_accepted_at || Connector.module(source.connector).terms() == nil do
-        Repo.update!(Ecto.Changeset.change(source, enabled: true))
-        {:ok, %{}}
-      else
-        {:error, :terms_not_accepted}
+      cond do
+        source.withdrawn_at ->
+          {:error, :withdrawn}
+
+        source.terms_accepted_at || Connector.module(source.connector).terms() == nil ->
+          Repo.update!(Ecto.Changeset.change(source, enabled: true))
+          {:ok, %{}}
+
+        true ->
+          {:error, :terms_not_accepted}
       end
     end)
   end
@@ -322,6 +343,49 @@ defmodule Busybody.Sources do
       Repo.update!(Ecto.Changeset.change(source, enabled: false))
       {:ok, %{}}
     end)
+  end
+
+  @doc """
+  Turns a source off and takes back everything it reported, until it is restored. Nothing is deleted.
+  Blocklists drop at once what only this source reported. The scores follow in a job.
+  """
+  @spec withdraw(Scope.t(), integer(), reason :: String.t(), DateTime.t()) ::
+          :ok | {:error, :not_found | :changed | :no_reason}
+  def withdraw(%Scope{user: %User{role: :admin}} = scope, id, reason, now) do
+    change_source(scope, id, "source.withdraw", fn source ->
+      reason = String.trim(reason)
+
+      cond do
+        source.withdrawn_at ->
+          {:error, :changed}
+
+        String.length(reason) not in 1..@max_reason or Storable.check(reason) != :ok ->
+          {:error, :no_reason}
+
+        true ->
+          withdrawn(source, now)
+          reports = Repo.aggregate(from(r in SourceReport, where: r.source_id == ^id), :count)
+          {:ok, %{reason: reason, reports: reports}}
+      end
+    end)
+  end
+
+  @doc "Makes everything count again that a withdrawn source reported. It stays off."
+  @spec restore(Scope.t(), integer()) :: :ok | {:error, :not_found | :changed}
+  def restore(%Scope{user: %User{role: :admin}} = scope, id) do
+    change_source(scope, id, "source.restore", fn
+      %Source{withdrawn_at: nil} ->
+        {:error, :changed}
+
+      source ->
+        withdrawn(source, nil)
+        {:ok, %{}}
+    end)
+  end
+
+  defp withdrawn(source, at) do
+    Repo.update!(Ecto.Changeset.change(source, enabled: false, withdrawn_at: at))
+    Oban.insert!(RescoreSourceWorker.new(%{source_id: source.id}))
   end
 
   @doc "Records that an admin accepted the terms of a source, so it can be turned on."
@@ -398,7 +462,9 @@ defmodule Busybody.Sources do
 
     run =
       try do
-        live = now |> live_reports() |> where(source_id: ^source.id) |> Repo.aggregate(:count)
+        live =
+          now |> SourceReport.live() |> where(source_id: ^source.id) |> Repo.aggregate(:count)
+
         finish_run(source, run, live, fetch_and_store(source, connector, now))
       rescue
         error ->

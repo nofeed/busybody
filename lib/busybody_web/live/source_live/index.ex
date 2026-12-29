@@ -68,6 +68,32 @@ defmodule BusybodyWeb.SourceLive.Index do
         </div>
       </.question>
 
+      <.question
+        :if={@withdraw}
+        id="withdraw"
+        title={"Withdraw everything #{@withdraw.name} reported?"}
+      >
+        <p class="mt-1 text-gray-700">
+          The source is turned off, and nothing it ever reported counts any more: not in scores, not in
+          searches and not on blocklists. Values that another source reports, or that somebody added to
+          a blocklist, stay. "Restore" brings everything back.
+        </p>
+        <.form for={@withdraw_form} id="withdraw-form" phx-submit="withdraw" class="mt-4">
+          <.input
+            field={@withdraw_form[:reason]}
+            label="Why? This goes in the audit log."
+            maxlength="500"
+            required
+          />
+          <div class="mt-4 flex gap-3">
+            <.button id="confirm-withdraw" variant="primary" phx-disable-with="Withdrawing…">
+              Withdraw
+            </.button>
+            <.button id="cancel-withdraw" type="button" phx-click="cancel_withdraw">Cancel</.button>
+          </div>
+        </.form>
+      </.question>
+
       <.table id="sources" rows={@streams.sources}>
         <:col :let={row} label="Source">
           <.link
@@ -92,6 +118,13 @@ defmodule BusybodyWeb.SourceLive.Index do
         <:col :let={row} label="New today (UTC)">{row.new_today}</:col>
         <:col :let={row} label="Status">
           <.status id={"status-#{row.source.id}"} status={row.status} />
+          <p
+            :if={row.recalculating?}
+            id={"recalculating-#{row.source.id}"}
+            class="text-sm text-gray-600"
+          >
+            Recalculating scores
+          </p>
           <.button
             :if={match?({:shrunk, _run}, row.status)}
             id={"shrunk-#{row.source.id}"}
@@ -102,7 +135,7 @@ defmodule BusybodyWeb.SourceLive.Index do
           </.button>
         </:col>
         <:col :let={row} label="">
-          <div class="flex justify-end gap-2">
+          <div class="flex min-w-56 flex-wrap justify-end gap-2">
             <.button id={"edit-#{row.source.id}"} navigate={~p"/sources/#{row.source}/edit"}>
               Edit
             </.button>
@@ -125,7 +158,24 @@ defmodule BusybodyWeb.SourceLive.Index do
               Disable
             </.button>
             <.button
-              :if={!row.source.enabled and terms_pending?(row.source)}
+              :if={row.source.withdrawn_at == nil}
+              id={"withdraw-#{row.source.id}"}
+              phx-click="show_withdraw"
+              phx-value-id={row.source.id}
+            >
+              Withdraw…
+            </.button>
+            <.button
+              :if={row.source.withdrawn_at}
+              id={"restore-#{row.source.id}"}
+              phx-click="restore"
+              phx-value-id={row.source.id}
+              phx-disable-with="Restoring…"
+            >
+              Restore
+            </.button>
+            <.button
+              :if={can_enable?(row.source) and terms_pending?(row.source)}
               id={"terms-#{row.source.id}"}
               phx-click="show_terms"
               phx-value-id={row.source.id}
@@ -133,7 +183,7 @@ defmodule BusybodyWeb.SourceLive.Index do
               Accept terms…
             </.button>
             <.button
-              :if={!row.source.enabled and !terms_pending?(row.source)}
+              :if={can_enable?(row.source) and !terms_pending?(row.source)}
               id={"enable-#{row.source.id}"}
               phx-click="enable"
               phx-value-id={row.source.id}
@@ -173,7 +223,8 @@ defmodule BusybodyWeb.SourceLive.Index do
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(page_title: "Sources", terms: nil, shrunk: nil)
+     |> assign(page_title: "Sources", terms: nil, shrunk: nil, withdraw: nil)
+     |> assign(withdraw_form: to_form(%{"reason" => ""}, as: :withdraw))
      |> stream_configure(:sources, dom_id: &"source-#{&1.source.id}")
      |> load()}
   end
@@ -220,6 +271,31 @@ defmodule BusybodyWeb.SourceLive.Index do
     |> done(assign(socket, terms: nil), "Terms accepted. You can now enable the source.")
   end
 
+  def handle_event("show_withdraw", %{"id" => id}, socket) do
+    case Sources.get(String.to_integer(id)) do
+      %Source{} = source -> {:noreply, assign(socket, withdraw: source)}
+      nil -> done({:error, :not_found}, socket, nil)
+    end
+  end
+
+  def handle_event("cancel_withdraw", _params, socket),
+    do: {:noreply, assign(socket, withdraw: nil)}
+
+  def handle_event("withdraw", _params, %{assigns: %{withdraw: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("withdraw", %{"withdraw" => %{"reason" => reason}}, socket) do
+    socket.assigns.current_scope
+    |> Sources.withdraw(socket.assigns.withdraw.id, reason, DateTime.utc_now())
+    |> done(assign(socket, withdraw: nil), "The source is withdrawn.")
+  end
+
+  def handle_event("restore", %{"id" => id}, socket) do
+    socket.assigns.current_scope
+    |> Sources.restore(String.to_integer(id))
+    |> done(socket, "The source is restored. Enable it to read it again.")
+  end
+
   def handle_event("show_shrunk", %{"id" => id}, socket) do
     shrunk =
       Enum.find_value(overview(socket), fn
@@ -262,9 +338,13 @@ defmodule BusybodyWeb.SourceLive.Index do
 
   defp error_text(:not_found), do: "That source is gone."
   defp error_text(:terms_not_accepted), do: "Accept the terms of this source first."
+  defp error_text(:withdrawn), do: "Restore the source first."
+  defp error_text(:no_reason), do: "Not withdrawn: write a reason of at most 500 characters."
   defp error_text(:changed), do: "This source changed since. Look at its new state first."
   defp error_text(:disabled), do: "Enable the source first."
   defp error_text(:already_queued), do: "A fetch of this source is already queued or running."
+
+  defp can_enable?(%Source{} = source), do: !source.enabled and source.withdrawn_at == nil
 
   defp terms_pending?(%Source{} = source),
     do: !source.terms_accepted_at and Connector.module(source.connector).terms() != nil

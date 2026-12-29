@@ -295,6 +295,35 @@ defmodule BusybodyWeb.SourceLiveTest do
       |> assert_has("#run-#{empty.id} p", "The list was empty")
     end
 
+    test "withdraws a source for a reason, and restores it", %{conn: conn} do
+      source = source_fixture(%{name: "Rubbish", enabled: true})
+
+      session =
+        conn
+        |> visit(~p"/sources")
+        |> click_button("#withdraw-#{source.id}", "Withdraw…")
+        |> assert_has("#withdraw", "nothing it ever reported counts any more")
+
+      assert actions() == []
+
+      session =
+        session
+        |> fill_in("Why? This goes in the audit log.", with: "Sent our own addresses")
+        |> click_button("#confirm-withdraw", "Withdraw")
+        |> assert_has("#status-#{source.id}", "Withdrawn")
+        |> assert_has("#recalculating-#{source.id}")
+        |> refute_has("#withdraw")
+        |> refute_has("#enable-#{source.id}")
+        |> refute_has("#withdraw-#{source.id}")
+
+      assert actions() == [{"source.withdraw", "Rubbish"}]
+
+      session
+      |> click_button("#restore-#{source.id}", "Restore")
+      |> assert_has("#status-#{source.id}", "Disabled")
+      |> assert_has("#enable-#{source.id}")
+    end
+
     test "accepts a list that shrank, after a question", %{conn: conn} do
       source = source_fixture(%{name: "Short", enabled: true, whole_list: true})
       run = run(source, %{unchanged: 9, shrunk_from: 40, shrunk_to: 9})
