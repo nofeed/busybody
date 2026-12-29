@@ -4,6 +4,7 @@ defmodule BusybodyWeb.FeedControllerTest do
 
   import Busybody.AccountsFixtures
   import Busybody.BlocklistsFixtures
+  import Busybody.DataCase, only: [pull_from: 1]
   import Busybody.SourcesFixtures
   import ExUnit.CaptureLog
 
@@ -102,12 +103,29 @@ defmodule BusybodyWeb.FeedControllerTest do
     ingest("9.9.9.9")
     response = fetch(conn, blocklist, "txt", token)
     assert response(response, 200) == "8.8.8.8\n9.9.9.9\n"
-    assert get_resp_header(response, "etag") == [~s("#{md5.("8.8.8.8\n9.9.9.9")}")]
+    assert get_resp_header(response, "etag") == [~s("#{md5.(md5.("8.8.8.8\n9.9.9.9"))}")]
 
     {:ok, empty} = Blocklists.update(scope, blocklist, %{types: [:domain]})
     response = fetch(conn, empty, "txt", token)
     assert response(response, 200) == ""
     assert get_resp_header(response, "etag") == [~s("#{md5.("")}")]
+  end
+
+  test "the tag of a long list changes with any of its rows", context do
+    %{conn: conn, scope: scope} = context
+    {blocklist, token} = blocklist_fixture(scope, %{types: [], verdicts: []})
+    values = for a <- 0..9, b <- 0..249, do: %{type: :ipv4, value: "45.1.#{a}.#{b}"}
+    :ok = Blocklists.put_entries(scope, blocklist, :include, values)
+    tag = fn -> conn |> fetch(blocklist, "txt", token) |> get_resp_header("etag") end
+
+    tags =
+      for value <- ["45.1.0.0", "45.1.5.0", "45.1.9.249"] do
+        Repo.query!("DELETE FROM blocklist_entries WHERE value = $1", [value])
+        tag.()
+      end
+
+    assert tag.() == List.last(tags)
+    assert tags == Enum.uniq(tags)
   end
 
   test "remembers who fetched it", %{conn: conn, scope: scope, blocklist: blocklist, token: token} do
@@ -193,6 +211,43 @@ defmodule BusybodyWeb.FeedControllerTest do
       with_log(fn -> without_database(fn -> fetch(conn, blocklist, "txt", token) end) end)
 
     assert log =~ "A blocklist pull raised DBConnection.ConnectionError at Busybody."
+    refute log =~ token
+    assert response(conn, 503) == "Try again later"
+    assert get_resp_header(conn, "retry-after") == ["60"]
+  end
+
+  test "ten slow clients leave /healthz and the pages their connections", context do
+    %{conn: conn, blocklist: blocklist} = context
+    pull_from(Busybody.PullPool)
+    test = self()
+
+    for n <- 1..10 do
+      start_supervised!(
+        {Task,
+         fn ->
+           Blocklists.reduce_while(blocklist, :txt, DateTime.utc_now(), nil, fn _event, nil ->
+             send(test, :reading)
+             Process.sleep(:infinity)
+           end)
+         end},
+        id: n
+      )
+    end
+
+    for _ <- 1..5, do: assert_receive(:reading)
+    refute_receive :reading
+
+    assert conn |> get(~p"/healthz") |> response(200) == "ok"
+    assert conn |> get(~p"/users/log-in") |> html_response(200)
+  end
+
+  test "asks a client to come back when other pulls keep every connection", context do
+    %{conn: conn, blocklist: blocklist, token: token} = context
+    pull_from(pool_without_connections())
+
+    {conn, log} = with_log(fn -> fetch(conn, blocklist, "txt", token) end)
+
+    assert log =~ "A blocklist pull raised DBConnection.ConnectionError at "
     refute log =~ token
     assert response(conn, 503) == "Try again later"
     assert get_resp_header(conn, "retry-after") == ["60"]

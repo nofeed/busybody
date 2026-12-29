@@ -333,6 +333,9 @@ defmodule Busybody.Blocklists do
   the whole list in memory. `fun` gets `{:version, version}` first, then `{:rows, rows}` in
   batches, so the version always describes the rows that follow.
 
+  Raises `DBConnection.ConnectionError` with the reason `:queue_timeout`, before `fun` is called,
+  when other pulls keep every connection for too long.
+
   The version is a digest of the rows, and when one of them last changed. Only the digest tells
   whether the list is still the same: a value that expires leaves no trace in the time.
   """
@@ -351,44 +354,58 @@ defmodule Busybody.Blocklists do
         materialized: true
       )
 
-    {:ok, acc} =
-      Repo.transact(
-        fn ->
-          events =
-            query
-            |> Repo.stream(timeout: @pull_timeout)
-            |> Stream.chunk_every(500)
-            |> Stream.transform(
-              fn -> :first end,
-              &events(blocklist, &1, &2),
-              &last_events(blocklist, &1),
-              fn _state -> :ok end
-            )
+    pool = Repo.put_dynamic_repo(Application.fetch_env!(:busybody, :pull_pool))
 
-          {:ok, Enum.reduce_while(events, acc, fun)}
-        end,
-        timeout: @pull_timeout
-      )
+    try do
+      {:ok, acc} =
+        Repo.transact(
+          fn ->
+            events =
+              query
+              |> Repo.stream(timeout: @pull_timeout)
+              |> Stream.chunk_every(500)
+              |> Stream.transform(
+                fn -> :first end,
+                &events(blocklist, &1, &2),
+                &last_events(blocklist, &1),
+                fn _state -> :ok end
+              )
 
-    acc
+            {:ok, Enum.reduce_while(events, acc, fun)}
+          end,
+          timeout: @pull_timeout
+        )
+
+      acc
+    after
+      Repo.put_dynamic_repo(pool)
+    end
   end
 
   # In one statement, so that the version and the rows come from one snapshot.
   defp rows_and_version(format) do
-    digest =
-      dynamic(
-        [e],
-        fragment(
-          "md5(string_agg(?, E'\\n' ORDER BY ?, ?))",
-          ^line(format),
-          e.type,
-          e.value
-        )
-      )
+    numbered =
+      from e in {"contents", Observable},
+        windows: [listed: [order_by: [e.type, e.value]]],
+        select: %{position: over(row_number(), :listed), updated_at: e.updated_at},
+        select_merge: ^%{line: line(format)}
+
+    # In parts, because PostgreSQL would need 90 MB to join the lines of a long list in one string.
+    parts =
+      from n in subquery(numbered),
+        group_by: fragment("? / 1000", n.position),
+        select: %{
+          part: fragment("? / 1000", n.position),
+          digest: fragment("md5(string_agg(?, E'\\n' ORDER BY ?))", n.line, n.position),
+          changed_at: max(n.updated_at)
+        }
 
     version =
-      from e in {"contents", Observable},
-        select: ^%{digest: digest, changed_at: dynamic([e], max(e.updated_at))}
+      from p in subquery(parts),
+        select: %{
+          digest: fragment("md5(string_agg(?, '' ORDER BY ?))", p.digest, p.part),
+          changed_at: max(p.changed_at)
+        }
 
     from e in {"contents", Observable},
       cross_join: v in subquery(version),

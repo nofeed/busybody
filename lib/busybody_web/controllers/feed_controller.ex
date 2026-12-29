@@ -90,6 +90,12 @@ defmodule BusybodyWeb.FeedController do
       {:version, version}, conn -> start(conn, version, format)
       {:rows, rows}, conn -> send_chunk(conn, Enum.map(rows, &line(format, &1)))
     end)
+  rescue
+    error in DBConnection.ConnectionError ->
+      # Only this one is certain to come before the list has started.
+      if error.reason != :queue_timeout, do: reraise(error, __STACKTRACE__)
+      PrivateTask.log("A blocklist pull", error, __STACKTRACE__)
+      unavailable(conn)
   end
 
   defp start(conn, %{digest: digest, changed_at: changed_at}, format) do
