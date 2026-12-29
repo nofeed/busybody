@@ -32,39 +32,35 @@ defmodule Busybody.Blocklists.Contents do
   end
 
   defp filtered(blocklist, now) do
-    # One report is enough, and it must name the value alone and allow sharing it. A stricter or a
-    # partial one from another source takes nothing off.
+    # One report is enough, and it must name the value alone, allow sharing it and have the label. A
+    # stricter or a partial one from another source takes nothing off, and adds no label.
     allowing =
-      from r in SourceReport,
+      from(r in SourceReport,
         where: r.observable_id == parent_as(:item).id and r.expires_at > ^now and not r.partial,
         where: r.tlp in ^TLP.up_to(blocklist.max_tlp)
+      )
+      |> with_labels(blocklist.labels)
 
-    from(o in Observable,
+    from o in Observable,
       as: :item,
       where: o.expires_at > ^now and o.score >= ^blocklist.min_score and o.tags == ^[],
       where: exists(allowing),
       where: o.type in ^blocklist.types and o.verdict in ^blocklist.verdicts,
       select: map(o, [:type, :value, :score, :last_seen, :expires_at, :updated_at])
-    )
-    |> with_labels(blocklist.labels, now)
   end
 
-  defp with_labels(query, [], _now), do: query
+  defp with_labels(reports, []), do: reports
 
-  defp with_labels(query, labels, now) do
+  defp with_labels(reports, labels) do
     labels = Enum.map(labels, &String.downcase/1)
 
-    reports =
-      from r in SourceReport,
-        where: r.observable_id == parent_as(:item).id and r.expires_at > ^now,
-        where:
-          fragment(
-            "EXISTS (SELECT 1 FROM unnest(?) AS label WHERE lower(label) = ANY(?))",
-            r.labels,
-            type(^labels, {:array, :string})
-          )
-
-    from q in query, where: exists(reports)
+    from r in reports,
+      where:
+        fragment(
+          "EXISTS (SELECT 1 FROM unnest(?) AS label WHERE lower(label) = ANY(?))",
+          r.labels,
+          type(^labels, {:array, :string})
+        )
   end
 
   defp included(blocklist) do
