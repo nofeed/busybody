@@ -531,6 +531,7 @@ defmodule BusybodyWeb.SourceLiveTest do
         "#connection-test",
         "default API root is on another host, https://b.example/api1/"
       )
+      |> assert_has("#behind-a-proxy", "https://<host>/taxii2/root/")
       |> assert_has("#connection-test", "Your credentials were not sent there.")
       |> fill_in("API root or discovery URL", with: "https://taxii.example/nothing/")
       |> click_button("Test connection")
