@@ -12,6 +12,7 @@ defmodule BusybodyWeb.IndicatorLive do
   alias Busybody.{Allowlist, Blocklists, Intel}
 
   @chart_days 60
+  @max_record 100_000
 
   @impl true
   def render(assigns) do
@@ -31,6 +32,12 @@ defmodule BusybodyWeb.IndicatorLive do
             <p class="mt-1 text-gray-600">
               {type_label(@observable.type)} · <.copy_value of={@observable} />
             </p>
+            <div :if={@siblings != []} id="same-file" class="mt-3 text-sm">
+              <h2 class="text-gray-600">Other hashes of the same file</h2>
+              <p :for={sibling <- @siblings}>
+                {type_label(sibling.type)} <.indicator_link of={sibling} />
+              </p>
+            </div>
           </div>
           <div class="flex flex-wrap items-start gap-3">
             <.button
@@ -212,13 +219,22 @@ defmodule BusybodyWeb.IndicatorLive do
       <.table id="source-reports" rows={@observable.source_reports} row_id={&"report-#{&1.id}"}>
         <:col :let={report} label="Source">
           <span class="font-semibold">{report.source.name}</span>
-          <p class="text-sm text-gray-600">{report.source |> about() |> sentence()}</p>
+          <p class="min-w-36 text-sm text-gray-600">{report.source |> about() |> sentence()}</p>
         </:col>
         <:col :let={report} label="Says">
           {report |> says() |> excerpt()}
           <p :if={report.partial} id={"report-#{report.id}-partial"} class="text-sm text-gray-600">
             Only together with another condition, so never blocked on this report alone
           </p>
+          <button
+            id={"show-record-#{report.id}"}
+            type="button"
+            phx-click="show_record"
+            phx-value-id={report.id}
+            class="block cursor-pointer whitespace-nowrap text-sm text-blue-700 hover:underline"
+          >
+            Show record
+          </button>
         </:col>
         <:col :let={report} label="Confidence">{report.confidence}</:col>
         <:col :let={report} label="Marking">{tlp_label(report.tlp)}</:col>
@@ -233,6 +249,23 @@ defmodule BusybodyWeb.IndicatorLive do
           <.local_time id={"report-#{report.id}-expires"} at={report.expires_at} format="exact" />
         </:col>
       </.table>
+
+      <section
+        :if={@record}
+        id="record"
+        phx-mounted={JS.focus()}
+        tabindex="-1"
+        class="mt-6 rounded-xl border border-gray-200 bg-white p-5"
+      >
+        <div class="flex items-center justify-between gap-3">
+          <h2 class="text-lg font-semibold">What {@record.source} sent</h2>
+          <.button id="hide-record" phx-click="hide_record">Close</.button>
+        </div>
+        <p :if={@record.cut?} class="mt-1 text-gray-600">
+          Only the first {@max_record} characters: the record is longer.
+        </p>
+        <pre class="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-all font-mono text-sm">{@record.text}</pre>
+      </section>
     </Layouts.app>
     """
   end
@@ -251,22 +284,34 @@ defmodule BusybodyWeb.IndicatorLive do
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
-    now = DateTime.utc_now()
-    [{observable, reasons}] = Intel.assess([Intel.get_observable!(id)], now)
+    case Intel.get_observable(id) do
+      nil ->
+        {:ok, socket |> put_flash(:error, "That indicator is gone.") |> push_navigate(to: ~p"/")}
 
-    {:ok,
-     socket
-     |> assign(
-       page_title: display_value(observable),
-       observable: observable,
-       reasons: reasons,
-       why: why(observable, reasons, now),
-       days: Intel.reports_per_day(observable, DateTime.to_date(now), @chart_days),
-       add_form: to_form(%{}, as: "add"),
-       new_form: to_form(%{"name" => "Blocked by hand"}, as: "new"),
-       made: nil
-     )
-     |> load_decisions()}
+      observable ->
+        {:ok, load(socket, observable)}
+    end
+  end
+
+  defp load(socket, observable) do
+    now = DateTime.utc_now()
+    [{observable, reasons}] = Intel.assess([observable], now)
+
+    socket
+    |> assign(
+      page_title: display_value(observable),
+      observable: observable,
+      reasons: reasons,
+      why: why(observable, reasons, now),
+      days: Intel.reports_per_day(observable, DateTime.to_date(now), @chart_days),
+      add_form: to_form(%{}, as: "add"),
+      new_form: to_form(%{"name" => "Blocked by hand"}, as: "new"),
+      made: nil,
+      siblings: Intel.siblings(observable),
+      record: nil,
+      max_record: @max_record
+    )
+    |> load_decisions()
   end
 
   defp load_decisions(socket) do
@@ -289,6 +334,13 @@ defmodule BusybodyWeb.IndicatorLive do
   end
 
   @impl true
+  def handle_event("show_record", %{"id" => id}, socket) do
+    report = Enum.find(socket.assigns.observable.source_reports, &(to_string(&1.id) == id))
+    {:noreply, assign(socket, record: report && record(report))}
+  end
+
+  def handle_event("hide_record", _params, socket), do: {:noreply, assign(socket, record: nil)}
+
   def handle_event("ask_false_positive", _params, socket) do
     %{current_scope: scope, observable: observable} = socket.assigns
     now = DateTime.utc_now()
@@ -352,6 +404,20 @@ defmodule BusybodyWeb.IndicatorLive do
         {:noreply, socket |> put_flash(:error, refusal_text(refusal)) |> load_decisions()}
     end
   end
+
+  # A feed can name live malware anywhere in its record, so the whole text is defanged.
+  defp record(report) do
+    text = report |> Intel.record() |> :json.format(&json/3) |> IO.iodata_to_binary()
+
+    %{
+      source: report.source.name,
+      text: text |> String.slice(0, @max_record) |> Defang.defang(),
+      cut?: String.length(text) > @max_record
+    }
+  end
+
+  defp json(nil, _encode, _state), do: "null"
+  defp json(value, encode, state), do: :json.format_value(value, encode, state)
 
   # The first reason names the surest source.
   defp why(observable, [], _now), do: "No source reports this #{noun(observable.type)} now."

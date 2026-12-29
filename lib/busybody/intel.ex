@@ -161,12 +161,37 @@ defmodule Busybody.Intel do
     )
   end
 
-  @doc "Raises `Ecto.NoResultsError` when there is none."
-  @spec get_observable!(String.t()) :: Observable.t()
-  def get_observable!(id) do
-    if Ecto.Type.cast!(:id, id) > @max_id,
-      do: raise(Ecto.NoResultsError, queryable: Observable),
-      else: Repo.get!(Observable, id)
+  @doc "Nil when there is none, also for an id that is not a number."
+  @spec get_observable(String.t()) :: Observable.t() | nil
+  def get_observable(id) do
+    case Ecto.Type.cast(:id, id) do
+      {:ok, id} when id <= @max_id -> Repo.get(Observable, id)
+      _other -> nil
+    end
+  end
+
+  @doc "The other known hashes of the same file."
+  @spec siblings(Observable.t()) :: [Observable.t()]
+  def siblings(%Observable{id: id}) do
+    Repo.all(
+      from o in Observable,
+        join: l in "observable_links",
+        on: l.linked_id == o.id,
+        where: l.observable_id == ^id,
+        order_by: o.type
+    )
+  end
+
+  @doc "What the source sent: the record of the report, or the latest version of its STIX object."
+  @spec record(SourceReport.t()) :: map() | nil
+  def record(%SourceReport{id: id}) do
+    Repo.one(
+      from r in SourceReport,
+        left_join: o in SourceObject,
+        on: o.source_id == r.source_id and o.stix_id == fragment("?->>'id'", r.raw),
+        where: r.id == ^id,
+        select: type(coalesce(o.raw, r.raw), :map)
+    )
   end
 
   @doc """

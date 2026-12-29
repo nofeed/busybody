@@ -1,9 +1,7 @@
 defmodule BusybodyWeb.IndicatorComponents do
   @moduledoc "How types, verdicts, markings and reasons are shown."
 
-  use Phoenix.Component
-
-  import BusybodyWeb.CoreComponents
+  use BusybodyWeb, :html
 
   alias Busybody.Intel.{Normalise, Observable}
 
@@ -52,6 +50,26 @@ defmodule BusybodyWeb.IndicatorComponents do
       data-copy={@of.value}
       class="cursor-pointer text-sm text-blue-700 hover:underline"
     >Copy</button>
+    """
+  end
+
+  attr :of, :map, required: true
+  attr :target, :string, default: nil
+
+  @doc "Links to an indicator. One that opens in a new tab says so."
+  def indicator_link(assigns) do
+    ~H"""
+    <.link
+      navigate={~p"/indicators/#{@of.id}"}
+      target={@target}
+      rel={@target && "noopener"}
+      aria-label={@target && "#{display_value(@of)}, opens in a new tab"}
+      class="inline-block min-w-48 break-all font-mono text-blue-700 hover:underline"
+    >{display_value(@of)}<.icon
+      :if={@target}
+      name="hero-arrow-top-right-on-square"
+      class="ml-1 size-4"
+    /></.link>
     """
   end
 

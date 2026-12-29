@@ -121,6 +121,31 @@ defmodule Busybody.IntelTest do
     assert Repo.get_by!(Observable, type: :md5).stix_id == file.id
   end
 
+  test "the record of a report is its own, or the latest version of its STIX object" do
+    source = source_fixture()
+    object = %{"id" => "indicator--1", "type" => "indicator", "name" => "Old"}
+
+    stix = fn object ->
+      [{:mapped, object}, entry(:ipv4, "8.8.8.8", %{raw: SourceObject.reference(object)})]
+    end
+
+    Intel.ingest(source_fixture(), stix.(%{object | "name" => "Of another source"}), @now)
+    Intel.ingest(source, stix.(object) ++ [entry(:ipv4, "9.9.9.9")], @now)
+    Intel.ingest(source, stix.(%{object | "name" => "New"}), @now)
+
+    record = fn value ->
+      Repo.one!(
+        from r in SourceReport,
+          join: o in assoc(r, :observable),
+          where: r.source_id == ^source.id and o.value == ^value
+      )
+      |> Intel.record()
+    end
+
+    assert record.("8.8.8.8") == %{object | "name" => "New"}
+    assert record.("9.9.9.9") == %{"v" => "9.9.9.9"}
+  end
+
   describe "hash siblings" do
     @sha256 String.duplicate("b", 64)
 
