@@ -13,6 +13,8 @@ defmodule Busybody.Blocklists do
   alias Busybody.Repo
 
   @max_user_agent 200
+  @max_pulls 1000
+  @pulls_kept_days 90
   # A slow client holds a database connection for as long as its download takes, up to this.
   @pull_timeout :timer.minutes(5)
   # The digest of an empty list, as PostgreSQL's md5('') gives it.
@@ -38,10 +40,13 @@ defmodule Busybody.Blocklists do
     Repo.all(from b in Blocklist, order_by: b.name, preload: [pulls: ^latest])
   end
 
-  @doc "Raises `Ecto.NoResultsError` when there is no such blocklist."
+  @doc """
+  The blocklist with its entries and its newest 1,000 pulls. Raises `Ecto.NoResultsError` when there
+  is no such blocklist.
+  """
   @spec get!(Scope.t(), String.t()) :: Blocklist.t()
   def get!(%Scope{}, id) do
-    pulls = from p in Pull, order_by: [desc: p.pulled_at]
+    pulls = from p in Pull, order_by: [desc: p.pulled_at], limit: @max_pulls
     entries = from e in Entry, order_by: [e.type, e.value]
     Blocklist |> Repo.get!(id) |> Repo.preload(pulls: pulls, entries: entries)
   end
@@ -463,5 +468,29 @@ defmodule Busybody.Blocklists do
     )
 
     :telemetry.execute([:busybody, :blocklist, :pull], %{count: 1}, %{blocklist: blocklist})
+  end
+
+  @doc """
+  Deletes the pulls older than 90 days, and all but the newest 1,000 of each blocklist. The latest
+  pull of a blocklist stays, however old it is.
+  """
+  @spec prune_pulls(DateTime.t()) :: non_neg_integer()
+  def prune_pulls(now) do
+    since = DateTime.add(now, -@pulls_kept_days, :day)
+
+    ranked =
+      from p in Pull,
+        windows: [newest: [partition_by: p.blocklist_id, order_by: [desc: p.pulled_at]]],
+        select: %{id: p.id, position: over(row_number(), :newest)}
+
+    {count, _} =
+      Repo.delete_all(
+        from p in Pull,
+          join: r in subquery(ranked),
+          on: r.id == p.id,
+          where: r.position > @max_pulls or (r.position > 1 and p.pulled_at < ^since)
+      )
+
+    count
   end
 end

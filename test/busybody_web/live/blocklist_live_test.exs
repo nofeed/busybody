@@ -50,6 +50,18 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       assert has_element?(view, "#{row} [data-copy$='/feeds/fw.txt']")
     end
 
+    test "still shows the last pull after 100 days", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      long_ago = DateTime.add(DateTime.utc_now(), -100, :day)
+      Blocklists.record_pull(blocklist, "FortiGate/7.4", "8.8.4.4", long_ago)
+      Oban.insert!(Blocklists.PruneWorker.new(%{}))
+      assert %{success: 1} = Oban.drain_queue(queue: :default)
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      assert has_element?(view, "#pulls li", "FortiGate/7.4")
+      refute render(view) =~ "Nobody yet"
+    end
+
     test "makes a blocklist and shows its token once", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/blocklists/new")
 
