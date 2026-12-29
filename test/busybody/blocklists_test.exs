@@ -168,6 +168,18 @@ defmodule Busybody.BlocklistsTest do
       assert values(blocklist, DateTime.add(@now, 2, :day)) == ["8.8.8.8"]
     end
 
+    test "takes a label only from a report that is shared and whole", %{scope: scope} do
+      {green, _} = blocklist_fixture(scope, %{labels: ["emotet"]})
+      {amber, _} = blocklist_fixture(scope, %{labels: ["emotet"], max_tlp: :amber})
+      ingest("8.8.8.8")
+      ingest("8.8.8.8", %{tlp: :amber, labels: ["Emotet"]})
+      ingest("9.9.9.9")
+      ingest("9.9.9.9", %{partial: true, labels: ["Emotet"]})
+
+      assert values(green) == []
+      assert values(amber) == ["8.8.8.8"]
+    end
+
     test "leaves out what is marked more strictly", %{scope: scope} do
       ingest("8.8.8.8", %{tlp: :amber})
       {green, _} = blocklist_fixture(scope)
