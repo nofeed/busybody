@@ -298,11 +298,11 @@ defmodule BusybodyWeb.BlocklistLive.Show do
       when kind in ["include", "exclude"] do
     %{current_scope: scope, blocklist: blocklist} = socket.assigns
 
-    with [_ | _] = values <- Extractor.extract(text),
+    with {:ok, [_ | _] = values} <- Extractor.extract(text, Extractor.timeout()),
          :ok <- Blocklists.put_entries(scope, blocklist, String.to_existing_atom(kind), values) do
       {:noreply, socket |> clear_flash() |> load(blocklist.id)}
     else
-      [] ->
+      {:ok, []} ->
         {:noreply, put_flash(socket, :error, "No indicator found in this text.")}
 
       {:error, refusal} ->

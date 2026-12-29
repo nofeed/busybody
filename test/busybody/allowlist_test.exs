@@ -21,7 +21,10 @@ defmodule Busybody.AllowlistTest do
   end
 
   defp ingest(text) do
-    entries = for match <- Extractor.extract(text), do: Map.put(match, :raw, %{})
+    entries =
+      for %{type: type, value: value} <- Extractor.extract(text),
+          do: %{type: type, value: value, raw: %{}}
+
     Intel.ingest(source_fixture(%{confidence: 90}), entries, @now)
   end
 

@@ -1,6 +1,7 @@
 defmodule BusybodyWeb.BlocklistLiveTest do
   # Not async: a test keeps its rows locked until it ends, and others store the same addresses.
   use BusybodyWeb.ConnCase, async: false
+  use Mimic
 
   import Busybody.AccountsFixtures
   import Busybody.BlocklistsFixtures
@@ -172,6 +173,47 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       view |> element("#entries button", "Remove") |> render_click()
       refute has_element?(view, "#entries")
       assert has_element?(view, "#count", "1")
+    end
+
+    test "refuses too much text, stops reading after a time, and works afterwards",
+         %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      add = &(view |> form("#entry-form", entry: %{text: &1}) |> render_submit())
+
+      add.(String.duplicate("a.b ", 250_001))
+      assert has_element?(view, "#flash-error", "Too much text at once")
+
+      allow(Extractor, self(), view.pid)
+      Extractor |> stub(:timeout, fn -> 5_000 end) |> expect(:timeout, fn -> 10 end)
+      add.(String.duplicate("a.b ", 250_000))
+      assert has_element?(view, "#flash-error", "took too long to read")
+
+      add.("8.8.8.8")
+      refute has_element?(view, "#flash-error")
+      assert has_element?(view, "#entries tr", "8[.]8[.]8[.]8")
+    end
+
+    test "pasted lists stay out of the logs", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      {:ok, blocklist_view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      {:ok, allowlist_view, _html} = live(conn, ~p"/allowlist")
+      level = Logger.level()
+      Logger.configure(level: :debug)
+      on_exit(fn -> Logger.configure(level: level) end)
+
+      for {view, form, entry} <- [
+            {blocklist_view, "#entry-form", %{text: "private words"}},
+            {allowlist_view, "#allowlist-form", %{text: "private words", name: "Ours"}}
+          ] do
+        log =
+          ExUnit.CaptureLog.capture_log(fn ->
+            view |> form(form, entry: entry) |> render_submit()
+          end)
+
+        assert log =~ "[FILTERED]"
+        refute log =~ "private words"
+      end
     end
 
     test "marks the includes that are not served, first", %{conn: conn, scope: scope} do

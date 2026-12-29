@@ -16,14 +16,8 @@ defmodule Busybody.Extractor.Defang do
   """
   @spec extract(String.t(), timeout()) ::
           {:ok, [Defang.Match.t()]} | {:error, :timeout | :crashed}
-  def extract(text, timeout) do
-    task = Task.async(fn -> PrivateTask.run("Reading a pasted text", fn -> extract(text) end) end)
-
-    case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} -> result
-      nil -> {:error, :timeout}
-    end
-  end
+  def extract(text, timeout),
+    do: PrivateTask.run("Reading a pasted text", timeout, fn -> extract(text) end)
 
   @doc """
   Every indicator in valid UTF-8 text, in order. A network written as one of its hosts, such as

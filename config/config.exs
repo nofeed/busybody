@@ -41,7 +41,6 @@ config :busybody, Oban,
      ]}
   ]
 
-config :busybody, :extractor, Busybody.Extractor.Simple
 config :busybody, :search, Busybody.Search.Postgres
 # Proxies whose X-Forwarded-For is believed. See BusybodyWeb.ClientIp.
 config :busybody, :trusted_proxies, []
@@ -103,7 +102,7 @@ config :phoenix, :json_library, JSON
 config :postgrex, :json_library, JSON
 
 # Tokens give access, and pasted text can hold personal data, so they stay out of the logs.
-config :phoenix, :filter_parameters, ["password", "token", "paste"]
+config :phoenix, :filter_parameters, ["password", "token", "paste", "text"]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

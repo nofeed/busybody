@@ -18,8 +18,6 @@ defmodule BusybodyWeb.SearchLive do
   alias Busybody.{Allowlist, Blocklists, Extractor, Intel, PrivateTask, Search, Sources}
   alias Busybody.Intel.Normalise
 
-  @max_paste 1_000_000
-  @read_timeout to_timeout(second: 5)
   @max_rows 1_000
   @newest 20
   @hashes [:md5, :sha1, :sha256, :sha512]
@@ -374,16 +372,18 @@ defmodule BusybodyWeb.SearchLive do
 
   @impl true
   def handle_event("search", %{"search" => %{"paste" => text}}, socket) do
-    if byte_size(text) > @max_paste do
-      {:noreply, put_flash(socket, :error, "Too much text for one search. Paste fewer values.")}
-    else
-      {:noreply,
-       socket
-       |> clear_flash()
-       |> assign(form: to_form(%{"paste" => text}, as: "search"))
-       |> clear("Looking up…")
-       |> cancel_async(:read)
-       |> start_async(:read, fn -> read(text) end)}
+    case Extractor.check_size(text) do
+      :ok ->
+        {:noreply,
+         socket
+         |> clear_flash()
+         |> assign(form: to_form(%{"paste" => text}, as: "search"))
+         |> clear("Looking up…")
+         |> cancel_async(:read)
+         |> start_async(:read, fn -> read(text) end)}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, refusal_text(reason))}
     end
   end
 
@@ -457,7 +457,7 @@ defmodule BusybodyWeb.SearchLive do
   # Runs in a task. Were the page to crash on the lookup, its last message, and so the values
   # that the text holds, would be logged.
   defp read(text) do
-    with {:ok, matches} <- Extractor.Defang.extract(text, @read_timeout),
+    with {:ok, matches} <- Extractor.Defang.extract(text, Extractor.timeout()),
          do: PrivateTask.run("Looking up a pasted text", fn -> result(text, matches) end)
   end
 
@@ -507,8 +507,8 @@ defmodule BusybodyWeb.SearchLive do
   defp fail(socket, reason),
     do: socket |> clear(nil) |> put_flash(:error, failure(reason))
 
-  defp failure(:timeout), do: "This text took too long to read. Paste a smaller part."
   defp failure(:crashed), do: "Something went wrong, and this text could not be looked up."
+  defp failure(reason), do: refusal_text(reason)
 
   defp clear(socket, summary),
     do:

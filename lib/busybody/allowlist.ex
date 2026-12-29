@@ -61,7 +61,7 @@ defmodule Busybody.Allowlist do
     )
   end
 
-  @spec add(Scope.t(), [Extractor.match()], String.t()) ::
+  @spec add(Scope.t(), [Defang.Match.t()], String.t()) ::
           :ok | {:error, :name | {:host_bits, pasted :: String.t(), network :: String.t()}}
   def add(%Scope{user: %User{role: :admin}} = scope, matches, name) do
     with :ok <- check_name(name),

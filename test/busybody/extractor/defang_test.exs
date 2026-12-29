@@ -83,7 +83,7 @@ defmodule Busybody.Extractor.DefangTest do
     end
   end
 
-  # The list reader splits at commas.
+  # Around a comma, such as in `http://a.com/,'`, the two readers can differ.
   @tag :property
   property "a line that is one value gives exactly that value" do
     check all {_type, raw} <- observable(),
