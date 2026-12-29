@@ -212,7 +212,7 @@ defmodule BusybodyWeb.SourceComponents do
 
   defp use_url(assigns) do
     assigns =
-      assign(assigns, elsewhere?: Source.host(assigns.url) != Source.host(assigns.current))
+      assign(assigns, elsewhere?: not Source.same_server?(assigns.url, assigns.current))
 
     ~H"""
     <div class="mt-2 flex items-center gap-3">
@@ -220,7 +220,7 @@ defmodule BusybodyWeb.SourceComponents do
         Use <span class="font-mono">{excerpt(@url)}</span>
       </.button>
       <span :if={@elsewhere?} class="text-sm text-amber-800">
-        on another host: your credentials will be sent there
+        on another host or port: your credentials will be sent there
       </span>
     </div>
     """

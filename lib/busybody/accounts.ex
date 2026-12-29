@@ -229,10 +229,11 @@ defmodule Busybody.Accounts do
     Repo.transact(fn ->
       with {:ok, query} <- UserToken.verify_change_email_token_query(token, context),
            %UserToken{sent_to: email} <- Repo.one(query),
-           {:ok, user} <- Repo.update(User.email_changeset(user, %{email: email})),
+           {:ok, changed} <- Repo.update(User.email_changeset(user, %{email: email})),
            {_count, _result} <-
              Repo.delete_all(from(UserToken, where: [user_id: ^user.id, context: ^context])) do
-        {:ok, user}
+        Audit.log!(Scope.for_user(user), "user.change_email", email, %{from: user.email})
+        {:ok, changed}
       else
         _ -> {:error, :transaction_aborted}
       end
@@ -269,9 +270,14 @@ defmodule Busybody.Accounts do
 
   """
   def update_user_password(user, attrs) do
-    user
-    |> User.password_changeset(attrs)
-    |> update_user_and_delete_all_tokens()
+    Repo.transact(fn ->
+      changeset = User.password_changeset(user, attrs)
+
+      with {:ok, changed} <- update_user_and_delete_all_tokens(changeset) do
+        Audit.log!(Scope.for_user(user), "user.change_password", user.email)
+        {:ok, changed}
+      end
+    end)
   end
 
   ## Session

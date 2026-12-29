@@ -119,8 +119,15 @@ grep -Eqx '[0-9.]+' <<<"$client" || fail "it stored no single address for a requ
   fail "it takes $client for the client, which is Caddy or forged"
 step "behind Caddy, it knows the address of the client"
 
+redirected=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Host: busybody.example" \
+  http://localhost:4000/users/log-in/visible-secret)
+[ "$redirected" = https://localhost/users/log-in/visible-secret ] || fail "http does not lead to https"
+! docker compose logs app | grep -q visible-secret || fail "a redirect to https logged a token"
+step "a redirect to https logs no token"
+
 docker compose stop app
 through_caddy -o /dev/null "https://localhost/feeds/none.txt?token=visible-secret"
+through_caddy -o /dev/null -H "Referer: https://localhost/users/log-in/visible-secret" https://localhost/
 through_caddy -o /dev/null "https://localhost/users/log-in/visible-secret"
 log=$(docker compose --profile tls logs caddy)
 grep -q "token=REDACTED" <<<"$log" && grep -q "log-in/REDACTED" <<<"$log" ||

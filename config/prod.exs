@@ -13,6 +13,8 @@ config :busybody, BusybodyWeb.Endpoint, cache_static_manifest: "priv/static/cach
 config :busybody, BusybodyWeb.Endpoint,
   force_ssl: [
     rewrite_on: [:x_forwarded_proto],
+    # It would log the whole path, and that of a sign-in link holds a token.
+    log: false,
     exclude: [
       hosts: ["localhost", "127.0.0.1"]
     ]

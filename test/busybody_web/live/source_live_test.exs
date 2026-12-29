@@ -593,7 +593,7 @@ defmodule BusybodyWeb.SourceLiveTest do
       |> assert_has("#connection-test div", "https://b.example/")
       |> assert_has(
         "#connection-test div",
-        "on another host: your credentials will be sent there"
+        "on another host or port: your credentials will be sent there"
       )
       |> assert_has("#connection-test span", "on another host", count: 1)
       |> click_button("Use https://taxii.example/a/")

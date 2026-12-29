@@ -3,6 +3,8 @@ defmodule BusybodyWeb.UserLive.TwoStepSetup do
 
   use BusybodyWeb, :live_view
 
+  on_mount {BusybodyWeb.UserAuth, :require_sudo_mode}
+
   import BusybodyWeb.BlocklistComponents, only: [copy_button: 1]
 
   alias Busybody.Accounts

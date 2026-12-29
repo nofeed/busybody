@@ -4,6 +4,7 @@
 	log default {
 		format filter {
 			request>uri regexp "(token=|/log-in/|/confirm-email/)[^&]+" "${1}REDACTED"
+			request>headers>Referer delete
 		}
 	}
 }
