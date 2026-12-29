@@ -54,6 +54,21 @@ defmodule BusybodyWeb.UserLive.TwoStepTest do
     end
   end
 
+  test "a new password asks for no code, and ends the other sessions", %{conn: conn} do
+    admin = user_fixture()
+    other_session = Accounts.generate_user_session_token(admin)
+    signed_in_at = DateTime.add(DateTime.utc_now(:second), -15, :minute)
+    conn = log_in_user(conn, admin, token_authenticated_at: signed_in_at)
+
+    params = %{"user" => %{"password" => "new valid password"}}
+    conn = post(conn, ~p"/users/update-password", params)
+
+    assert redirected_to(conn) == ~p"/users/settings"
+    assert Phoenix.Flash.get(conn.assigns.flash, :info) == "Password updated successfully!"
+    assert {:ok, _lv, _html} = live(conn, ~p"/users/settings")
+    refute Accounts.get_user_by_session_token(other_session)
+  end
+
   test "the code page needs a right password first", %{conn: conn} do
     assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(conn, ~p"/users/two-step")
   end
