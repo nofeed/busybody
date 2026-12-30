@@ -33,9 +33,28 @@ defmodule BusybodyWeb.Journeys do
     path
   end
 
-  def two_step_secret(session) do
+  def turn_on_two_step(session) do
     [key] = texts(session, "#secret")
-    key |> String.replace(" ", "") |> Base.decode32!(padding: false)
+    secret = key |> String.replace(" ", "") |> Base.decode32!(padding: false)
+
+    session
+    |> fill_in("Then enter the 6 digits it shows", with: NimbleTOTP.verification_code(secret))
+    |> click_button("Turn on")
+    |> assert_has("#backup-codes li", count: 10)
+  end
+
+  def save_password(session, password) do
+    session
+    |> visit(~p"/users/settings")
+    |> fill_in("New password", with: password)
+    |> fill_in("Confirm new password", with: password)
+    |> click_button("Save Password")
+  end
+
+  @doc "Makes every session as old as if its user had signed in then."
+  def signed_in_minutes_ago(minutes) do
+    time = DateTime.add(DateTime.utc_now(:second), -minutes, :minute)
+    Busybody.Repo.update_all(Busybody.Accounts.UserToken, set: [authenticated_at: time])
   end
 
   def texts(session, selector) do
