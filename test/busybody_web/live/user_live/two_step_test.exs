@@ -42,6 +42,19 @@ defmodule BusybodyWeb.UserLive.TwoStepTest do
       refute get_session(conn, :user_token)
     end
 
+    test "a used code says to wait for the next", %{conn: conn, admin: admin} do
+      params = %{"user" => %{"code" => code(admin)}}
+      conn |> sign_in(admin) |> post(~p"/users/two-step", params)
+      conn = conn |> sign_in(admin) |> post(~p"/users/two-step", params)
+
+      assert redirected_to(conn) == ~p"/users/two-step"
+
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) ==
+               "That code was already used. Wait until your app shows the next one."
+
+      refute get_session(conn, :user_token)
+    end
+
     test "the code must follow within 5 minutes", %{conn: conn, admin: admin} do
       pending = %{"id" => admin.id, "method" => "password", "info" => "Hi", "until" => 0}
       conn = conn |> init_test_session(two_step: pending)
@@ -54,7 +67,9 @@ defmodule BusybodyWeb.UserLive.TwoStepTest do
     end
   end
 
-  test "a new password asks for no code, and ends the other sessions", %{conn: conn} do
+  test "a new password asks for no code, is no new sign-in, and ends the other sessions", %{
+    conn: conn
+  } do
     admin = user_fixture()
     other_session = Accounts.generate_user_session_token(admin)
     signed_in_at = DateTime.add(DateTime.utc_now(:second), -15, :minute)
@@ -63,9 +78,10 @@ defmodule BusybodyWeb.UserLive.TwoStepTest do
     params = %{"user" => %{"password" => "new valid password"}}
     conn = post(conn, ~p"/users/update-password", params)
 
-    assert redirected_to(conn) == ~p"/users/settings"
+    assert redirected_to(conn) == ~p"/"
     assert Phoenix.Flash.get(conn.assigns.flash, :info) == "Password updated successfully!"
-    assert {:ok, _lv, _html} = live(conn, ~p"/users/settings")
+    assert {:ok, _lv, _html} = live(conn, ~p"/")
+    assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(conn, ~p"/users/settings")
     refute Accounts.get_user_by_session_token(other_session)
   end
 

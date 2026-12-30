@@ -89,6 +89,14 @@ defmodule BusybodyWeb.UserSessionController do
       {:error, :invalid} ->
         conn |> put_flash(:error, "That code is not right.") |> redirect(to: ~p"/users/two-step")
 
+      {:error, :used_code} ->
+        conn
+        |> put_flash(
+          :error,
+          "That code was already used. Wait until your app shows the next one."
+        )
+        |> redirect(to: ~p"/users/two-step")
+
       {:error, {:retry_after, seconds}} ->
         conn
         |> put_flash(:error, UserAuth.wait_message(seconds))
@@ -105,9 +113,9 @@ defmodule BusybodyWeb.UserSessionController do
     UserAuth.disconnect_sessions(expired_tokens)
 
     conn
-    |> put_session(:user_return_to, ~p"/users/settings")
+    |> put_session(:user_return_to, ~p"/")
     |> put_flash(:info, "Password updated successfully!")
-    |> UserAuth.log_in_user(%{user | authenticated_at: nil})
+    |> UserAuth.log_in_user(user)
   end
 
   def delete(conn, _params) do
