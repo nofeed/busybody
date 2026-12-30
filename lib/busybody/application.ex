@@ -16,6 +16,7 @@ defmodule Busybody.Application do
       Busybody.Repo,
       pull_pool(),
       {Phoenix.PubSub, name: Busybody.PubSub},
+      %{id: :recover_interrupted, start: {__MODULE__, :recover_interrupted, []}},
       {Oban, Application.fetch_env!(:busybody, Oban)},
       BusybodyWeb.Endpoint,
       BusybodyWeb.FirstAdmin
@@ -25,6 +26,15 @@ defmodule Busybody.Application do
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: Busybody.Supervisor]
     Supervisor.start_link(children, opts)
+  end
+
+  # A child that is done before Oban starts, and leaves no process. In development, a second
+  # `iex -S mix` beside the server must not take the server's jobs.
+  def recover_interrupted do
+    if Phoenix.Endpoint.server?(:busybody, BusybodyWeb.Endpoint),
+      do: Busybody.Sources.recover_interrupted(DateTime.utc_now())
+
+    :ignore
   end
 
   # A slow client keeps its connection for the whole download, so pulls have connections of their

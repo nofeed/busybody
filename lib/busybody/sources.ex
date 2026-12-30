@@ -201,7 +201,8 @@ defmodule Busybody.Sources do
     midnight = DateTime.new!(DateTime.to_date(now), ~T[00:00:00])
 
     last_runs =
-      from(r in FetchRun, distinct: r.source_id, order_by: [desc: r.started_at, desc: r.id])
+      FetchRun
+      |> last_of_each_source()
       |> Repo.all()
       |> Map.new(&{&1.source_id, &1})
 
@@ -486,16 +487,59 @@ defmodule Busybody.Sources do
     {:ok, run} =
       Repo.transact(fn ->
         # Jobs of a source never overlap, so a run still marked as running was cut short.
-        Repo.update_all(
-          from(r in FetchRun, where: r.source_id == ^source.id and r.status == :running),
-          set: [status: :failed, finished_at: now, error: %{"reason" => "interrupted"}]
-        )
+        interrupt(where(running(), source_id: ^source.id), now)
 
         plan(source, next_fetch_at: DateTime.add(now, source.interval_minutes, :minute))
         {:ok, Repo.insert!(%FetchRun{source_id: source.id, status: :running, started_at: now})}
       end)
 
     run
+  end
+
+  @doc """
+  Picks up what a stop of the server cut short. No job holds up the next one of its kind, and jobs
+  with attempts left are tried again. The sources whose fetch was running are due now, except those
+  whose fetch before it was cut short too: such a feed may be what stops the server.
+
+  Only for the start, before Oban runs. busybody runs as one instance, so nothing is at work then.
+  """
+  @spec recover_interrupted(DateTime.t()) :: :ok
+  def recover_interrupted(now) do
+    oban = Oban.Config.new(Application.fetch_env!(:busybody, Oban))
+
+    {:ok, _count} =
+      Repo.transact(fn ->
+        {:ok, _jobs} = Oban.Engine.rescue_jobs(oban, Oban.Job, rescue_after: 0)
+        cut = select(running(), [r], r.source_id)
+        before = FetchRun |> where([r], r.status != :running) |> last_of_each_source()
+
+        cut_before =
+          from r in subquery(before),
+            where: r.error["reason"] == "interrupted",
+            select: r.source_id
+
+        Repo.update_all(
+          from(s in Source,
+            where: s.id in subquery(cut) and s.id not in subquery(cut_before)
+          ),
+          set: [next_fetch_at: now]
+        )
+
+        {:ok, interrupt(running(), now)}
+      end)
+
+    :ok
+  end
+
+  defp last_of_each_source(runs),
+    do: from(r in runs, distinct: r.source_id, order_by: [desc: r.started_at, desc: r.id])
+
+  defp running, do: from(r in FetchRun, where: r.status == :running)
+
+  defp interrupt(runs, now) do
+    Repo.update_all(runs,
+      set: [status: :failed, finished_at: now, error: %{"reason" => "interrupted"}]
+    )
   end
 
   # A feed is stored while it downloads, so the connection can also fail here. What is already
