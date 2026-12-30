@@ -1,40 +1,69 @@
-<p align="center"><img src="priv/static/images/icon.png" alt="" width="160"></p>
+<p align="center"><img src="priv/static/images/icon.png" alt="" width="120"></p>
+<h1 align="center">busybody</h1>
+<p align="center">Threat intelligence for security analysts, on your own server.</p>
 
-# busybody
+busybody reads public lists of malicious IP addresses, networks, domains, URLs and file hashes. It
+merges them and scores each value from 0 to 100. Paste an alert to see what the lists say about it,
+or publish your own blocklist at an address that a firewall can read.
 
-Open-source cyber threat intelligence for security analysts.
+![A search: the pasted text, and what the sources know about each value in it](docs/images/search.png)
 
-busybody collects lists of malicious IP addresses, domains, URLs and file hashes from public feeds,
-merges what they say, and scores each one. It runs as one Elixir application plus PostgreSQL: no
-Redis, OpenSearch or message broker.
+> [!WARNING]
+> This is early software, to try out. There is no release yet, so you build it from source.
+> **Do not connect a firewall you depend on:** nothing stops a blocklist yet when it suddenly
+> grows or changes a lot.
 
-> **Status: early development.** You can look up indicators and publish blocklists today. There is
-> no Docker image yet, so do not put it online.
-> See the [roadmap](#roadmap).
+## Install
 
-## What works today
+You need Docker with Compose, and a server with 2 GB of memory.
 
-- **Feeds on a schedule.** Failed fetches are recorded and retried, with longer waits each time.
-- **One record per indicator.** Values are brought to one form, duplicates are merged, and what
-  each source said is kept, with its original record.
-- **A score you can explain.** From 0 to 100, based on the most confident source, how many others
-  agree, and how old the reports are.
-- **Search.** Paste IPs, networks, domains, URLs or hashes, defanged or not. An address is also found
-  through a known network around it, and a network through the known addresses inside it.
-- **A page for each indicator**, with the reasons for its score and what each source says.
-- **Blocklists for firewalls.** A blocklist is a saved filter at an address of its own, as plain text
-  or CSV, protected by a token. You can add values by hand, and keep your own addresses off it.
-- **False positives.** Marking one takes it off every blocklist, with every network that contains it.
-- **Expiry.** Addresses expire after 30 days, domains and URLs after 90, hashes after a year,
-  unless a source reports them again. A value that has left a complete list stops counting sooner,
-  after two reads without it.
-- **No self-inflicted outages.** Private and reserved addresses in feeds are rejected. A malware URL
-  on a shared host such as GitHub never turns into an entry for the whole host. A “Never block” list
-  holds your own addresses and services, next to public DNS servers and large providers.
-- **Users by invitation.** Nobody can register. Admins manage users and the “Never block” list, and
-  analysts search, mark false positives, and make and edit blocklists.
-- **Feeds from the internet only.** A source cannot read addresses of your own network, not even
-  through DNS or a redirect.
+```console
+$ git clone https://github.com/nofeed/busybody.git
+$ cd busybody
+$ cp env.example .env      # then fill it in
+$ docker compose up --build --detach
+$ docker compose logs app | grep log-in
+```
+
+The last command prints a link that signs in the first admin. It works once, for 15 minutes.
+`docker compose restart app` makes a new one. You then set up two-step sign-in with an authenticator
+app, and choose a password under Settings.
+
+This serves http://localhost:4000, on that machine only. To open busybody to others, point a domain
+at the server, set `BUSYBODY_URL=https://your.domain` in `.env`, and add `--profile tls` before
+`up`. Caddy then gets a certificate and serves ports 80 and 443.
+
+### Update
+
+```console
+$ git pull
+$ docker compose up --build --detach
+```
+
+Back up first. Until the first release, tables can change without a migration, and such an update
+needs an empty database.
+
+### Back up
+
+```console
+$ docker compose exec -T db pg_dump -U postgres -Fc busybody > busybody.dump
+$ docker compose cp app:/data/keys/secret.keys secret.keys
+```
+
+The database holds the passwords of sources and the two-step secrets, encrypted. `secret.keys`
+decrypts them, and without it they are lost. Keep the two files apart, and keep a copy of `.env`.
+The dump also has password hashes and email addresses, so encrypt it, and use an encrypted disk for
+the server.
+
+To restore on a new server, use the same `.env` and start from empty volumes:
+
+```console
+$ docker compose up --build --detach --wait db
+$ docker compose exec -T db pg_restore -U postgres --clean --if-exists -d busybody < busybody.dump
+$ docker compose up --build --detach --wait
+$ docker compose exec -T app sh -c 'cat > /data/keys/secret.keys' < secret.keys
+$ docker compose restart app
+```
 
 ## Sources
 
@@ -47,81 +76,94 @@ Redis, OpenSearch or message broker.
 | [URLhaus](https://urlhaus.abuse.ch/) | URLs that spread malware | Yes | Off |
 | [MalwareBazaar](https://bazaar.abuse.ch/) | Hashes of malware samples | Yes | Off |
 
+Admins can add TAXII 2.1 servers and other lists on the Sources page.
+
 The last three need a free Auth-Key from [auth.abuse.ch](https://auth.abuse.ch/). Their
-[terms](https://abuse.ch/terms-of-use/) say that commercial use may require a paid subscription, so
-read them before you turn these on. Each installation downloads the feeds itself, under its own
-agreement with the provider. DROP data is © The Spamhaus Project.
+[terms](https://abuse.ch/terms-of-use/) say that commercial use may need a paid subscription. Your
+server downloads every list itself, under your own agreement with its provider. DROP data is © The
+Spamhaus Project.
 
-## Development
+## How it decides
 
-You need [Nix](https://nixos.org/download/) and [devenv](https://devenv.sh/getting-started/), which
-provide Elixir 1.20, Erlang/OTP 29 and PostgreSQL.
+- **Score:** the most confident source counts most. Other sources that agree raise the score, and
+  it falls as the reports get older. The page of a value lists the reasons.
+- **Expiry:** addresses expire 30 days after the last report, domains and URLs after 90, and hashes
+  after a year. A value that leaves a complete list stops counting after two reads without it.
+- **False positives:** marking a value takes it off every blocklist, with every network around it.
+- **Never block:** nothing on this list reaches a blocklist. It starts with public DNS servers and
+  large providers. Add your own addresses and domains.
+- **Private addresses** in a source are rejected. A malware URL on GitHub blocks that URL, and
+  GitHub stays reachable.
+
+Admins invite people. Analysts search, mark false positives and edit blocklists. Admins also manage
+users, sources and the “Never block” list.
+
+## Blocklists
+
+Each has an address, as text or CSV, and a token that is shown once:
 
 ```console
-$ git clone https://github.com/nofeed/busybody.git
-$ cd busybody
-$ devenv up -d         # starts PostgreSQL
-$ devenv shell
-$ mix setup            # dependencies, database, default sources
-$ mix phx.server       # http://localhost:4000
+$ curl -H "Authorization: Bearer $TOKEN" https://your.domain/feeds/firewall.txt
 ```
 
-The first start logs a link to sign in as `admin@example.com`, or the address in
-`BUSYBODY_ADMIN_EMAIL`. It works once, for 15 minutes. Start the server again to get a new one.
-
-Feeds that need no key start to download within a minute. To give the abuse.ch sources a key, set
-`ABUSECH_AUTH_KEY` in the environment.
-
-`devenv test` runs every check, and CI runs the same command. A check that fails is named, with its
-error, on the page of the CI run, and a test that passes the second time is called flaky. Every night
-CI runs the tests 10 times on `main`, looks for security advisories (`check-advisories`) and builds the
-image without a cache. `check-medallion`, in
-`devenv shell`, tests TAXII against the reference server of OASIS. It needs Docker.
+Clients that cannot send a header can add `?token=…` to the address. The token then ends up in the
+logs of any proxy on the way. The Caddy that comes with busybody hides it. With another proxy, hide
+it there.
 
 ## Locked out
 
-These commands run on the server, for an account that exists. The first prints a link to sign in,
-which works once, for 15 minutes. The second turns off two-step sign-in for somebody who lost their
-phone and their backup codes. Both go in the audit log.
+These commands run on the server, for an account that exists. Both go in the audit log.
 
 ```console
 $ docker compose exec app /app/bin/busybody eval 'Busybody.Release.sign_in_link("you@example.com")'
 $ docker compose exec app /app/bin/busybody eval 'Busybody.Release.reset_two_step("you@example.com")'
 ```
 
-## Keys
+The first prints a link that works once, for 15 minutes. The second turns off two-step sign-in for
+somebody who lost their phone and their backup codes.
 
-The keys of sources and the two-step secrets of users are encrypted in the database. The keys that
-read them are in `/data/keys/secret.keys`, which the first start creates, or in
-`BUSYBODY_SECRET_KEYS`. **Back them up apart from the database: a database backup without them
-cannot give those secrets back.** To change the key, run `Busybody.Release.rotate_key()`, restart,
-then run `Busybody.Release.retire_keys()`.
+## Change the key of the secrets
 
-## Logs of PostgreSQL
+```console
+$ docker compose exec app /app/bin/busybody eval 'Busybody.Release.rotate_key()'
+$ docker compose restart app
+$ docker compose exec app /app/bin/busybody eval 'Busybody.Release.retire_keys()'
+```
 
-busybody never logs what people paste into the search page, but PostgreSQL has a log of its own, and
-its errors can name values. Set `log_error_verbosity = terse` to leave out most of them. The first
-line of an error can still quote a value. Turning on `log_statement`, `log_min_duration_statement` or
-`log_parameter_max_length_on_error`, which are off by default, can log pasted values too.
+Then back up `secret.keys` again.
 
-## Roadmap
+## With a PostgreSQL of your own
 
-Version 0.1:
+busybody never logs what people paste, but the errors of PostgreSQL can quote it. Set
+`log_error_verbosity = terse`, as `compose.yaml` does, and leave `log_statement`,
+`log_min_duration_statement` and `log_parameter_max_length_on_error` off. The first line of an error
+can still quote a value.
+[docker/create-roles.sh](docker/create-roles.sh) has the roles and the database to create.
 
-- [x] Feeds, deduplication, scoring and expiry
-- [x] Search by value or network, and a page for each indicator
-- [x] Blocklists that a firewall can fetch from a URL
-- [x] Users by invitation, with roles
-- [ ] A page to manage sources
-- [x] Limits on sign-in attempts and feed pulls
-- [x] Two-step sign-in, required for admins
-- [ ] JSON API with an OpenAPI description
-- [ ] `docker compose up`, with a signed image and SBOM
+## Development
 
-Later: pasting whole reports with [defang](https://github.com/nofeed/defang), TAXII sources with
-[deniro](https://github.com/nofeed/deniro), ATT&CK and STIX export with
-[stix](https://github.com/nofeed/stix), enrichment, and exports for SIEMs.
+You need [Nix](https://nixos.org/download/) and [devenv](https://devenv.sh/getting-started/). They
+bring Elixir 1.20, Erlang/OTP 29 and PostgreSQL.
+
+```console
+$ devenv up -d         # starts PostgreSQL
+$ devenv shell
+$ mix setup            # dependencies, database, default sources
+$ mix phx.server       # http://localhost:4000
+```
+
+The log has a link that signs in `admin@example.com`. `devenv test` runs every check, as CI does.
+In `devenv shell`, `check-medallion` tests TAXII against the reference server of OASIS, in Docker.
+
+[SECURITY.md](SECURITY.md) says how to report a vulnerability.
+
+## Not there yet
+
+- A guard for a blocklist that suddenly changes
+- A JSON API
+- A signed image to download
+- Enrichment, and exports for SIEMs
 
 ## Licence
 
-[AGPL-3.0-only](LICENSE).
+[AGPL-3.0-only](LICENSE)
