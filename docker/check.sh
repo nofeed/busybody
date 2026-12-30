@@ -4,11 +4,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 env=$(mktemp)
-ports=$(mktemp)
-export COMPOSE_PROJECT_NAME=busybody-check COMPOSE_ENV_FILES=$env COMPOSE_FILE=compose.yaml:$ports
+override=$(mktemp)
+export COMPOSE_PROJECT_NAME=busybody-check COMPOSE_ENV_FILES=$env COMPOSE_FILE=compose.yaml:$override
 # Another program can hold 443, on the machines of GitHub too.
-echo 'services: {caddy: {ports: !override ["127.0.0.1:8443:443"]}}' >"$ports"
-trap 'docker compose --profile tls down --volumes --rmi local >/dev/null 2>&1; rm -f "$env" "$ports"' EXIT
+cat >"$override" <<'YAML'
+services:
+  migrate: {image: busybody-check}
+  app: {image: busybody-check, ports: !override ["127.0.0.1:4040:4000"]}
+  caddy: {ports: !override ["127.0.0.1:8443:443"]}
+YAML
+trap 'docker compose --profile tls down --volumes --rmi local >/dev/null 2>&1; rm -f "$env" "$override"' EXIT
 
 configure() {
   {
@@ -35,17 +40,17 @@ echo >"$env"
 docker compose config >/dev/null 2>&1 && fail "compose starts without its secrets"
 step "compose refuses to start without its secrets"
 
-configure http://localhost:4000
+configure http://localhost:4040
 docker compose up --build --detach --wait app || fail "it does not start"
-[ "$(curl -fsS http://localhost:4000/healthz)" = ok ] || fail "/healthz does not answer"
-link=$(docker compose logs --no-log-prefix app | grep -o 'http://localhost:4000/users/log-in/[^ ]*' | head -1)
+[ "$(curl -fsS http://localhost:4040/healthz)" = ok ] || fail "/healthz does not answer"
+link=$(docker compose logs --no-log-prefix app | grep -o 'http://localhost:4040/users/log-in/[^ ]*' | head -1)
 curl -fsS -o /dev/null "$link" || fail "the sign-in link does not open"
-curl -fsS http://localhost:4000/users/log-in | grep -q 'id="no-email"' ||
+curl -fsS http://localhost:4040/users/log-in | grep -q 'id="no-email"' ||
   fail "the login page offers email, which cannot be sent"
 step "it starts on empty volumes, and the sign-in link opens"
 
 release() { docker compose exec -T app /app/bin/busybody eval "Busybody.Release.$1(\"admin@example.com\")"; }
-link=$(release sign_in_link | grep -o 'http://localhost:4000/users/log-in/[^ ]*') ||
+link=$(release sign_in_link | grep -o 'http://localhost:4040/users/log-in/[^ ]*') ||
   fail "the command prints no sign-in link"
 curl -fsS -o /dev/null "$link" || fail "the link of the command does not open"
 ! docker compose logs app | grep -qF "${link##*/}" || fail "the link of the command is in the log"
@@ -144,7 +149,7 @@ websocket() {
 step "behind Caddy, the WebSocket refuses another website"
 
 redirected=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Host: busybody.example" \
-  http://localhost:4000/users/log-in/visible-secret)
+  http://localhost:4040/users/log-in/visible-secret)
 [ "$redirected" = https://localhost/users/log-in/visible-secret ] || fail "http does not lead to https"
 ! docker compose logs app | grep -q visible-secret || fail "a redirect to https logged a token"
 step "a redirect to https logs no token"
