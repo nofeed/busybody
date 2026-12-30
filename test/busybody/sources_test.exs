@@ -10,7 +10,7 @@ defmodule Busybody.SourcesTest do
   alias Busybody.Accounts.Scope
   alias Busybody.Audit.Event
   alias Busybody.Intel
-  alias Busybody.Intel.{Observable, RescoreSourceWorker}
+  alias Busybody.Intel.{Observable, RescoreSourceWorker, RescoreWorker}
   alias Busybody.{Release, Secrets, Sources}
   alias Busybody.Sources.{FetchRun, FetchWorker, HTTP, Scheduler, Source}
 
@@ -542,6 +542,61 @@ defmodule Busybody.SourcesTest do
       Oban.Engine.rescue_jobs(Oban.config(), Oban.Job, rescue_after: rescue_after)
       assert %{state: "discarded"} = Repo.get!(Oban.Job, job.id)
       assert {:ok, %{conflict?: false}} = Sources.enqueue_fetch(source)
+    end
+
+    test "after a restart during a fetch, the source is due and is fetched again" do
+      later = DateTime.add(DateTime.utc_now(), 1, :day)
+      source = source_fixture(%{enabled: true, next_fetch_at: later, failures: 2})
+      other = source_fixture(%{enabled: true, next_fetch_at: later})
+      cut = Repo.insert!(%FetchRun{source_id: source.id, status: :running, started_at: @now})
+
+      [fetch, nightly, withdrawal] =
+        for job <- [
+              FetchWorker.new(%{source_id: source.id}),
+              RescoreWorker.new(%{}),
+              RescoreSourceWorker.new(%{source_id: source.id})
+            ],
+            do:
+              job
+              |> Ecto.Changeset.change(state: "executing", attempt: 1, attempted_at: @now)
+              |> Repo.insert!()
+
+      now = DateTime.utc_now()
+      assert Sources.recover_interrupted(now) == :ok
+
+      assert %{status: :failed, error: %{"reason" => "interrupted"}, finished_at: ^now} =
+               Repo.reload!(cut)
+
+      assert %{next_fetch_at: ^now, failures: 2} = Sources.get(source.id)
+      assert %{next_fetch_at: ^later} = Sources.get(other.id)
+
+      assert ["discarded", "discarded", "available"] =
+               Enum.map([fetch, nightly, withdrawal], &Repo.reload!(&1).state)
+
+      assert :ok = perform_job(Scheduler, %{})
+      assert [%{args: %{"source_id" => id}}] = all_enqueued(worker: FetchWorker)
+      assert id == source.id
+      assert {:ok, %{conflict?: false}} = Oban.insert(RescoreWorker.new(%{}))
+    end
+
+    test "a source cut short twice in a row waits for its planned fetch, unless a run in between was good" do
+      planned = DateTime.add(DateTime.utc_now(), 1, :day)
+      source = source_fixture(%{enabled: true, next_fetch_at: planned})
+
+      cut_at = fn minutes ->
+        now = DateTime.add(@now, minutes, :minute)
+        Repo.insert!(%FetchRun{source_id: source.id, status: :running, started_at: now})
+        Repo.update_all(Source, set: [next_fetch_at: planned])
+        assert Sources.recover_interrupted(now) == :ok
+        Sources.get(source.id).next_fetch_at
+      end
+
+      assert cut_at.(0) == @now
+      assert [planned, planned] == [cut_at.(1), cut_at.(2)]
+
+      good_at = DateTime.add(@now, 3, :minute)
+      Repo.insert!(%FetchRun{source_id: source.id, status: :ok, started_at: good_at})
+      assert cut_at.(4) == DateTime.add(@now, 4, :minute)
     end
 
     test "a fetch queued before its source was disabled is cancelled without a request" do
