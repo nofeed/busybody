@@ -365,6 +365,8 @@ defmodule Busybody.Blocklists do
       {:ok, acc} =
         Repo.transact(
           fn ->
+            Repo.put_time_limit("idle_in_transaction_session_timeout", @pull_timeout)
+
             events =
               query
               |> Repo.stream(timeout: @pull_timeout)
