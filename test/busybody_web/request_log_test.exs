@@ -36,8 +36,9 @@ defmodule BusybodyWeb.RequestLogTest do
 
     assert "auth_key" in secrets
 
-    for key <- ["code" | secrets] do
-      assert Phoenix.Logger.filter_values(%{key => "visible"}) == %{key => "[FILTERED]"}
-    end
+    keys = ["code" | secrets]
+
+    assert Phoenix.Logger.filter_values(Map.from_keys(keys, "visible")) ==
+             Map.from_keys(keys, "[FILTERED]")
   end
 end
