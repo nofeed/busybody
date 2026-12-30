@@ -103,7 +103,6 @@ config :logger, :default_formatter,
 config :phoenix, :json_library, JSON
 config :postgrex, :json_library, JSON
 
-# These give access, and pasted text can hold personal data, so they stay out of the logs.
 config :phoenix, :filter_parameters, [
   "password",
   "token",

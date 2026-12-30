@@ -13,7 +13,6 @@ defmodule BusybodyWeb.Router do
     plug :put_secure_browser_headers, %{
       "content-security-policy" =>
         "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
-      # A page can show secrets, and stays readable in the browser's cache after signing out.
       "cache-control" => "no-store"
     }
 

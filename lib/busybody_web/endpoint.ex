@@ -17,8 +17,6 @@ defmodule BusybodyWeb.Endpoint do
     websocket: [connect_info: [:peer_data, :x_headers, session: @session_options]],
     longpoll: [connect_info: [:peer_data, :x_headers, session: @session_options]]
 
-  # For every answer. A page has a policy of its own, in the router. Browsers allow writing to the
-  # clipboard, which the copy buttons need, unless it is turned off here.
   @security_headers %{
     "content-security-policy" => "default-src 'none'; frame-ancestors 'none'",
     "permissions-policy" =>
