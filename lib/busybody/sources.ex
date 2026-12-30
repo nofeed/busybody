@@ -497,19 +497,20 @@ defmodule Busybody.Sources do
   end
 
   @doc """
-  Picks up what a stop of the server cut short. No job holds up the next one of its kind, and jobs
-  with attempts left are tried again. The sources whose fetch was running are due now, except those
-  whose fetch before it was cut short too: such a feed may be what stops the server.
+  Picks up what a stop of the server cut short. A source whose fetch was running is due now, unless
+  its fetch before was cut short too: that feed may be what stops the server.
 
-  Only for the start, before Oban runs. busybody runs as one instance, so nothing is at work then.
+  Only for the start, before Oban runs: busybody runs as one instance, so nothing is at work then.
   """
   @spec recover_interrupted(DateTime.t()) :: :ok
   def recover_interrupted(now) do
-    oban = Oban.Config.new(Application.fetch_env!(:busybody, Oban))
+    stopped = from j in Oban.Job, where: j.state == "executing"
+    again = where(stopped, [j], j.attempt < j.max_attempts)
 
     {:ok, _count} =
       Repo.transact(fn ->
-        {:ok, _jobs} = Oban.Engine.rescue_jobs(oban, Oban.Job, rescue_after: 0)
+        Repo.update_all(again, set: [state: "available"])
+        Repo.update_all(stopped, set: [state: "discarded", discarded_at: now])
         cut = select(running(), [r], r.source_id)
         before = FetchRun |> where([r], r.status != :running) |> last_of_each_source()
 

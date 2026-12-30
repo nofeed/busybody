@@ -28,8 +28,7 @@ defmodule Busybody.Application do
     Supervisor.start_link(children, opts)
   end
 
-  # A child that is done before Oban starts, and leaves no process. In development, a second
-  # `iex -S mix` beside the server must not take the server's jobs.
+  # In development, a second `iex -S mix` beside the server must not take the server's jobs.
   def recover_interrupted do
     if Phoenix.Endpoint.server?(:busybody, BusybodyWeb.Endpoint),
       do: Busybody.Sources.recover_interrupted(DateTime.utc_now())

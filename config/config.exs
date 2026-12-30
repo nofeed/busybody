@@ -28,8 +28,7 @@ config :busybody,
 config :busybody, Oban,
   repo: Busybody.Repo,
   queues: [fetch: 2, default: 2],
-  # A second net: the start already picks up the jobs a restart cut short, see
-  # Busybody.Sources.recover_interrupted/1. FetchWorker stops a fetch well before the hour.
+  # Longer than Busybody.Sources.FetchWorker lets a fetch run.
   lifeline: [rescue_after: {60, :minutes}],
   plugins: [
     {Oban.Plugins.Pruner, max_age: 86_400},
