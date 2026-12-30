@@ -56,6 +56,16 @@ defmodule BusybodyWeb.ReleaseAccountsTest do
     assert {:ok, _user} = link.()
   end
 
+  test "reset_two_step ends the sessions, and keeps a link made before it", %{user: user} do
+    session = Accounts.generate_user_session_token(user)
+    {:ok, link} = Accounts.create_server_sign_in_token(user.email)
+
+    capture_io(fn -> assert Release.reset_two_step(user.email) == :ok end)
+
+    assert Accounts.get_user_by_session_token(session) == nil
+    assert {:ok, _user} = Accounts.sign_in_with_link(link, "192.0.2.1")
+  end
+
   test "an address that nobody has changes nothing" do
     for command <- [&Release.sign_in_link/1, &Release.reset_two_step/1] do
       output = capture_io(fn -> assert command.("nobody@example.com") == {:error, :not_found} end)

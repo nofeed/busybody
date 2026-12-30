@@ -122,9 +122,9 @@ defmodule Busybody.Accounts do
   def create_server_sign_in_token(email),
     do: change_from_server(email, "user.sign_in_link", &insert_email_token(&1, "login"))
 
-  @doc "Turns off the two-step sign-in of a user whom no admin can help, such as the last admin."
+  @doc "The same as `reset_two_step/2`, for a user whom no admin can help, such as the last admin."
   @spec reset_two_step_from_server(email :: String.t()) ::
-          {:ok, User.t()} | {:error, :not_found}
+          {:ok, [UserToken.t()]} | {:error, :not_found}
   def reset_two_step_from_server(email),
     do: change_from_server(email, "user.two_step_reset", &clear_two_step/1)
 
@@ -587,22 +587,21 @@ defmodule Busybody.Accounts do
   """
   @spec reset_two_step(Scope.t(), id :: String.t()) ::
           {:ok, [UserToken.t()]} | {:error, :not_allowed}
-  def reset_two_step(%Scope{} = scope, id) do
-    change_other_user(scope, id, "user.two_step_reset", %{}, fn user ->
-      clear_two_step(user)
+  def reset_two_step(%Scope{} = scope, id),
+    do: change_other_user(scope, id, "user.two_step_reset", %{}, &clear_two_step/1)
 
-      {_count, sessions} =
-        Repo.delete_all(
-          from t in UserToken,
-            where: t.user_id == ^user.id and t.context == "session",
-            select: t
-        )
+  defp clear_two_step(user) do
+    put_two_step(user, nil)
 
-      sessions
-    end)
+    {_count, sessions} =
+      Repo.delete_all(
+        from t in UserToken,
+          where: t.user_id == ^user.id and t.context == "session",
+          select: t
+      )
+
+    sessions
   end
-
-  defp clear_two_step(user), do: put_two_step(user, nil)
 
   @doc """
   Deletes the signed token with the given context.

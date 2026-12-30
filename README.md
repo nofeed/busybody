@@ -82,7 +82,7 @@ image without a cache. `check-medallion`, in
 
 These commands run on the server, for an account that exists. The first prints a link to sign in,
 which works once, for 15 minutes. The second turns off two-step sign-in for somebody who lost their
-phone and their backup codes. Both go in the audit log.
+phone and their backup codes. It also signs them out. Both go in the audit log.
 
 ```console
 $ docker compose exec app /app/bin/busybody eval 'Busybody.Release.sign_in_link("you@example.com")'

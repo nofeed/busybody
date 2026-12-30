@@ -117,11 +117,12 @@ defmodule Busybody.Release do
     end)
   end
 
-  @doc "Turns off two-step sign-in for an account. An admin has to set it up again."
+  @doc "Turns off two-step sign-in for an account. Signs them out."
   @spec reset_two_step(email :: String.t()) :: :ok | {:error, :not_found}
   def reset_two_step(email) do
-    for_account(email, &Accounts.reset_two_step_from_server/1, fn _user ->
-      "Two-step sign-in is off for #{email}. An admin sets it up again at the next page they open."
+    for_account(email, &Accounts.reset_two_step_from_server/1, fn _sessions ->
+      "Two-step sign-in is off for #{email}, and they are signed out. " <>
+        "If they have no password, sign_in_link gives them a way in."
     end)
   end
 

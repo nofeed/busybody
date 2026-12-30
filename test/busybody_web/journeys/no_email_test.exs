@@ -2,6 +2,7 @@ defmodule BusybodyWeb.Journeys.NoEmailTest do
   # Not async: it turns email off, and captures the log.
   use BusybodyWeb.ConnCase, async: false
 
+  import Busybody.AccountsFixtures
   import BusybodyWeb.Journeys
   import ExUnit.{CaptureIO, CaptureLog}
   import PhoenixTest
@@ -41,5 +42,22 @@ defmodule BusybodyWeb.Journeys.NoEmailTest do
     |> visit(~p"/users/log-in")
     |> enter_password("boss@example.com", "a new long password")
     |> assert_path(~p"/users/two-step")
+  end
+
+  test "an admin whose two-step sign-in is reset from the server signs in and sets it up again",
+       %{conn: conn} do
+    admin = set_password(user_fixture())
+    open = conn |> sign_in(admin) |> click_link("Users")
+
+    assert capture_io(fn -> Release.reset_two_step(admin.email) end) =~ "signed out"
+
+    open
+    |> click_link("Sources")
+    |> assert_path(~p"/users/log-in")
+    |> enter_password(admin.email, valid_user_password())
+    |> assert_path(~p"/users/two-step/setup")
+    |> turn_on_two_step()
+    |> click_link("I have saved them")
+    |> assert_path(~p"/")
   end
 end
