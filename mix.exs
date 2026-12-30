@@ -14,8 +14,11 @@ defmodule Busybody.MixProject do
       listeners: [Phoenix.CodeReloader],
       docs: [
         main: "readme",
-        extras: ["README.md", "LICENSE"],
-        assets: %{"priv/static/images" => "priv/static/images"}
+        extras: ["README.md", "SECURITY.md", "LICENSE"],
+        assets: %{
+          "priv/static/images" => "priv/static/images",
+          "docs/images" => "docs/images"
+        }
       ],
       test_coverage: [summary: [threshold: 85]],
       dialyzer: [plt_local_path: "priv/plts", plt_add_apps: [:ex_unit, :phoenix_test]]

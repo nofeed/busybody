@@ -5,7 +5,10 @@ defmodule BusybodyWeb.Journeys do
 
   import Busybody.AccountsFixtures, only: [code: 1, valid_user_password: 0]
   import ExUnit.Assertions
+  import Phoenix.ConnTest, only: [build_conn: 0, get: 2]
   import PhoenixTest
+
+  @endpoint BusybodyWeb.Endpoint
 
   @doc "Signs in somebody who has `valid_user_password/0`, with a code if they need one."
   def sign_in(conn, user) do
@@ -84,6 +87,26 @@ defmodule BusybodyWeb.Journeys do
     assert_receive %{event: "disconnect", topic: topic}
     assert topic == Plug.Conn.get_session(session.conn, :live_socket_id)
     visit(session, session.current_path)
+  end
+
+  def look_up(session, text) do
+    session
+    |> fill_in("Values to look up", with: text)
+    |> click_button("Look up")
+    |> assert_has("#known", timeout: 1000)
+  end
+
+  @doc "The address of a blocklist with its token, from the page that shows it once."
+  def shown_address(session) do
+    [url] = texts(session, "#token-url")
+    String.trim(url)
+  end
+
+  @doc "What a firewall gets at the address: the status, and the lines."
+  def pull(address) do
+    %URI{path: path, query: query} = URI.parse(address)
+    conn = get(build_conn(), "#{path}?#{query}")
+    {conn.status, String.split(conn.resp_body, "\n", trim: true)}
   end
 
   def texts(session, selector) do
