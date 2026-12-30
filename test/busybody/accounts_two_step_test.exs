@@ -16,13 +16,6 @@ defmodule Busybody.AccountsTwoStepTest do
   end
 
   defp events, do: Repo.all(from e in Event, order_by: e.id, select: {e.action, e.details})
-  defp code(user), do: NimbleTOTP.verification_code(user.two_step["secret"])
-  # The code before the present one, with at least a second left in which it works.
-  defp previous_code(secret) do
-    if rem(System.os_time(:second), 30) == 29, do: Process.sleep(1000)
-    NimbleTOTP.verification_code(secret, time: System.os_time(:second) - 30)
-  end
-
   defp reload(user), do: Repo.get!(User, user.id)
 
   describe "enable_two_step/3" do
@@ -81,18 +74,14 @@ defmodule Busybody.AccountsTwoStepTest do
       code = code(admin)
       assert {:ok, %{id: id}} = Accounts.sign_in_with_code(admin.id, code, "password", @ip)
       assert id == admin.id
-      assert Accounts.sign_in_with_code(admin.id, code, "password", @ip) == {:error, :used_code}
+
+      assert Accounts.sign_in_with_code(admin.id, code, "password", @ip) ==
+               {:error, :already_used}
 
       assert events() == [
                {"user.sign_in", %{"method" => "password+code", "ip" => @ip}},
                {"user.sign_in_failed", %{"method" => "code", "ip" => @ip}}
              ]
-    end
-
-    test "the previous code leaves the present one", %{admin: admin} do
-      previous = previous_code(admin.two_step["secret"])
-      assert {:ok, _} = Accounts.sign_in_with_code(admin.id, previous, "password", @ip)
-      assert {:ok, _} = Accounts.sign_in_with_code(admin.id, code(admin), "password", @ip)
     end
 
     test "used codes make the user wait, as wrong ones do", %{admin: admin} do

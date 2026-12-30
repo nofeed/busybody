@@ -519,7 +519,7 @@ defmodule Busybody.Accounts do
           method :: String.t(),
           ip :: String.t()
         ) ::
-          {:ok, User.t()} | {:error, :invalid | :used_code} | refused()
+          {:ok, User.t()} | {:error, :invalid | :already_used} | refused()
   def sign_in_with_code(user_id, code, method, ip) do
     key = "code:#{user_id}"
 
@@ -557,7 +557,7 @@ defmodule Busybody.Accounts do
             {:ok, put_two_step(user, %{two_step | "used_at" => time})}
 
           code_time(secret, code, now, nil) ->
-            {:error, :used_code}
+            {:error, :already_used}
 
           hash in backup ->
             {:ok, put_two_step(user, %{two_step | "backup" => backup -- [hash]})}

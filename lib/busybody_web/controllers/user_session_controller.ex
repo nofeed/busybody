@@ -89,7 +89,7 @@ defmodule BusybodyWeb.UserSessionController do
       {:error, :invalid} ->
         conn |> put_flash(:error, "That code is not right.") |> redirect(to: ~p"/users/two-step")
 
-      {:error, :used_code} ->
+      {:error, :already_used} ->
         conn
         |> put_flash(
           :error,
