@@ -119,6 +119,30 @@ grep -Eqx '[0-9.]+' <<<"$client" || fail "it stored no single address for a requ
   fail "it takes $client for the client, which is Caddy or forged"
 step "behind Caddy, it knows the address of the client"
 
+link=$(release sign_in_link | grep -o 'https://localhost/users/log-in/[^ ]*') || fail "no sign-in link"
+jar=$(mktemp)
+csrf=$(through_caddy -c "$jar" "$link" | grep -o 'name="_csrf_token"[^>]*value="[^"]*"' | head -1 |
+  sed 's/.*value="//; s/"$//')
+cookies=$(through_caddy -b "$jar" -D - -o /dev/null --data-urlencode "_csrf_token=$csrf" \
+  --data-urlencode "user[token]=${link##*/}" -d "user[remember_me]=true" \
+  https://localhost/users/log-in | grep -i '^set-cookie:') || fail "signing in sets no cookies"
+rm -f "$jar"
+for name in _busybody_key _busybody_web_user_remember_me; do
+  cookie=$(grep "$name=" <<<"$cookies") || fail "signing in does not set $name"
+  grep -qi '; secure' <<<"$cookie" && grep -qi '; httponly' <<<"$cookie" ||
+    fail "$name is not Secure and HttpOnly"
+done
+step "behind Caddy, the cookies are Secure and HttpOnly"
+
+websocket() {
+  through_caddy --http1.1 --max-time 5 -o /dev/null -w '%{http_code}' -H "Origin: $1" \
+    -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" \
+    -H "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==" "https://localhost/live/websocket?vsn=2.0.0" || true
+}
+[ "$(websocket https://localhost)" = 101 ] || fail "the WebSocket does not open"
+[ "$(websocket https://evil.example)" = 403 ] || fail "the WebSocket opens for another website"
+step "behind Caddy, the WebSocket refuses another website"
+
 redirected=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Host: busybody.example" \
   http://localhost:4000/users/log-in/visible-secret)
 [ "$redirected" = https://localhost/users/log-in/visible-secret ] || fail "http does not lead to https"

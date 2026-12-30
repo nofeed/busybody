@@ -4,6 +4,8 @@ defmodule BusybodyWeb.RequestLogTest do
 
   import ExUnit.CaptureLog
 
+  alias Busybody.Sources.Connector
+
   setup :register_and_log_in_user
 
   setup do
@@ -23,5 +25,20 @@ defmodule BusybodyWeb.RequestLogTest do
     assert log =~ "GET /users/log-in\n"
     assert log =~ "GET /feeds/none.txt\n"
     refute log =~ "visible-secret"
+  end
+
+  test "codes and the secrets of sources are not logged" do
+    secrets =
+      for name <- Connector.names(),
+          field <- Connector.module(name).config_schema(),
+          field.secret,
+          do: field.key
+
+    assert "auth_key" in secrets
+
+    keys = ["code" | secrets]
+
+    assert Phoenix.Logger.filter_values(Map.from_keys(keys, "visible")) ==
+             Map.from_keys(keys, "[FILTERED]")
   end
 end

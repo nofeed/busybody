@@ -1,6 +1,8 @@
 defmodule BusybodyWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :busybody
 
+  import Phoenix.Controller, only: [put_secure_browser_headers: 2]
+
   # The session will be stored in the cookie and signed,
   # this means its contents can be read but not tampered with.
   # Set :encryption_salt if you would also like to encrypt it.
@@ -15,6 +17,16 @@ defmodule BusybodyWeb.Endpoint do
     websocket: [connect_info: [:peer_data, :x_headers, session: @session_options]],
     longpoll: [connect_info: [:peer_data, :x_headers, session: @session_options]]
 
+  @security_headers %{
+    "content-security-policy" => "default-src 'none'; frame-ancestors 'none'",
+    "permissions-policy" =>
+      Enum.map_join(
+        ~w(accelerometer camera display-capture geolocation gyroscope magnetometer microphone midi payment usb),
+        ", ",
+        &"#{&1}=()"
+      )
+  }
+
   # Serve at "/" the static files from "priv/static" directory.
   #
   # When code reloading is disabled (e.g., in production),
@@ -25,6 +37,7 @@ defmodule BusybodyWeb.Endpoint do
     from: :busybody,
     gzip: not code_reloading?,
     only: BusybodyWeb.static_paths(),
+    headers: @security_headers,
     raise_on_missing_only: code_reloading?
 
   # Code reloading can be explicitly enabled under the
@@ -36,16 +49,21 @@ defmodule BusybodyWeb.Endpoint do
     plug Phoenix.Ecto.CheckRepoStatus, otp_app: :busybody
   end
 
-  plug Phoenix.LiveDashboard.RequestLogger,
-    param_key: "request_logger",
-    cookie_key: "request_logger"
+  # After live reload, which shows a frame.
+  plug :put_secure_browser_headers, @security_headers
+
+  if Application.compile_env(:busybody, :dev_routes) do
+    plug Phoenix.LiveDashboard.RequestLogger,
+      param_key: "request_logger",
+      cookie_key: "request_logger"
+  end
 
   plug Plug.RequestId
   plug BusybodyWeb.ClientIp
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {__MODULE__, :log_level, []}
 
   plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
+    parsers: [:urlencoded, :json],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()
 
