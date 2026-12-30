@@ -358,7 +358,13 @@ defmodule Busybody.BlocklistsTest do
 
       # The sandbox has no time limit for a connection, so this one is real, and sees no blocklist.
       impatient =
-        start_supervised!({Repo, name: nil, pool: DBConnection.ConnectionPool, timeout: 100})
+        start_supervised!(
+          {Repo,
+           name: nil,
+           pool: DBConnection.ConnectionPool,
+           timeout: 100,
+           parameters: [idle_in_transaction_session_timeout: "100ms"]}
+        )
 
       pull_from(impatient)
 
