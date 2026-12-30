@@ -35,19 +35,6 @@ defmodule BusybodyWeb.Journeys.AccountsTest do
     |> within("#user-#{user.id}", &click_button(&1, button))
   end
 
-  # What a browser does with an open page whose session ends: it connects again.
-  defp assert_disconnected(session) do
-    assert_receive %{event: "disconnect", topic: topic}
-    assert topic == get_session(session.conn, :live_socket_id)
-    visit(session, session.current_path)
-  end
-
-  defp open_page(session, link) do
-    session = click_link(session, link)
-    BusybodyWeb.Endpoint.subscribe(get_session(session.conn, :live_socket_id))
-    session
-  end
-
   test "a right code after 5 minutes: log in again", %{conn: conn} do
     admin = set_password(user_fixture())
 

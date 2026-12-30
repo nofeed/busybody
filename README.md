@@ -120,7 +120,7 @@ $ docker compose exec app /app/bin/busybody eval 'Busybody.Release.reset_two_ste
 ```
 
 The first prints a link that works once, for 15 minutes. The second turns off two-step sign-in for
-somebody who lost their phone and their backup codes.
+somebody who lost their phone and their backup codes, and signs them out.
 
 ## Change the key of the secrets
 
