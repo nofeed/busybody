@@ -55,6 +55,23 @@ defmodule BusybodyWeb.ConnCase do
     )
   end
 
+  @doc "Setup helper for a server without email, as in production. Not for async tests."
+  def turn_email_off(_context) do
+    before = Application.fetch_env!(:busybody, Busybody.Mailer)
+    local = Application.fetch_env(:swoosh, :local)
+    Application.put_env(:busybody, Busybody.Mailer, adapter: Swoosh.Adapters.Local)
+    Application.put_env(:swoosh, :local, false)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      Application.put_env(:busybody, Busybody.Mailer, before)
+
+      case local do
+        {:ok, value} -> Application.put_env(:swoosh, :local, value)
+        :error -> Application.delete_env(:swoosh, :local)
+      end
+    end)
+  end
+
   @doc """
   Setup helper that registers and logs in users.
 

@@ -7,20 +7,11 @@ defmodule BusybodyWeb.Journeys.PasswordTest do
   import ExUnit.CaptureLog
   import PhoenixTest
 
-  alias Busybody.{Accounts, Repo}
-  alias Busybody.Accounts.{User, UserToken}
+  alias Busybody.Accounts
   alias BusybodyWeb.FirstAdmin
 
   @new_password "a new long password"
   @used "That code was already used. Wait until your app shows the next one."
-
-  defp save_password(session, password) do
-    session
-    |> visit(~p"/users/settings")
-    |> fill_in("New password", with: password)
-    |> fill_in("Confirm new password", with: password)
-    |> click_button("Save Password")
-  end
 
   defp assert_saved(session) do
     session
@@ -30,20 +21,12 @@ defmodule BusybodyWeb.Journeys.PasswordTest do
     |> assert_path(~p"/sources")
   end
 
-  defp signed_in_minutes_ago(minutes) do
-    time = DateTime.add(DateTime.utc_now(:second), -minutes, :minute)
-    Repo.update_all(UserToken, set: [authenticated_at: time])
-  end
-
   test "the first admin turns on two-step sign-in, then sets a first password", %{conn: conn} do
     log = capture_log(fn -> FirstAdmin.log_link("boss@example.com") end)
     setup = conn |> visit(link(log)) |> click_button("Confirm and log in only this time")
 
     setup
-    |> fill_in("Then enter the 6 digits it shows",
-      with: NimbleTOTP.verification_code(two_step_secret(setup))
-    )
-    |> click_button("Turn on")
+    |> turn_on_two_step()
     |> click_link("I have saved them")
     |> save_password(@new_password)
     |> assert_saved()
@@ -124,10 +107,7 @@ defmodule BusybodyWeb.Journeys.PasswordTest do
       |> assert_path(~p"/users/two-step")
       |> assert_has("#flash-error", text: @used)
 
-    user = Repo.get!(User, admin.id)
-    two_step = Map.update!(user.two_step, "used_at", &(&1 - 60))
-    user |> Ecto.Changeset.change(two_step: two_step) |> Repo.update!()
-
+    wait_for_next_code(admin.email)
     again |> enter_code(code(admin)) |> assert_path(~p"/")
   end
 

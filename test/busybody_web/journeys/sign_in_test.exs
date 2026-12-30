@@ -73,11 +73,7 @@ defmodule BusybodyWeb.Journeys.SignInTest do
       |> fill_in("Then enter the 6 digits it shows", with: "not a code")
       |> click_button("Turn on")
       |> assert_has("#flash-error", text: "That code is not right.")
-      |> fill_in("Then enter the 6 digits it shows",
-        with: NimbleTOTP.verification_code(two_step_secret(setup))
-      )
-      |> click_button("Turn on")
-      |> assert_has("#backup-codes li", count: 10)
+      |> turn_on_two_step()
 
     [backup | _others] = texts(done, "#backup-codes li")
 

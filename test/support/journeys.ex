@@ -3,8 +3,20 @@ defmodule BusybodyWeb.Journeys do
 
   use BusybodyWeb, :verified_routes
 
+  import Busybody.AccountsFixtures, only: [code: 1, valid_user_password: 0]
   import ExUnit.Assertions
+  import Phoenix.ConnTest, only: [build_conn: 0, get: 2]
   import PhoenixTest
+
+  @endpoint BusybodyWeb.Endpoint
+
+  @doc "Signs in somebody who has `valid_user_password/0`, with a code if they need one."
+  def sign_in(conn, user) do
+    session =
+      conn |> visit(~p"/users/log-in") |> enter_password(user.email, valid_user_password())
+
+    if user.two_step, do: enter_code(session, code(user)), else: session
+  end
 
   def enter_password(session, email, password) do
     within(session, "#login_form_password", fn form ->
@@ -29,13 +41,59 @@ defmodule BusybodyWeb.Journeys do
   end
 
   def link(text) do
-    [path] = Regex.run(~r"/users/log-in/[\w-]+", text)
+    [path] = Regex.run(~r"/users/(?:log-in|settings/confirm-email)/[\w-]+", text)
     path
   end
 
-  def two_step_secret(session) do
+  def turn_on_two_step(session) do
     [key] = texts(session, "#secret")
-    key |> String.replace(" ", "") |> Base.decode32!(padding: false)
+    secret = key |> String.replace(" ", "") |> Base.decode32!(padding: false)
+
+    session
+    |> fill_in("Then enter the 6 digits it shows", with: NimbleTOTP.verification_code(secret))
+    |> click_button("Turn on")
+    |> assert_has("#backup-codes li", count: 10)
+  end
+
+  @doc "Makes the code that `email` used last one of a minute earlier, so that the present one works."
+  def wait_for_next_code(email) do
+    user = Busybody.Accounts.get_user_by_email(email)
+    two_step = Map.update!(user.two_step, "used_at", &(&1 - 60))
+    user |> Ecto.Changeset.change(two_step: two_step) |> Busybody.Repo.update!()
+  end
+
+  def save_password(session, password) do
+    session
+    |> visit(~p"/users/settings")
+    |> fill_in("New password", with: password)
+    |> fill_in("Confirm new password", with: password)
+    |> click_button("Save Password")
+  end
+
+  @doc "Makes every session as old as if its user had signed in then."
+  def signed_in_minutes_ago(minutes) do
+    time = DateTime.add(DateTime.utc_now(:second), -minutes, :minute)
+    Busybody.Repo.update_all(Busybody.Accounts.UserToken, set: [authenticated_at: time])
+  end
+
+  def look_up(session, text) do
+    session
+    |> fill_in("Values to look up", with: text)
+    |> click_button("Look up")
+    |> assert_has("#known", timeout: 1000)
+  end
+
+  @doc "The address of a blocklist with its token, from the page that shows it once."
+  def shown_address(session) do
+    [url] = texts(session, "#token-url")
+    String.trim(url)
+  end
+
+  @doc "What a firewall gets at the address: the status, and the lines."
+  def pull(address) do
+    %URI{path: path, query: query} = URI.parse(address)
+    conn = get(build_conn(), "#{path}?#{query}")
+    {conn.status, String.split(conn.resp_body, "\n", trim: true)}
   end
 
   def texts(session, selector) do
