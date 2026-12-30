@@ -103,8 +103,16 @@ config :logger, :default_formatter,
 config :phoenix, :json_library, JSON
 config :postgrex, :json_library, JSON
 
-# Tokens give access, and pasted text can hold personal data, so they stay out of the logs.
-config :phoenix, :filter_parameters, ["password", "token", "paste", "text"]
+# These give access, and pasted text can hold personal data, so they stay out of the logs.
+config :phoenix, :filter_parameters, [
+  "password",
+  "token",
+  "code",
+  "secret",
+  "auth_key",
+  "paste",
+  "text"
+]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

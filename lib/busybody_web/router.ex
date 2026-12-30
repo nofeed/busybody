@@ -12,7 +12,9 @@ defmodule BusybodyWeb.Router do
 
     plug :put_secure_browser_headers, %{
       "content-security-policy" =>
-        "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
+        "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+      # A page can show secrets, and stays readable in the browser's cache after signing out.
+      "cache-control" => "no-store"
     }
 
     plug :fetch_current_scope_for_user
@@ -20,7 +22,7 @@ defmodule BusybodyWeb.Router do
 
   pipeline :feed do
     plug :put_secure_browser_headers, %{
-      "content-security-policy" => "default-src 'none'",
+      "content-security-policy" => "default-src 'none'; frame-ancestors 'none'",
       "referrer-policy" => "no-referrer"
     }
   end
