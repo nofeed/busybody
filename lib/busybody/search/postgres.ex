@@ -10,6 +10,8 @@ defmodule Busybody.Search.Postgres do
   alias Busybody.Repo
 
   @max_inside 100
+  @batch_size 1_000
+  @fields [:id, :type, :value, :tlp]
 
   @impl true
   def lookup([], _now), do: %{known: [], covered: [], missing: []}
@@ -43,14 +45,18 @@ defmodule Busybody.Search.Postgres do
     found = Enum.uniq_by(exact ++ around ++ inside, fn {observable, _} -> observable.id end)
 
     found
-    |> Enum.map(&elem(&1, 0))
-    |> Intel.assess(now)
-    |> Enum.zip_with(found, fn {observable, _reasons}, {_, relation} ->
-      %{
-        observable: observable,
-        relation: relation,
-        known_ips: Map.get(known_ips, observable.value, 0)
-      }
+    |> Enum.chunk_every(@batch_size)
+    |> Enum.flat_map(fn batch ->
+      batch
+      |> Enum.map(&elem(&1, 0))
+      |> Intel.assess(now)
+      |> Enum.zip_with(batch, fn {observable, _reasons}, {_, relation} ->
+        %{
+          observable: Ecto.reset_fields(observable, [:source_reports]),
+          relation: relation,
+          known_ips: Map.get(known_ips, observable.value, 0)
+        }
+      end)
     end)
   end
 
@@ -81,7 +87,7 @@ defmodule Busybody.Search.Postgres do
         dynamic([o], ^same or (o.type == ^type and o.value in ^values))
       end)
 
-    from(o in Observable, where: ^same)
+    from(o in Observable, where: ^same, select: struct(o, @fields))
     |> Repo.all()
     |> Map.new(&{{&1.type, &1.value}, &1})
   end
@@ -93,7 +99,7 @@ defmodule Busybody.Search.Postgres do
         on: fragment("? >> ?::inet", o.ip, s.value),
         where: o.type in [:ipv4_cidr, :ipv6_cidr],
         order_by: [desc: o.score, asc: o.id],
-        select: {o, s.value}
+        select: {struct(o, @fields), s.value}
     )
   end
 
@@ -113,7 +119,7 @@ defmodule Busybody.Search.Postgres do
       join: o in Observable,
       on: o.id == b.id,
       order_by: [desc: o.score, asc: o.id],
-      select: {o, b.value}
+      select: {struct(o, @fields), b.value}
     )
     |> with_cte("found", as: ^found, materialized: true)
     |> Repo.all()

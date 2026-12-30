@@ -113,6 +113,18 @@ defmodule Busybody.Search.PostgresTest do
     assert score.(31) == {0, :unknown}
   end
 
+  test "keeps the order and the verdicts of a long list, but not its reports" do
+    values = for n <- 1..1_001, do: "v#{n}.example.com"
+    ingest(source_fixture(%{confidence: 80}), for(value <- values, do: {:domain, value}))
+
+    %{known: known} = values |> Enum.join("\n") |> Extractor.extract() |> Search.lookup(@now)
+
+    assert Enum.map(known, &{&1.observable.value, &1.observable.verdict}) ==
+             Enum.map(values, &{&1, :malicious})
+
+    refute Enum.any?(known, &Ecto.assoc_loaded?(&1.observable.source_reports))
+  end
+
   test "nothing to look up" do
     assert lookup("hello") == {[], []}
   end
