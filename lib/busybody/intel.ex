@@ -282,10 +282,18 @@ defmodule Busybody.Intel do
   @doc "The `count` observables that sources reported last for the first time, scored as of `now`."
   @spec newest(DateTime.t(), pos_integer()) :: [Observable.t()]
   def newest(now, count) do
-    for {observable, _reasons} <-
-          from(o in live(now), order_by: [desc: o.id], limit: ^count) |> Repo.all() |> assess(now),
-        do: observable
+    assessed(from(o in live(now), order_by: [desc: o.id], limit: ^count), now)
   end
+
+  @doc "Scored as of `now`, with their reports."
+  @spec by_id([pos_integer()], DateTime.t()) :: %{pos_integer() => Observable.t()}
+  def by_id([], _now), do: %{}
+
+  def by_id(ids, now),
+    do: from(o in Observable, where: o.id in ^ids) |> assessed(now) |> Map.new(&{&1.id, &1})
+
+  defp assessed(query, now),
+    do: for({observable, _reasons} <- query |> Repo.all() |> assess(now), do: observable)
 
   defp live(now), do: from(o in Observable, where: o.expires_at > ^now)
 

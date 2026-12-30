@@ -643,10 +643,21 @@ defmodule BusybodyWeb.SearchLive do
     |> assign(counts: Map.new(groups, fn {group, rows} -> {group, length(rows)} end))
     |> then(
       &Enum.reduce(groups, &1, fn {group, rows}, socket ->
-        stream(socket, group, rows |> Enum.take(@max_rows) |> decorate(socket), reset: true)
+        rows = rows |> Enum.take(@max_rows) |> with_reports(group) |> decorate(socket)
+        stream(socket, group, rows, reset: true)
       end)
     )
   end
+
+  defp with_reports(rows, :known) do
+    observables = rows |> Enum.map(& &1.observable.id) |> Intel.by_id(DateTime.utc_now())
+
+    for row <- rows,
+        observable = observables[row.observable.id],
+        do: %{row | observable: observable}
+  end
+
+  defp with_reports(rows, _group), do: rows
 
   # The value of a row, if it was pasted. The others are only related to one that was.
   defp pasted(%{match: match}), do: {match.type, match.value}

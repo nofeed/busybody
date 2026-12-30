@@ -9,7 +9,8 @@ defmodule Busybody.Search do
 
   @typedoc """
   A known observable, and the searched value that led to it: the value itself, an address or
-  network inside it (`:contains`), or a network around it (`:inside`).
+  network inside it (`:contains`), or a network around it (`:inside`). The observable has its score,
+  verdict and marking, but not its reports: those of a long list don't fit in memory.
   """
   @type known :: %{
           observable: Observable.t(),
