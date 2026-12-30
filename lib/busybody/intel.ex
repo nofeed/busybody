@@ -394,6 +394,7 @@ defmodule Busybody.Intel do
   defp scoring(work) do
     Repo.transact(
       fn ->
+        Repo.put_time_limit("statement_timeout", @scoring_timeout)
         Repo.query!("SELECT pg_advisory_xact_lock(1, 1)")
         work.()
       end,

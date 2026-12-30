@@ -62,4 +62,32 @@ defmodule Busybody.IntelConcurrencyTest do
                ])
     end
   end
+
+  test "scoring waits for its turn longer than one statement may take" do
+    test = self()
+
+    holder =
+      Task.async(fn ->
+        Sandbox.unboxed_run(Repo, fn ->
+          Repo.transact(fn ->
+            Repo.query!("SELECT pg_advisory_xact_lock(1, 1)")
+            send(test, :locked)
+            Process.sleep(300)
+            {:ok, :released}
+          end)
+        end)
+      end)
+
+    assert_receive :locked
+
+    assert {:ok, :ok} =
+             Sandbox.unboxed_run(Repo, fn ->
+               Repo.transact(fn ->
+                 Repo.query!("SET LOCAL statement_timeout = '100ms'")
+                 {:ok, Intel.rescore(@now)}
+               end)
+             end)
+
+    assert Task.await(holder) == {:ok, :released}
+  end
 end

@@ -5,6 +5,8 @@ psql --set ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
   --set owner_password="$BUSYBODY_OWNER_PASSWORD" --set app_password="$BUSYBODY_APP_PASSWORD" <<'SQL'
 CREATE ROLE busybody_owner LOGIN PASSWORD :'owner_password';
 CREATE ROLE busybody_app LOGIN PASSWORD :'app_password';
+ALTER ROLE busybody_app SET statement_timeout = '60s';
+ALTER ROLE busybody_app SET idle_in_transaction_session_timeout = '60s';
 -- The order of text is PostgreSQL's own. With that of the operating system, a newer image could
 -- change it under the indexes, which then miss rows until they are built again.
 CREATE DATABASE busybody OWNER busybody_owner TEMPLATE template0
