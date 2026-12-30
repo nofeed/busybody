@@ -59,7 +59,6 @@ defmodule Busybody.AccountsFixtures do
     user |> Ecto.Changeset.change(two_step: two_step) |> Busybody.Repo.update!()
   end
 
-  @doc "The code that the user's authenticator app shows now."
   def code(user), do: NimbleTOTP.verification_code(user.two_step["secret"])
 
   @doc "The code before the present one, with at least a second left in which it works."

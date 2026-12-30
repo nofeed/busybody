@@ -572,8 +572,7 @@ defmodule Busybody.Accounts do
     end
   end
 
-  # When the app showed the code. That of the last 30 seconds works too, for a slow typist or a
-  # clock that is a little off. One from `used_at` or before does not.
+  # The code of the last 30 seconds works too, for a slow typist or a clock that is a little off.
   defp code_time(secret, code, now, used_at),
     do: Enum.find([now, now - 30], &NimbleTOTP.valid?(secret, code, time: &1, since: used_at))
 

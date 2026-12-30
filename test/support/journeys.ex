@@ -18,7 +18,6 @@ defmodule BusybodyWeb.Journeys do
   def enter_code(session, code),
     do: session |> fill_in("Code", with: code) |> click_button("Log in")
 
-  @doc "Asks for a link on the sign-in page. Returns the path in the email too."
   def ask_for_link(session, email) do
     session =
       within(session, "#login_form_magic", fn form ->
@@ -29,13 +28,11 @@ defmodule BusybodyWeb.Journeys do
     {assert_has(session, "#flash-info", text: "you will receive instructions"), link(body)}
   end
 
-  @doc "The path of the sign-in link in an email or a log."
   def link(text) do
     [path] = Regex.run(~r"/users/log-in/[\w-]+", text)
     path
   end
 
-  @doc "The key that the page for setting up two-step sign-in shows."
   def two_step_secret(session) do
     [key] = texts(session, "#secret")
     key |> String.replace(" ", "") |> Base.decode32!(padding: false)

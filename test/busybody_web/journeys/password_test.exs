@@ -124,7 +124,6 @@ defmodule BusybodyWeb.Journeys.PasswordTest do
       |> assert_path(~p"/users/two-step")
       |> assert_has("#flash-error", text: @used)
 
-    # As if the code had been used 60 seconds earlier.
     user = Repo.get!(User, admin.id)
     two_step = Map.update!(user.two_step, "used_at", &(&1 - 60))
     user |> Ecto.Changeset.change(two_step: two_step) |> Repo.update!()
