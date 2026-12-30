@@ -1,6 +1,6 @@
 <p align="center"><img src="priv/static/images/icon.png" alt="" width="120"></p>
 <h1 align="center">busybody</h1>
-<p align="center">Threat intelligence for security analysts, on your own server.</p>
+<p align="center">Open-source cyber threat intelligence for security analysts.</p>
 
 busybody reads public lists of malicious IP addresses, networks, domains, URLs and file hashes. It
 merges them and scores each value from 0 to 100. Paste an alert to see what the lists say about it,
