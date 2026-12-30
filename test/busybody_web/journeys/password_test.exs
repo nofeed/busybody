@@ -7,8 +7,7 @@ defmodule BusybodyWeb.Journeys.PasswordTest do
   import ExUnit.CaptureLog
   import PhoenixTest
 
-  alias Busybody.{Accounts, Repo}
-  alias Busybody.Accounts.User
+  alias Busybody.Accounts
   alias BusybodyWeb.FirstAdmin
 
   @new_password "a new long password"
@@ -108,10 +107,7 @@ defmodule BusybodyWeb.Journeys.PasswordTest do
       |> assert_path(~p"/users/two-step")
       |> assert_has("#flash-error", text: @used)
 
-    user = Repo.get!(User, admin.id)
-    two_step = Map.update!(user.two_step, "used_at", &(&1 - 60))
-    user |> Ecto.Changeset.change(two_step: two_step) |> Repo.update!()
-
+    wait_for_next_code(admin.email)
     again |> enter_code(code(admin)) |> assert_path(~p"/")
   end
 

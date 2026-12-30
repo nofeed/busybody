@@ -583,14 +583,22 @@ defmodule Busybody.Accounts do
 
   @doc """
   Turns off another user's two-step sign-in, when they lost their app and their backup codes.
-  Returns their sessions, to disconnect: an admin then has to set it up again.
+  Signs them out, and returns the sessions they had, to disconnect.
   """
   @spec reset_two_step(Scope.t(), id :: String.t()) ::
           {:ok, [UserToken.t()]} | {:error, :not_allowed}
   def reset_two_step(%Scope{} = scope, id) do
     change_other_user(scope, id, "user.two_step_reset", %{}, fn user ->
       clear_two_step(user)
-      sessions(user)
+
+      {_count, sessions} =
+        Repo.delete_all(
+          from t in UserToken,
+            where: t.user_id == ^user.id and t.context == "session",
+            select: t
+        )
+
+      sessions
     end)
   end
 
