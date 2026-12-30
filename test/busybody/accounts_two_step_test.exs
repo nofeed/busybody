@@ -16,7 +16,6 @@ defmodule Busybody.AccountsTwoStepTest do
   end
 
   defp events, do: Repo.all(from e in Event, order_by: e.id, select: {e.action, e.details})
-  defp code(user), do: NimbleTOTP.verification_code(user.two_step["secret"])
   defp reload(user), do: Repo.get!(User, user.id)
 
   describe "enable_two_step/3" do
@@ -42,6 +41,16 @@ defmodule Busybody.AccountsTwoStepTest do
       assert [{"user.two_step_on", %{}}] = events()
       assert Accounts.enable_two_step(scope, secret, "123456") == {:error, :already_on}
     end
+
+    test "with the previous code leaves the present one to sign in with" do
+      user = user_fixture(%{role: :analyst})
+      {secret, _uri} = Accounts.new_two_step(user)
+      scope = user_scope_fixture(user)
+
+      assert {:ok, _codes} = Accounts.enable_two_step(scope, secret, previous_code(secret))
+      code = NimbleTOTP.verification_code(secret)
+      assert {:ok, _user} = Accounts.sign_in_with_code(user.id, code, "password", @ip)
+    end
   end
 
   test "only admins must set it up" do
@@ -65,12 +74,23 @@ defmodule Busybody.AccountsTwoStepTest do
       code = code(admin)
       assert {:ok, %{id: id}} = Accounts.sign_in_with_code(admin.id, code, "password", @ip)
       assert id == admin.id
-      assert Accounts.sign_in_with_code(admin.id, code, "password", @ip) == {:error, :invalid}
+
+      assert Accounts.sign_in_with_code(admin.id, code, "password", @ip) ==
+               {:error, :already_used}
 
       assert events() == [
                {"user.sign_in", %{"method" => "password+code", "ip" => @ip}},
                {"user.sign_in_failed", %{"method" => "code", "ip" => @ip}}
              ]
+    end
+
+    test "used codes make the user wait, as wrong ones do", %{admin: admin} do
+      code = code(admin)
+      assert {:ok, _} = Accounts.sign_in_with_code(admin.id, code, "password", @ip)
+      for _ <- 1..5, do: Accounts.sign_in_with_code(admin.id, code, "password", @ip)
+
+      assert {:error, {:retry_after, _wait}} =
+               Accounts.sign_in_with_code(admin.id, code, "password", @ip)
     end
 
     test "a backup code works once, in any case and with or without the hyphen", %{admin: admin} do

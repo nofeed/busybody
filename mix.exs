@@ -18,7 +18,7 @@ defmodule Busybody.MixProject do
         assets: %{"priv/static/images" => "priv/static/images"}
       ],
       test_coverage: [summary: [threshold: 85]],
-      dialyzer: [plt_local_path: "priv/plts", plt_add_apps: [:ex_unit]]
+      dialyzer: [plt_local_path: "priv/plts", plt_add_apps: [:ex_unit, :phoenix_test]]
     ]
   end
 

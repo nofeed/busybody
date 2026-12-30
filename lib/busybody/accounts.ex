@@ -486,34 +486,32 @@ defmodule Busybody.Accounts do
   def enable_two_step(%Scope{user: %User{id: id}} = scope, secret, code) do
     Repo.transact(fn ->
       user = Repo.one!(from u in User, where: u.id == ^id, lock: "FOR UPDATE")
-      now = System.os_time(:second)
 
       cond do
         two_step?(user) ->
           {:error, :already_on}
 
-        not app_code?(secret, normalize_code(code), now, nil) ->
-          {:error, :invalid_code}
+        time = code_time(secret, normalize_code(code), System.os_time(:second), nil) ->
+          turn_on_two_step(scope, user, secret, time)
 
         true ->
-          turn_on_two_step(scope, user, secret, now)
+          {:error, :invalid_code}
       end
     end)
   end
 
-  defp turn_on_two_step(scope, user, secret, now) do
+  defp turn_on_two_step(scope, user, secret, code_time) do
     codes = for _ <- 1..10, do: Base.encode32(:crypto.strong_rand_bytes(5), case: :lower)
     backup = Enum.map(codes, &:crypto.hash(:sha256, &1))
-    two_step = %{"secret" => secret, "used_at" => now, "backup" => backup}
-    user |> Ecto.Changeset.change(two_step: two_step) |> Repo.update!()
+    put_two_step(user, %{"secret" => secret, "used_at" => code_time, "backup" => backup})
     Audit.log!(scope, "user.two_step_on", user.email)
     {:ok, Enum.map(codes, &(String.slice(&1, 0, 4) <> "-" <> String.slice(&1, 4, 4)))}
   end
 
   @doc """
   Finishes a sign-in with a code from the authenticator app, or with a backup code, which then
-  stops working. Wrong codes make the user wait as wrong passwords do. `method` is how the first
-  step was made, for the audit log.
+  stops working. Wrong and used codes make the user wait as wrong passwords do. `method` is how the
+  first step was made, for the audit log.
   """
   @spec sign_in_with_code(
           user_id :: integer(),
@@ -521,7 +519,7 @@ defmodule Busybody.Accounts do
           method :: String.t(),
           ip :: String.t()
         ) ::
-          {:ok, User.t()} | {:error, :invalid} | refused()
+          {:ok, User.t()} | {:error, :invalid | :already_used} | refused()
   def sign_in_with_code(user_id, code, method, ip) do
     key = "code:#{user_id}"
 
@@ -531,8 +529,9 @@ defmodule Busybody.Accounts do
           Attempts.clear(key)
           signed_in(user, method <> "+code", ip)
 
-        {:error, :invalid} ->
+        {:error, reason} ->
           wrong_code(user_id, ip)
+          {:error, reason}
       end
     end
   end
@@ -540,7 +539,6 @@ defmodule Busybody.Accounts do
   defp wrong_code(user_id, ip) do
     subject = if user = Repo.get(User, user_id), do: user.email, else: "unknown user"
     Audit.log!(nil, "user.sign_in_failed", subject, %{method: "code", ip: ip})
-    {:error, :invalid}
   end
 
   # The lock keeps a code from being used twice at once.
@@ -550,35 +548,36 @@ defmodule Busybody.Accounts do
     user = Repo.one(from u in User, where: u.id == ^user_id, lock: "FOR UPDATE")
     now = System.os_time(:second)
 
-    two_step =
-      case user do
-        %User{
-          two_step: %{"secret" => secret, "used_at" => used_at, "backup" => backup} = two_step
-        } ->
-          cond do
-            app_code?(secret, code, now, used_at) ->
-              %{two_step | "used_at" => now}
+    case user do
+      %User{two_step: %{"secret" => secret, "used_at" => used_at, "backup" => backup} = two_step} ->
+        hash = :crypto.hash(:sha256, code)
 
-            (hash = :crypto.hash(:sha256, code)) in backup ->
-              %{two_step | "backup" => backup -- [hash]}
+        cond do
+          time = code_time(secret, code, now, used_at) ->
+            {:ok, put_two_step(user, %{two_step | "used_at" => time})}
 
-            true ->
-              nil
-          end
+          code_time(secret, code, now, nil) ->
+            {:error, :already_used}
 
-        # No user, no two-step sign-in, or a map the key cannot read.
-        _other ->
-          nil
-      end
+          hash in backup ->
+            {:ok, put_two_step(user, %{two_step | "backup" => backup -- [hash]})}
 
-    if two_step,
-      do: {:ok, user |> Ecto.Changeset.change(two_step: two_step) |> Repo.update!()},
-      else: {:error, :invalid}
+          true ->
+            {:error, :invalid}
+        end
+
+      # No user, no two-step sign-in, or a map the key cannot read.
+      _other ->
+        {:error, :invalid}
+    end
   end
 
   # The code of the last 30 seconds works too, for a slow typist or a clock that is a little off.
-  defp app_code?(secret, code, now, used_at),
-    do: Enum.any?([now, now - 30], &NimbleTOTP.valid?(secret, code, time: &1, since: used_at))
+  defp code_time(secret, code, now, used_at),
+    do: Enum.find([now, now - 30], &NimbleTOTP.valid?(secret, code, time: &1, since: used_at))
+
+  defp put_two_step(user, two_step),
+    do: user |> Ecto.Changeset.change(two_step: two_step) |> Repo.update!()
 
   defp normalize_code(code), do: code |> String.downcase() |> String.replace(~r/[\s-]/u, "")
 
@@ -595,7 +594,7 @@ defmodule Busybody.Accounts do
     end)
   end
 
-  defp clear_two_step(user), do: user |> Ecto.Changeset.change(two_step: nil) |> Repo.update!()
+  defp clear_two_step(user), do: put_two_step(user, nil)
 
   @doc """
   Deletes the signed token with the given context.

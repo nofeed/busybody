@@ -46,8 +46,8 @@ defmodule Busybody.AccountsFixtures do
   def valid_backup_code, do: "abcd-efgh"
 
   @doc """
-  Turns on two-step sign-in, as admins must have it, without an audit event. A code from
-  `NimbleTOTP.verification_code(user.two_step["secret"])` works at once, and `valid_backup_code/0` once.
+  Turns on two-step sign-in, as admins must have it, without an audit event. `code/1` works at once,
+  and `valid_backup_code/0` once.
   """
   def two_step_fixture(user) do
     two_step = %{
@@ -57,6 +57,14 @@ defmodule Busybody.AccountsFixtures do
     }
 
     user |> Ecto.Changeset.change(two_step: two_step) |> Busybody.Repo.update!()
+  end
+
+  def code(user), do: NimbleTOTP.verification_code(user.two_step["secret"])
+
+  @doc "The code before the present one, with at least a second left in which it works."
+  def previous_code(secret) do
+    if rem(System.os_time(:second), 30) == 29, do: Process.sleep(1000)
+    NimbleTOTP.verification_code(secret, time: System.os_time(:second) - 30)
   end
 
   def user_scope_fixture do

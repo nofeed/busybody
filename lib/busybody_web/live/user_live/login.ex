@@ -34,6 +34,7 @@ defmodule BusybodyWeb.UserLive.Login do
           </div>
         </div>
 
+        <%!-- The forms ignore updates, or the page would erase what was typed before it connected. --%>
         <%= if @email? do %>
           <.form
             :let={f}
@@ -41,6 +42,7 @@ defmodule BusybodyWeb.UserLive.Login do
             id="login_form_magic"
             action={~p"/users/log-in"}
             phx-submit="submit_magic"
+            phx-update="ignore"
           >
             <.input
               readonly={!!@current_scope}
@@ -69,8 +71,7 @@ defmodule BusybodyWeb.UserLive.Login do
           for={@form}
           id="login_form_password"
           action={~p"/users/log-in"}
-          phx-submit="submit_password"
-          phx-trigger-action={@trigger_submit}
+          phx-update="ignore"
         >
           <.input
             readonly={!!@current_scope}
@@ -113,14 +114,10 @@ defmodule BusybodyWeb.UserLive.Login do
     ip =
       BusybodyWeb.ip_text(BusybodyWeb.ClientIp.from(peer, get_connect_info(socket, :x_headers)))
 
-    {:ok, assign(socket, form: form, trigger_submit: false, ip: ip, email?: Mailer.configured?())}
+    {:ok, assign(socket, form: form, ip: ip, email?: Mailer.configured?())}
   end
 
   @impl true
-  def handle_event("submit_password", _params, socket) do
-    {:noreply, assign(socket, :trigger_submit, true)}
-  end
-
   def handle_event("submit_magic", %{"user" => %{"email" => email}}, socket) do
     true = socket.assigns.email?
 
