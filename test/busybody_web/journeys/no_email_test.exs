@@ -47,12 +47,14 @@ defmodule BusybodyWeb.Journeys.NoEmailTest do
   test "an admin whose two-step sign-in is reset from the server signs in and sets it up again",
        %{conn: conn} do
     admin = set_password(user_fixture())
-    open = conn |> sign_in(admin) |> click_link("Users")
+    open = conn |> sign_in(admin) |> open_page("Users")
 
     assert capture_io(fn -> Release.reset_two_step(admin.email) end) =~ "signed out"
 
+    assert %{success: 1} = Oban.drain_queue(queue: :default)
+
     open
-    |> click_link("Sources")
+    |> assert_disconnected()
     |> assert_path(~p"/users/log-in")
     |> enter_password(admin.email, valid_user_password())
     |> assert_path(~p"/users/two-step/setup")

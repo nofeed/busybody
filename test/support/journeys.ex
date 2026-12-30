@@ -73,6 +73,19 @@ defmodule BusybodyWeb.Journeys do
     Busybody.Repo.update_all(Busybody.Accounts.UserToken, set: [authenticated_at: time])
   end
 
+  def open_page(session, link) do
+    session = click_link(session, link)
+    BusybodyWeb.Endpoint.subscribe(Plug.Conn.get_session(session.conn, :live_socket_id))
+    session
+  end
+
+  @doc "What a browser does with an open page whose session ends: it connects again."
+  def assert_disconnected(session) do
+    assert_receive %{event: "disconnect", topic: topic}
+    assert topic == Plug.Conn.get_session(session.conn, :live_socket_id)
+    visit(session, session.current_path)
+  end
+
   def texts(session, selector) do
     session.view
     |> Phoenix.LiveViewTest.render()

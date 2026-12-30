@@ -22,6 +22,7 @@ defmodule Busybody.Release do
   alias Busybody.Accounts.User
   alias Busybody.{Allowlist, EncryptedMap, Repo, Secrets, Sources}
   alias Busybody.Sources.Source
+  alias BusybodyWeb.DisconnectWorker
 
   @encrypted [{Source, :secrets}, {User, :two_step}]
 
@@ -120,9 +121,17 @@ defmodule Busybody.Release do
   @doc "Turns off two-step sign-in for an account. Signs them out."
   @spec reset_two_step(email :: String.t()) :: :ok | {:error, :not_found}
   def reset_two_step(email) do
-    for_account(email, &Accounts.reset_two_step_from_server/1, fn _sessions ->
+    for_account(email, &reset_and_disconnect/1, fn _job ->
       "Two-step sign-in is off for #{email}, and they are signed out. " <>
         "If they have no password, sign_in_link gives them a way in."
+    end)
+  end
+
+  defp reset_and_disconnect(email) do
+    Repo.transact(fn ->
+      with {:ok, sessions} <- Accounts.reset_two_step_from_server(email),
+           # Oban doesn't run in a command, but the server's finds the job in the table.
+           do: sessions |> DisconnectWorker.for_sessions() |> Repo.insert()
     end)
   end
 
