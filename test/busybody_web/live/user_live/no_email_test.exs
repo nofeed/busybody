@@ -6,21 +6,7 @@ defmodule BusybodyWeb.UserLive.NoEmailTest do
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
-  setup do
-    before = Application.fetch_env!(:busybody, Busybody.Mailer)
-    local = Application.fetch_env(:swoosh, :local)
-    Application.put_env(:busybody, Busybody.Mailer, adapter: Swoosh.Adapters.Local)
-    Application.put_env(:swoosh, :local, false)
-
-    on_exit(fn ->
-      Application.put_env(:busybody, Busybody.Mailer, before)
-
-      case local do
-        {:ok, value} -> Application.put_env(:swoosh, :local, value)
-        :error -> Application.delete_env(:swoosh, :local)
-      end
-    end)
-  end
+  setup :turn_email_off
 
   # Whether an address has an account must not show.
   defp assert_refused(view, event, email) do

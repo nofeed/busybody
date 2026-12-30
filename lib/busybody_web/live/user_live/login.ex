@@ -62,7 +62,8 @@ defmodule BusybodyWeb.UserLive.Login do
           <p class="text-center text-gray-500">or</p>
         <% else %>
           <p id="no-email" class="text-center text-gray-700">
-            No password, or forgot it? Ask an admin for a sign-in link.
+            No password, or forgot it? Ask an admin for a sign-in link. If you are the only admin, see
+            “Locked out” in the README.
           </p>
         <% end %>
 
