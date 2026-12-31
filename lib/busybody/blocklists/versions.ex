@@ -11,16 +11,33 @@ defmodule Busybody.Blocklists.Versions do
 
   import Ecto.Query
 
-  alias Busybody.Blocklists.{Blocklist, ComputeWorker, Contents, Row, Version}
+  alias Busybody.Audit
+
+  alias Busybody.Blocklists.{
+    Blocklist,
+    Breaker,
+    Cause,
+    ComputeWorker,
+    Confirmed,
+    Contents,
+    Entry,
+    Held,
+    Row,
+    Version
+  }
+
   alias Busybody.Intel
-  alias Busybody.Intel.Inet
+  alias Busybody.Intel.{Inet, Observable, SourceReport}
   alias Busybody.Repo
+  alias Busybody.Sources.Source
 
   @timeout :timer.minutes(5)
   # For clients that still read the version before.
   @kept_minutes 10
   @page_size 5_000
   @few_values 100
+  @shown 100
+  @nothing %{added: 0, removed: 0}
 
   @doc "Runs an action that takes values off, or changes a blocklist: it may wait for a computation."
   @spec transact((-> {:ok, result} | {:error, reason})) :: {:ok, result} | {:error, reason}
@@ -36,13 +53,39 @@ defmodule Busybody.Blocklists.Versions do
   end
 
   @doc "Queues a computation of each of the blocklists. One that already waits is enough."
-  @spec enqueue(Ecto.Queryable.t(), Version.cause()) :: :ok
+  @spec enqueue(Ecto.Queryable.t(), Cause.t()) :: :ok
   def enqueue(blocklists \\ Blocklist, cause) do
     # The lock is held until the change that asks for this is committed. Without it, a job that waits
     # for another change could run too early, and miss this one.
-    each_locked(blocklists, fn blocklist ->
-      Oban.insert!(ComputeWorker.new(%{blocklist_id: blocklist.id, cause: cause}))
+    each_locked(blocklists, &enqueue_locked(&1, cause, []))
+  end
+
+  @doc "Queues a computation after a person accepted a held change, of which they saw `seen`."
+  @spec accept(Blocklist.t(), map()) :: :ok
+  def accept(%Blocklist{id: id}, seen) do
+    confirmed = struct!(Confirmed, Map.delete(seen, :added))
+    each_locked(where(Blocklist, id: ^id), &enqueue_locked(&1, :acceptance, confirmed: confirmed))
+  end
+
+  @doc """
+  Queues a computation after a person saved the filter, and saw that it selects `size` values. That
+  confirms the size, unless a change is held.
+  """
+  @spec save_filter(Blocklist.t(), size :: non_neg_integer()) :: :ok
+  def save_filter(%Blocklist{id: id}, size) do
+    each_locked(where(Blocklist, id: ^id), fn blocklist ->
+      changes =
+        if held = blocklist.held,
+          do: [held: %{held | filter_saved: true}],
+          else: [confirmed: %Confirmed{at: DateTime.utc_now(), size: size}]
+
+      enqueue_locked(blocklist, :edit, changes)
     end)
+  end
+
+  defp enqueue_locked(blocklist, cause, changes) do
+    change(blocklist, [waiting: Enum.uniq(blocklist.waiting ++ [cause])] ++ changes)
+    Oban.insert!(ComputeWorker.new(%{blocklist_id: blocklist.id}))
   end
 
   @doc "Queues the blocklists that hold expired values, or were never computed."
@@ -58,16 +101,91 @@ defmodule Busybody.Blocklists.Versions do
     )
   end
 
-  @doc "Stores what is on the blocklists as of `now`. Without a difference, nothing changes."
-  @spec compute(Ecto.Queryable.t(), Version.cause(), DateTime.t()) :: :ok
-  def compute(blocklists \\ Blocklist, cause, now),
-    do: each_locked(blocklists, &replace(&1, cause, now))
+  @doc """
+  Stores what is on the blocklists as of `now`, or holds the change when
+  `Busybody.Blocklists.Breaker` says so. Without a difference, nothing changes.
+  """
+  @spec compute(Ecto.Queryable.t(), DateTime.t()) :: :ok
+  def compute(blocklists \\ Blocklist, now), do: each_locked(blocklists, &replace(&1, nil, now))
+
+  @doc "Computes the blocklists after a source was withdrawn or restored, which holds none of its values."
+  @spec compute_source({:withdrawal | :restoring, source_id :: integer()}, DateTime.t()) :: :ok
+  def compute_source({cause, _source_id} = source, now) do
+    each_locked(Blocklist, fn blocklist ->
+      replace(%{blocklist | waiting: Enum.uniq(blocklist.waiting ++ [cause])}, source, now)
+    end)
+  end
+
+  @doc """
+  What a computation as of `now` would change: the numbers that `Busybody.Blocklists.accept/4` takes,
+  how many of the added values each source reports, and the first #{@shown} added and removed.
+  """
+  @spec preview(Blocklist.t(), DateTime.t()) :: %{
+          seen: map(),
+          sources: [{name :: String.t(), count :: pos_integer()}],
+          added: [Busybody.Blocklists.value()],
+          removed: [Busybody.Blocklists.value()]
+        }
+  def preview(%Blocklist{} = blocklist, now) do
+    {:ok, preview} =
+      transact(fn ->
+        at = DateTime.utc_now()
+
+        {:ok,
+         with_next(blocklist, now, fn next ->
+           {change, rows} = changes(blocklist, next, nil)
+
+           %{
+             seen: change |> Map.delete(:on_purpose) |> Map.put(:at, at),
+             sources: by_source(rows.added, now),
+             added: shown(rows.added),
+             removed: shown(rows.removed)
+           }
+         end)}
+      end)
+
+    preview
+  end
+
+  defp by_source(rows, now) do
+    Repo.all(
+      from i in rows,
+        join: o in Observable,
+        on: o.type == i.type and o.value == i.value,
+        join: r in subquery(SourceReport.live(now)),
+        on: r.observable_id == o.id,
+        join: s in Source,
+        on: s.id == r.source_id,
+        group_by: [s.id, s.name],
+        order_by: [desc: count(), asc: s.name],
+        select: {s.name, count()}
+    )
+  end
+
+  defp shown(rows) do
+    Repo.all(
+      from r in rows,
+        order_by: [r.type, r.value],
+        limit: @shown,
+        select: %{
+          type: type(r.type, ^Row.__schema__(:type, :type)),
+          value: r.value
+        }
+    )
+  end
+
+  @spec size(Blocklist.t()) :: non_neg_integer()
+  def size(%Blocklist{id: id, version: version}),
+    do:
+      Repo.one(
+        from v in Version, where: v.blocklist_id == ^id and v.number == ^version, select: v.size
+      ) || 0
 
   @doc """
   Takes off the blocklists what false positives, the allowlist and excludes keep off, after `values`
   were added to those.
   """
-  @spec remove_refused(Ecto.Queryable.t(), Version.cause(), [Busybody.Blocklists.value()]) :: :ok
+  @spec remove_refused(Ecto.Queryable.t(), Cause.t(), [Busybody.Blocklists.value()]) :: :ok
   def remove_refused(blocklists \\ Blocklist, cause, values) do
     each_locked(blocklists, fn blocklist ->
       rows = blocklist |> current() |> near(values)
@@ -166,8 +284,30 @@ defmodule Busybody.Blocklists.Versions do
   defp current(blocklist),
     do: from(r in Row, as: :item, where: r.blocklist_id == ^blocklist.id and is_nil(r.removed))
 
-  defp replace(blocklist, cause, now) do
-    next = from n in "blocklist_next", where: n.blocklist_id == ^blocklist.id
+  defp replace(blocklist, source, now) do
+    with_next(blocklist, now, fn next ->
+      {change, rows} = changes(blocklist, next, source)
+      hour = last_hour(blocklist)
+      {verdict, why} = Breaker.judge(blocklist, change, hour, DateTime.utc_now())
+      change = Map.drop(change, [:on_purpose, :digest])
+
+      if why in [:late, :added, :removed] do
+        details = Map.put(change, :why, why)
+        Audit.log!(:busybody, "blocklist.accept_void", blocklist.slug, details)
+      end
+
+      case verdict do
+        :held -> hold(blocklist, change, why, rows, next)
+        :usual -> replace_all(blocklist, next, change)
+        :confirmed -> replace_all(blocklist, next, @nothing)
+      end
+    end)
+
+    change(blocklist, waiting: [], confirmed: nil)
+  end
+
+  defp with_next(blocklist, now, work) do
+    next = from n in "blocklist_next", as: :item, where: n.blocklist_id == ^blocklist.id
 
     Repo.insert_all(
       "blocklist_next",
@@ -188,11 +328,154 @@ defmodule Busybody.Blocklists.Versions do
     # PostgreSQL doesn't know how much was just stored. If it took it for a few rows, it would compare
     # every row with every other.
     Repo.query!("SET LOCAL enable_nestloop = off")
+    result = work.(next)
+    Repo.delete_all(next)
+    Repo.query!("SET LOCAL enable_nestloop = on")
+    result
+  end
 
-    {removed, _} =
-      blocklist |> current() |> without(next) |> Repo.update_all(set: removed(blocklist))
+  defp replace_all(blocklist, next, counted) do
+    removed = remove(blocklist, blocklist |> current() |> without(next))
+    updated = update_dates(blocklist, next)
+    added = add(blocklist, next, next)
 
-    {updated, _} =
+    cond do
+      blocklist.version == 0 or added + removed > 0 ->
+        save(blocklist, blocklist.waiting, added, removed, counted)
+
+      updated > 0 ->
+        change(blocklist, rows_changed_at: changed_at(blocklist))
+
+      true ->
+        :unchanged
+    end
+
+    change(blocklist, held: nil)
+  end
+
+  # The rows that are added and removed, apart from those that come or leave because of what a person
+  # did.
+  defp changes(blocklist, next, source) do
+    coming = without(next, current(blocklist))
+    leaving = blocklist |> current() |> without(next)
+    chosen = chosen(blocklist, source)
+    withdrawn = withdrawn(source)
+
+    rows = %{
+      added: without(coming, chosen),
+      chosen: among(next, chosen),
+      removed: without(leaving, withdrawn),
+      withdrawn: among(leaving, withdrawn)
+    }
+
+    {added, digest} = count_and_digest(rows.added)
+
+    change = %{
+      size: count(next),
+      on_purpose: count(coming) - added,
+      added: added,
+      digest: digest,
+      removed: count(rows.removed)
+    }
+
+    {change, rows}
+  end
+
+  # Joined, and not an EXISTS for each of the two: with an OR between them, PostgreSQL may read a large
+  # source again for every row.
+  defp chosen(blocklist, {:restoring, source_id}) do
+    fields = [:type, :value]
+    reported = from o in reported(source_id), select: map(o, ^fields)
+    own = from e in chosen(blocklist, nil), select: map(e, ^fields), union_all: ^reported
+    from(v in subquery(own))
+  end
+
+  defp chosen(blocklist, _source),
+    do: from(e in Entry, where: e.blocklist_id == ^blocklist.id and e.kind == :include)
+
+  defp withdrawn({:withdrawal, source_id}), do: reported(source_id)
+  defp withdrawn(_source), do: where(Observable, false)
+
+  defp reported(source_id) do
+    from o in Observable,
+      join: r in SourceReport,
+      on: r.observable_id == o.id and r.source_id == ^source_id
+  end
+
+  defp count(rows), do: Repo.aggregate(rows, :count)
+
+  # A hash of each value first, so that no value can look like two.
+  defp count_and_digest(rows) do
+    Repo.one!(
+      from r in rows,
+        select:
+          {count(),
+           fragment(
+             """
+             encode(sha256(coalesce(string_agg(
+               sha256(convert_to(? || ' ' || ?, 'UTF8')), ''::bytea
+               ORDER BY ? COLLATE "C", ? COLLATE "C"
+             ), '')), 'hex')
+             """,
+             r.type,
+             r.value,
+             r.type,
+             r.value
+           )}
+    )
+  end
+
+  defp last_hour(blocklist) do
+    since = DateTime.add(DateTime.utc_now(), -1, :hour)
+
+    counted =
+      Repo.one!(
+        from v in Version,
+          where: v.blocklist_id == ^blocklist.id and v.inserted_at > ^since,
+          select: %{
+            added: type(coalesce(sum(v.counted_added), 0), :integer),
+            removed: type(coalesce(sum(v.counted_removed), 0), :integer)
+          }
+      )
+
+    Map.put(counted, :size, size(blocklist))
+  end
+
+  defp hold(%Blocklist{held: before} = blocklist, change, why, rows, next) do
+    removed = remove(blocklist, rows.withdrawn)
+    added = add(blocklist, next, rows.chosen)
+    if added + removed > 0, do: save(blocklist, blocklist.waiting, added, removed, @nothing)
+
+    now = DateTime.utc_now()
+
+    held =
+      struct!(before || %Held{since: now, causes: []}, change)
+      |> Map.merge(%{computed_at: now, expected: nil})
+      |> Map.update!(:causes, &Enum.uniq(&1 ++ blocklist.waiting))
+
+    held =
+      case why do
+        nil -> held
+        :other_size -> %{held | expected: blocklist.confirmed.size}
+        void -> %{held | void: void}
+      end
+
+    change(blocklist, held: held)
+
+    if before == nil do
+      details = Map.put(change, :causes, held.causes)
+      Audit.log!(:busybody, "blocklist.hold", blocklist.slug, details)
+      :telemetry.execute([:busybody, :blocklist, :hold], change, %{blocklist: blocklist})
+    end
+  end
+
+  defp remove(blocklist, rows) do
+    {count, _} = Repo.update_all(rows, set: [removed: blocklist.version + 1])
+    count
+  end
+
+  defp update_dates(blocklist, next) do
+    {count, _} =
       Repo.update_all(
         from(r in current(blocklist),
           join: n in ^next,
@@ -212,55 +495,66 @@ defmodule Busybody.Blocklists.Versions do
         []
       )
 
+    count
+  end
+
+  # Inserting with a join would look each value up among the rows it has just inserted.
+  defp add(blocklist, next, rows) do
     Repo.delete_all(
       from n in next, join: r in ^current(blocklist), on: n.type == r.type and n.value == r.value
     )
 
     fields = Row.__schema__(:fields) -- [:removed]
-    {added, _} = Repo.insert_all(Row, from(n in next, select: map(n, ^fields)))
-    Repo.delete_all(next)
-    Repo.query!("SET LOCAL enable_nestloop = on")
-
-    cond do
-      added + removed > 0 or blocklist.version == 0 -> save(blocklist, cause, added, removed)
-      updated > 0 -> change(blocklist, rows_changed_at: changed_at(blocklist))
-      true -> :unchanged
-    end
+    {count, _} = Repo.insert_all(Row, from(n in rows, select: map(n, ^fields)))
+    count
   end
 
   # Of `rows`, named `:item`, those whose value is not in `others`.
-  defp without(rows, others) do
-    same =
-      from o in others,
-        where: o.type == parent_as(:item).type and o.value == parent_as(:item).value,
-        select: true
+  defp without(rows, others), do: from(r in rows, where: not exists(same(others)))
 
-    from r in rows, where: not exists(same)
+  defp among(rows, others), do: from(r in rows, where: exists(same(others)))
+
+  defp same(others) do
+    from o in others,
+      where: o.type == parent_as(:item).type and o.value == parent_as(:item).value,
+      select: true
   end
 
   defp close(blocklist, rows, cause) do
-    {count, _} = Repo.update_all(rows, set: removed(blocklist))
-    if count > 0, do: save(blocklist, cause, 0, count)
+    removed = remove(blocklist, rows)
+    if removed > 0, do: save(blocklist, [cause], 0, removed, @nothing)
   end
 
-  defp removed(blocklist), do: [removed: blocklist.version + 1]
-
-  defp save(blocklist, cause, added, removed) do
+  defp save(blocklist, causes, added, removed, counted) do
     now = changed_at(blocklist)
     number = blocklist.version + 1
+
+    size = count(current(blocklist))
 
     Repo.insert!(%Version{
       blocklist_id: blocklist.id,
       number: number,
-      cause: cause,
-      size: Repo.aggregate(current(blocklist), :count),
+      causes: causes,
+      size: size,
       added: added,
       removed: removed,
+      counted_added: counted.added,
+      counted_removed: counted.removed,
       inserted_at: now
     })
 
-    change(blocklist, version: number, values_changed_at: now, rows_changed_at: now)
+    change(blocklist,
+      version: number,
+      values_changed_at: now,
+      rows_changed_at: now,
+      filling_until: filling_until(blocklist.filling_until, size, now)
+    )
   end
+
+  defp filling_until(nil, 0, _now), do: nil
+  defp filling_until(nil, _size, now), do: DateTime.add(now, 1, :hour)
+  defp filling_until(until, 0, now), do: Enum.min([until, now], DateTime)
+  defp filling_until(until, _size, _now), do: until
 
   defp change(blocklist, changes),
     do: Repo.update_all(where(Blocklist, id: ^blocklist.id), set: changes)

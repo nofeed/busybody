@@ -52,6 +52,13 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
       add :version, :integer, null: false, default: 0
       add :values_changed_at, :utc_datetime_usec
       add :rows_changed_at, :utc_datetime_usec
+      add :filling_until, :utc_datetime_usec
+      add :max_growth, :integer, null: false
+      add :max_shrinking, :integer, null: false
+      add :max_added, :integer, null: false
+      add :waiting, {:array, :text}, null: false
+      add :confirmed, :map
+      add :held, :map
       timestamps(type: :utc_datetime_usec)
     end
 
@@ -80,10 +87,12 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
     create table(:blocklist_versions) do
       add :blocklist_id, references(:blocklists, on_delete: :delete_all), null: false
       add :number, :integer, null: false
-      add :cause, :text, null: false
+      add :causes, {:array, :text}, null: false
       add :size, :integer, null: false
       add :added, :integer, null: false
       add :removed, :integer, null: false
+      add :counted_added, :integer, null: false
+      add :counted_removed, :integer, null: false
       add :inserted_at, :utc_datetime_usec, null: false
     end
 

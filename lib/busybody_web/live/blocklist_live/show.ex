@@ -17,6 +17,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   alias Busybody.Intel.{Normalise, TLP}
 
   @max_entries 1_000
+  @refresh_after :timer.seconds(2)
 
   @impl true
   def render(%{live_action: :show} = assigns) do
@@ -40,6 +41,14 @@ defmodule BusybodyWeb.BlocklistLive.Show do
       </.header>
 
       <.new_token :if={@token} blocklist={@blocklist} token={@token} />
+
+      <.held
+        :if={@blocklist.held}
+        held={@blocklist.held}
+        size={@count}
+        preview={@preview}
+        form={Scope.admin?(@current_scope) && @accept_form}
+      />
 
       <div class="grid gap-6 lg:grid-cols-2">
         <section class="rounded-xl border border-gray-200 bg-white p-6">
@@ -75,6 +84,9 @@ defmodule BusybodyWeb.BlocklistLive.Show do
         <section class="rounded-xl border border-gray-200 bg-white p-6">
           <h2 class="text-lg font-semibold">Use</h2>
           <p class="mt-4"><span id="count" class="text-3xl font-bold">{@count}</span> entries now</p>
+          <p :if={@blocklist.waiting != []} id="calculating" class="text-sm text-gray-600">
+            Calculating what is on the list…
+          </p>
           <h3 class="mt-6 text-sm text-gray-600">Pulled by</h3>
           <p :if={@blocklist.pulls == []} class="mt-1">Nobody yet</p>
           <ul id="pulls" class="mt-1 space-y-1">
@@ -156,6 +168,14 @@ defmodule BusybodyWeb.BlocklistLive.Show do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <.breadcrumb />
       <.header>{@page_title}</.header>
+      <p
+        :if={@blocklist.held}
+        id="form-held"
+        class="mb-6 max-w-2xl rounded-xl border border-red-200 bg-red-50 p-4"
+      >
+        A sudden change of this list is held. Saving this form doesn't apply it: an admin has to accept
+        it on the list's page.
+      </p>
       <.form
         for={@form}
         id="blocklist-form"
@@ -206,13 +226,113 @@ defmodule BusybodyWeb.BlocklistLive.Show do
           label="Most restricted marking to publish"
           options={for tlp <- TLP.levels(), do: {tlp_label(tlp), tlp}}
         />
-        <div class="mt-6 flex gap-3">
-          <.button variant="primary" phx-disable-with="Saving…">Save</.button>
+        <h2 class="mt-8 text-lg font-semibold">Sudden changes</h2>
+        <p class="mt-1 mb-4 text-gray-600">
+          When the sources change the list by more than this in an hour, firewalls keep getting the
+          list as it was, until an admin accepts the change. Only an admin can set these limits.
+        </p>
+        <fieldset disabled={!Scope.admin?(@current_scope)} class="grid gap-x-6 sm:grid-cols-3">
+          <.input field={@form[:max_growth]} type="number" min="1" max="1000" label="Growth, in %" />
+          <.input field={@form[:max_shrinking]} type="number" min="1" max="100" label="Loss, in %" />
+          <.input field={@form[:max_added]} type="number" min="1" label="New values" />
+        </fieldset>
+        <p id="selected" class="mt-6">
+          <span :if={@selected == nil}>Counting what this filter selects…</span>
+          <span :if={@selected}>
+            This filter selects <span class="font-semibold">{count(@selected, "value")}</span> now.
+          </span>
+        </p>
+        <div class="mt-3 flex gap-3">
+          <.button variant="primary" phx-disable-with="Saving…" disabled={@selected == nil}>Save</.button>
           <.button :if={@live_action == :new} navigate={~p"/blocklists"}>Cancel</.button>
           <.button :if={@live_action == :edit} patch={~p"/blocklists/#{@blocklist}"}>Cancel</.button>
         </div>
       </.form>
     </Layouts.app>
+    """
+  end
+
+  attr :held, Blocklists.Held, required: true
+  attr :size, :integer, required: true
+  attr :preview, :any, required: true, doc: "nil until it is computed"
+  attr :form, :any, required: true, doc: "nothing for a person who may not accept"
+
+  defp held(assigns) do
+    ~H"""
+    <section id="held" class="mb-8 rounded-xl border border-red-200 bg-red-50 p-6">
+      <h2 class="text-lg font-semibold">A sudden change is held</h2>
+      <p class="mt-1 text-gray-700">
+        Firewalls keep getting the {count(@size, "value")} from before. The change was held
+        <.local_time
+          id="held-since"
+          at={@held.since}
+          format="ago"
+        />, and values that have expired since then stay on the list too.
+      </p>
+      <p :if={@held.expected} id="held-expected" class="mt-3 text-gray-700">
+        The filter was saved for {count(@held.expected, "value")}, and the list would now have {@held.size}.
+      </p>
+      <p :if={@held.void} id="held-void" class="mt-3 font-semibold">
+        The last acceptance was not applied, because {void_text(@held.void)}. Check the numbers and
+        accept again.
+      </p>
+      <p :if={!@preview} class="mt-4 text-gray-600">Calculating what would change…</p>
+      <div :if={@preview} id="held-preview" class="mt-4">
+        <p>
+          If you accept: {count(@preview.seen.added, "value")} added, {@preview.seen.removed} removed, and {count(
+            @preview.seen.size,
+            "value"
+          )} on the list.
+          <span :if={@preview.seen.size == 0} class="font-semibold">The list will be empty.</span>
+        </p>
+        <ul :if={@preview.sources != []} id="held-sources" class="mt-3">
+          <li :for={{name, count} <- @preview.sources}>{name}: {count} of the added values</li>
+        </ul>
+        <.held_values id="held-added" title="Added" values={@preview.added} all={@preview.seen.added} />
+        <.held_values
+          id="held-removed"
+          title="Removed"
+          values={@preview.removed}
+          all={@preview.seen.removed}
+        />
+        <.form :if={@form} for={@form} id="accept-form" phx-submit="accept" class="mt-6">
+          <.input
+            field={@form[:reason]}
+            label="Why is this change right? This goes in the audit log."
+            maxlength="500"
+            required
+          />
+          <.button variant="primary" phx-disable-with="Accepting…" class="mt-3">
+            Accept the change
+          </.button>
+        </.form>
+        <p :if={!@form} class="mt-4 text-gray-600">An admin can accept it.</p>
+      </div>
+    </section>
+    """
+  end
+
+  defp void_text(:late), do: "it was more than 10 minutes after the numbers were calculated"
+  defp void_text(:added), do: "other values would have been added"
+  defp void_text(:removed), do: "more values would have been removed"
+
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :values, :list, required: true
+  attr :all, :integer, required: true
+
+  defp held_values(assigns) do
+    ~H"""
+    <details :if={@values != []} id={@id} class="mt-3">
+      <summary class="cursor-pointer">
+        {@title}: {if @all > length(@values),
+          do: "the first #{length(@values)} of #{@all}",
+          else: @all}
+      </summary>
+      <ul class="mt-2 max-h-64 overflow-y-auto">
+        <li :for={value <- @values}><.indicator_value of={value} /></li>
+      </ul>
+    </details>
     """
   end
 
@@ -225,23 +345,41 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   end
 
   @impl true
-  def mount(_params, _session, socket), do: {:ok, assign(socket, token: nil)}
+  def mount(_params, _session, socket),
+    do: {:ok, assign(socket, token: nil, filter: nil, selected: 0, preview: nil)}
 
   # A search links here with the types and verdicts it shows.
   @impl true
   def handle_params(params, _uri, %{assigns: %{live_action: :new}} = socket) do
     filter = Map.take(params, ["types", "verdicts", "min_score"])
-    changeset = Blocklists.change(%Blocklist{}, filter)
+    changeset = Blocklists.change(socket.assigns.current_scope, %Blocklist{}, filter)
 
     {:noreply,
-     assign(socket,
-       page_title: "New blocklist",
-       blocklist: %Blocklist{},
-       form: to_form(changeset)
-     )}
+     socket
+     |> assign(page_title: "New blocklist", blocklist: %Blocklist{}, form: to_form(changeset))
+     |> count_selected(changeset)}
+  end
+
+  def handle_params(%{"id" => id}, _uri, %{assigns: %{live_action: :edit}} = socket) do
+    socket = load(socket, id)
+    {:noreply, count_selected(socket, socket.assigns.form.source)}
   end
 
   def handle_params(%{"id" => id}, _uri, socket), do: {:noreply, load(socket, id)}
+
+  # A new name does not change what the filter selects.
+  defp count_selected(socket, changeset) do
+    blocklist = Ecto.Changeset.apply_changes(changeset)
+    filter = Map.take(blocklist, [:types, :verdicts, :min_score, :labels, :max_tlp])
+
+    if filter == socket.assigns.filter or Enum.any?(Map.keys(filter), &changeset.errors[&1]) do
+      socket
+    else
+      socket
+      |> assign(filter: filter, selected: nil)
+      |> start_async(:selected, fn -> Blocklists.count(blocklist, DateTime.utc_now()) end)
+    end
+  end
 
   defp load(socket, id) do
     blocklist = Blocklists.get!(socket.assigns.current_scope, id)
@@ -252,22 +390,61 @@ defmodule BusybodyWeb.BlocklistLive.Show do
     assign(socket,
       page_title: blocklist.name,
       blocklist: blocklist,
-      count: Blocklists.count(blocklist, now),
       unserved: unserved,
       entries: Enum.take(entries, @max_entries),
-      form: blocklist |> Blocklists.change() |> to_form(),
+      form: socket.assigns.current_scope |> Blocklists.change(blocklist) |> to_form(),
+      accept_form: to_form(%{"reason" => ""}, as: :accept),
       entry_form: empty_form(%{"text" => "", "kind" => "exclude"}, "entry")
     )
+    |> show_size()
+  end
+
+  defp show_size(%{assigns: %{blocklist: blocklist}} = socket) do
+    if connected?(socket) and blocklist.waiting != [],
+      do: Process.send_after(self(), :refresh, @refresh_after)
+
+    socket |> assign(count: Blocklists.size(blocklist)) |> preview()
+  end
+
+  defp preview(%{assigns: %{blocklist: %{held: nil}}} = socket), do: assign(socket, preview: nil)
+
+  defp preview(%{assigns: %{live_action: :show, blocklist: %{waiting: []} = blocklist}} = socket) do
+    socket
+    |> assign(preview: nil)
+    |> start_async(:preview, fn -> Blocklists.preview(blocklist, DateTime.utc_now()) end)
+  end
+
+  defp preview(socket), do: assign(socket, preview: nil)
+
+  @impl true
+  def handle_async(:preview, {:ok, preview}, socket),
+    do: {:noreply, assign(socket, preview: preview)}
+
+  def handle_async(:selected, {:ok, selected}, socket),
+    do: {:noreply, assign(socket, selected: selected)}
+
+  # Only the size: a person may be typing.
+  @impl true
+  def handle_info(:refresh, socket) do
+    %{current_scope: scope, blocklist: blocklist} = socket.assigns
+    {:noreply, socket |> assign(blocklist: Blocklists.get!(scope, blocklist.id)) |> show_size()}
   end
 
   @impl true
   def handle_event("validate", %{"blocklist" => params}, socket) do
-    changeset = Blocklists.change(socket.assigns.blocklist, split_labels(params))
-    {:noreply, assign(socket, form: to_form(changeset, action: :validate))}
+    %{current_scope: scope, blocklist: blocklist} = socket.assigns
+    changeset = Blocklists.change(scope, blocklist, split_labels(params))
+    socket = assign(socket, form: to_form(changeset, action: :validate))
+    {:noreply, count_selected(socket, changeset)}
   end
 
   def handle_event("save", %{"blocklist" => params}, socket) do
-    save(socket, socket.assigns.live_action, split_labels(params))
+    {:noreply, socket} = handle_event("validate", %{"blocklist" => params}, socket)
+
+    # The button waits for the count, so only a message that no page sends comes before it.
+    if socket.assigns.selected,
+      do: save(socket, socket.assigns.live_action, split_labels(params)),
+      else: {:noreply, socket}
   end
 
   def handle_event("rotate_token", _params, socket) do
@@ -277,6 +454,26 @@ defmodule BusybodyWeb.BlocklistLive.Show do
       {:ok, _blocklist, token} -> {:noreply, assign(socket, token: token)}
       {:error, _changeset} -> {:noreply, gone(socket)}
     end
+  end
+
+  def handle_event("accept", %{"accept" => %{"reason" => reason}}, socket)
+      when socket.assigns.preview != nil do
+    %{current_scope: scope, blocklist: blocklist, preview: preview} = socket.assigns
+
+    message =
+      case Blocklists.accept(scope, blocklist, preview.seen, reason) do
+        :ok ->
+          {:info, "Accepted. In a moment the change is applied, if it is still the one you saw."}
+
+        {:error, :no_reason} ->
+          {:error, "Not accepted: write a reason of at most 500 characters."}
+
+        {:error, :changed} ->
+          {:error, "This change is not held any more."}
+      end
+
+    {kind, text} = message
+    {:noreply, socket |> put_flash(kind, text) |> load(blocklist.id)}
   end
 
   def handle_event("delete", _params, socket) do
@@ -320,7 +517,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
     params =
       Map.update(params, "slug", "", &if(&1 == "", do: Blocklist.slug(params["name"]), else: &1))
 
-    case Blocklists.create(socket.assigns.current_scope, params) do
+    case Blocklists.create(socket.assigns.current_scope, params, socket.assigns.selected) do
       {:ok, blocklist, token} ->
         {:noreply, socket |> assign(token: token) |> push_patch(to: ~p"/blocklists/#{blocklist}")}
 
@@ -330,7 +527,9 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   end
 
   defp save(socket, :edit, params) do
-    case Blocklists.update(socket.assigns.current_scope, socket.assigns.blocklist, params) do
+    %{current_scope: scope, blocklist: blocklist, selected: selected} = socket.assigns
+
+    case Blocklists.update(scope, blocklist, params, selected) do
       {:ok, blocklist} -> {:noreply, push_patch(socket, to: ~p"/blocklists/#{blocklist}")}
       {:error, changeset} -> {:noreply, assign(socket, form: to_form(changeset))}
     end

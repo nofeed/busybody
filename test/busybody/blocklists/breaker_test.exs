@@ -1,0 +1,485 @@
+defmodule Busybody.Blocklists.BreakerTest do
+  # Not async: other tests store the same addresses.
+  use Busybody.DataCase, async: false
+  use ExUnitProperties
+
+  import Busybody.AccountsFixtures
+  import Busybody.BlocklistsFixtures
+  import Busybody.Generators, only: [runs: 1]
+  import Busybody.SourcesFixtures
+
+  alias Busybody.Audit.Event
+  alias Busybody.{Blocklists, Intel, Sources}
+  alias Busybody.Blocklists.{Blocklist, Row, Version, Versions}
+  alias Busybody.Intel.{Observable, SourceReport}
+
+  @now ~U[2026-12-20 12:00:00.000000Z]
+
+  setup do
+    user = user_scope_fixture()
+    scope = %{user | user: %{user.user | role: :admin}}
+    {blocklist, _token} = blocklist_fixture(scope)
+    source = source_fixture(%{confidence: 90})
+    %{scope: scope, blocklist: blocklist, source: source}
+  end
+
+  defp report(source, numbers) do
+    entries = for n <- numbers, do: %{type: :ipv4, value: address(n), raw: %{}}
+    Intel.ingest(source, entries, @now)
+  end
+
+  # As `report/2`, but fast.
+  defp report_many(source, first..last//1) do
+    Repo.query!(
+      """
+      INSERT INTO observables (type, value, ip, tags, score, verdict, tlp, first_seen, last_seen, expires_at, inserted_at, updated_at)
+      SELECT 'ipv4', host(ip), ip, '{}', 90, 'malicious', 'clear', now(), now(), now() + interval '1 day', now(), now()
+      FROM (SELECT '45.2.0.0'::inet + n AS ip FROM generate_series($1::bigint, $2::bigint) n) numbers
+      """,
+      [first, last]
+    )
+
+    # The next statement checks a reference for each row, and must not read the whole table for it.
+    Repo.query!("ANALYZE observables")
+
+    Repo.query!(
+      """
+      INSERT INTO source_reports (observable_id, source_id, confidence, tlp, labels, raw, partial, first_seen, last_seen, expires_at, inserted_at, updated_at)
+      SELECT id, $1, 90, 'clear', '{}', '{}', false, now(), now(), now() + interval '1 day', now(), now()
+      FROM observables o WHERE NOT EXISTS (SELECT FROM source_reports r WHERE r.observable_id = o.id)
+      """,
+      [source.id]
+    )
+  end
+
+  defp address(n), do: "45.1.#{div(n, 250)}.#{rem(n, 250) + 1}"
+
+  defp lose(source, numbers) do
+    ids =
+      Repo.all(
+        from o in Observable, where: o.value in ^Enum.map(numbers, &address/1), select: o.id
+      )
+
+    reports = from r in SourceReport, where: r.source_id == ^source.id and r.observable_id in ^ids
+    Repo.update_all(reports, set: [expires_at: @now])
+    Repo.update_all(from(o in Observable, where: o.id in ^ids), set: [expires_at: @now])
+  end
+
+  defp size(%{blocklist: blocklist}) do
+    Repo.aggregate(
+      from(r in Row, where: r.blocklist_id == ^blocklist.id and is_nil(r.removed)),
+      :count
+    )
+  end
+
+  defp held(%{blocklist: blocklist}), do: Repo.reload!(blocklist).held
+
+  defp seen(%{blocklist: blocklist}), do: Blocklists.preview(blocklist, @now).seen
+
+  defp accept(context, seen),
+    do: Blocklists.accept(context.scope, context.blocklist, seen, "New feed")
+
+  defp voided do
+    Repo.all(
+      from e in Event,
+        where: e.action == "blocklist.accept_void",
+        order_by: e.id,
+        select: e.details["why"]
+    )
+  end
+
+  defp start_with(context, numbers) do
+    report(context.source, numbers)
+    compute(context.blocklist, @now)
+    assert size(context) == Enum.count(numbers)
+    changed_before(61)
+  end
+
+  describe "what a fetch changes" do
+    test "is held when it adds more than half of the list", context do
+      start_with(context, 1..100)
+      report(context.source, 101..151)
+      Versions.enqueue(:fetch)
+      compute(context.blocklist, @now)
+
+      assert size(context) == 100
+      assert %{size: 151, added: 51, removed: 0, causes: [:fetch], expected: nil} = held(context)
+    end
+
+    test "is applied up to half", context do
+      start_with(context, 1..100)
+      report(context.source, 101..150)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {150, nil}
+    end
+
+    test "is held when all values are replaced, although the size stays", context do
+      start_with(context, 1..100)
+      lose(context.source, 1..100)
+      report(context.source, 201..300)
+      compute(context.blocklist, @now)
+      assert %{size: 100, added: 100, removed: 100} = held(context)
+    end
+
+    test "is held when it adds too many values, however long the list is", context do
+      start_with(context, 1..100)
+      Repo.update_all(Blocklist, set: [max_added: 30])
+      report(context.source, 101..131)
+      compute(context.blocklist, @now)
+      assert %{added: 31} = held(context)
+    end
+
+    test "is applied on a short list, unless the list becomes empty", context do
+      start_with(context, 1..5)
+      report(context.source, 6..15)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {15, nil}
+
+      lose(context.source, 1..15)
+      compute(context.blocklist, @now)
+      assert size(context) == 15
+      assert %{size: 0, removed: 15} = held(context)
+    end
+
+    test "counts together with the last hour", context do
+      start_with(context, 1..100)
+      report(context.source, 101..130)
+      compute(context.blocklist, @now)
+      report(context.source, 131..160)
+      compute(context.blocklist, @now)
+      assert size(context) == 130
+      assert %{size: 160, added: 30} = held(context)
+
+      changed_before(61)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {160, nil}
+    end
+  end
+
+  describe "a held change" do
+    setup context do
+      start_with(context, 1..100)
+      report(context.source, 101..200)
+      compute(context.blocklist, @now)
+      %{seen: seen(context)}
+    end
+
+    test "is recorded once, and its numbers follow", context do
+      since = held(context).since
+      report(context.source, 201..210)
+      compute(context.blocklist, @now)
+      assert %{since: ^since, added: 110} = held(context)
+
+      assert [%{actor: "busybody", details: %{"added" => 100, "size" => 200}}] =
+               Repo.all(from e in Event, where: e.action == "blocklist.hold")
+    end
+
+    test "leaves what people take off to go at once", context do
+      Intel.mark_false_positive(context.scope, Repo.get_by!(Observable, value: address(1)))
+      assert size(context) == 99
+      assert held(context)
+    end
+
+    @tag :property_db
+    property "serves what was there, minus what people took off", context do
+      check all numbers <- uniq_list_of(integer(1..200), max_length: 5), max_runs: runs(:db) do
+        rolled_back(fn ->
+          own = for n <- numbers, do: %{type: :ipv4, value: address(n)}
+          :ok = Blocklists.put_entries(context.scope, context.blocklist, :exclude, own)
+          compute(context.blocklist, @now)
+
+          current = from r in Row, where: is_nil(r.removed), select: r.value
+          expected = Enum.map(Enum.to_list(1..100) -- numbers, &address/1)
+          assert Enum.sort(Repo.all(current)) == Enum.sort(expected)
+          assert held(context)
+        end)
+      end
+    end
+
+    test "ends when the change is gone", context do
+      lose(context.source, 101..200)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {100, nil}
+    end
+
+    test "is applied once an admin accepts it, and does not count after that", context do
+      assert Blocklists.accept(context.scope, context.blocklist, context.seen, " ") ==
+               {:error, :no_reason}
+
+      :ok = accept(context, context.seen)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {200, nil}
+      assert voided() == []
+
+      report(context.source, 201..290)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {290, nil}
+
+      assert Blocklists.accept(context.scope, context.blocklist, context.seen, "Again") ==
+               {:error, :changed}
+    end
+
+    test "is applied although a fetch only changed dates, or a source that isn't on the list",
+         context do
+      later = DateTime.add(@now, 1, :hour)
+      entries = for n <- 1..200, do: %{type: :ipv4, value: address(n), raw: %{}}
+      Intel.ingest(context.source, entries, later)
+      report(source_fixture(%{confidence: 10}), 301..400)
+
+      :ok = accept(context, context.seen)
+      compute(context.blocklist, later)
+      assert {size(context), held(context)} == {200, nil}
+    end
+
+    test "stays held when other values would be added than the admin saw", context do
+      lose(context.source, [200])
+      report(context.source, [201])
+      :ok = accept(context, context.seen)
+      compute(context.blocklist, @now)
+      assert size(context) == 100
+      assert %{added: 100, void: :added, expected: nil} = held(context)
+      assert voided() == ["added"]
+
+      compute(context.blocklist, @now)
+      assert %{void: :added} = held(context)
+
+      :ok = accept(context, seen(context))
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {200, nil}
+    end
+
+    test "stays held when only a confidence was raised, which adds a value", context do
+      low = source_fixture(%{confidence: 40})
+      report(low, [201])
+      seen = seen(context)
+      assert seen.added == 100
+
+      Repo.update_all(from(r in SourceReport, where: r.source_id == ^low.id),
+        set: [confidence: 95]
+      )
+
+      Intel.rescore(@now)
+      :ok = accept(context, seen)
+      compute(context.blocklist, @now)
+      assert %{added: 101, void: :added} = held(context)
+    end
+
+    test "is applied when up to 20 more values leave than the admin saw", context do
+      lose(context.source, 1..20)
+      :ok = accept(context, context.seen)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {180, nil}
+    end
+
+    test "stays held when 21 more values would leave than the admin saw", context do
+      lose(context.source, 1..21)
+      :ok = accept(context, context.seen)
+      compute(context.blocklist, @now)
+      assert size(context) == 100
+      assert %{removed: 21, void: :removed} = held(context)
+      assert voided() == ["removed"]
+    end
+
+    test "stays held when the acceptance is 10 minutes old", context do
+      :ok = accept(context, %{context.seen | at: DateTime.add(context.seen.at, -10, :minute)})
+      compute(context.blocklist, @now)
+      assert %{added: 100, void: :late} = held(context)
+      assert voided() == ["late"]
+    end
+
+    test "stays held when the filter is saved, also with other limits", context do
+      limits = %{max_growth: 1_000, max_added: 1_000_000}
+
+      for attrs <- [%{}, limits] do
+        {:ok, _} = Blocklists.update(context.scope, context.blocklist, attrs, 200)
+        compute(context.blocklist, @now)
+        compute(context.blocklist, @now)
+      end
+
+      assert size(context) == 100
+      assert %{added: 100, expected: nil} = held(context)
+
+      :ok = accept(context, seen(context))
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {200, nil}
+    end
+
+    test "stays held when a saved filter makes it small, until it is gone", context do
+      lose(context.source, 111..200)
+      {:ok, _} = Blocklists.update(context.scope, context.blocklist, %{min_score: 71}, 110)
+      compute(context.blocklist, @now)
+      assert size(context) == 100
+      assert %{added: 10} = held(context)
+
+      lose(context.source, 101..110)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {100, nil}
+    end
+  end
+
+  test "only an admin changes the limits", context do
+    analyst = user_scope_fixture(user_fixture(%{role: :analyst}))
+    limits = %{max_growth: 1_000, max_shrinking: 100, max_added: 1_000_000}
+
+    {:ok, _} = Blocklists.update(analyst, context.blocklist, Map.put(limits, :name, "Mine"), 0)
+    blocklist = Repo.reload!(context.blocklist)
+    assert Map.take(blocklist, Map.keys(limits)) == Map.take(%Blocklist{}, Map.keys(limits))
+    assert blocklist.name == "Mine"
+
+    {:ok, _} = Blocklists.update(context.scope, blocklist, limits, 0)
+    assert Map.take(Repo.reload!(blocklist), Map.keys(limits)) == limits
+  end
+
+  describe "a list that has never held a value" do
+    test "fills up to the number of new values at once", context do
+      report_many(context.source, 1..9_999)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {9_999, nil}
+    end
+
+    test "is held when more come at once", context do
+      report_many(context.source, 1..10_001)
+      compute(context.blocklist, @now)
+      assert size(context) == 0
+      assert %{added: 10_001} = held(context)
+    end
+
+    test "fills in slices, up to the same number in an hour", context do
+      for numbers <- [1..10, 11..5_000, 5_001..9_999] do
+        report_many(context.source, numbers)
+        compute(context.blocklist, @now)
+      end
+
+      assert {size(context), held(context)} == {9_999, nil}
+
+      report_many(context.source, 10_000..10_001)
+      compute(context.blocklist, @now)
+      assert size(context) == 9_999
+      assert %{added: 2} = held(context)
+    end
+  end
+
+  describe "a list that became empty" do
+    setup context do
+      report(context.source, 1..30)
+      compute(context.blocklist, @now)
+      :ok = Sources.withdraw(context.scope, context.source.id, "Poisoned", @now)
+      Intel.rescore_source(context.source.id, @now)
+      assert size(context) == 0
+      %{other: source_fixture(%{confidence: 90})}
+    end
+
+    test "is held when 20 values come", context do
+      changed_before(61)
+      report(context.other, 101..119)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {19, nil}
+
+      report(context.other, [120])
+      compute(context.blocklist, @now)
+      assert %{added: 1} = held(context)
+    end
+
+    test "is held when 20 values come, also after its versions are deleted", context do
+      Repo.delete_all(Version)
+      report(context.other, 101..120)
+      compute(context.blocklist, @now)
+      assert size(context) == 0
+      assert %{added: 20} = held(context)
+    end
+  end
+
+  describe "what a person does" do
+    test "to the filter is applied when the size is what they saw", context do
+      start_with(context, 1..100)
+      report(source_fixture(%{confidence: 40}), 101..300)
+
+      {:ok, _} =
+        Blocklists.update(
+          context.scope,
+          context.blocklist,
+          %{min_score: 10, verdicts: [:malicious, :suspicious, :unknown]},
+          300
+        )
+
+      Versions.enqueue(:fetch)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {300, nil}
+    end
+
+    test "to the filter is held when a bad fetch comes with it", context do
+      start_with(context, 1..100)
+      {:ok, _} = Blocklists.update(context.scope, context.blocklist, %{min_score: 71}, 100)
+      report(context.source, 101..300)
+      compute(context.blocklist, @now)
+      assert size(context) == 100
+      assert %{size: 300, expected: 100} = held(context)
+    end
+
+    test "to the own values is applied, also when the rest is held", context do
+      start_with(context, 1..100)
+      report(context.source, 101..200)
+
+      own = for n <- 501..600, do: %{type: :ipv4, value: address(n)}
+      :ok = Blocklists.put_entries(context.scope, context.blocklist, :include, own)
+      compute(context.blocklist, @now)
+      assert size(context) == 200
+      assert %{size: 300, added: 100} = held(context)
+    end
+
+    test "to a source, by withdrawing and restoring it, is applied", context do
+      report(context.source, 1..100)
+      other = source_fixture(%{confidence: 90})
+      report(other, 101..110)
+      compute(context.blocklist, @now)
+
+      :ok = Sources.withdraw(context.scope, context.source.id, "Poisoned", @now)
+      Intel.rescore_source(context.source.id, @now)
+      assert {size(context), held(context)} == {10, nil}
+
+      :ok = Sources.restore(context.scope, context.source.id)
+      Intel.rescore_source(context.source.id, @now)
+      assert {size(context), held(context)} == {110, nil}
+    end
+
+    test "to a large source, by restoring it, is applied in time", context do
+      source_id = context.source.id
+
+      report_many(context.source, 1..20_000)
+
+      # So little memory, and known sizes, that PostgreSQL plans as it does for a much larger source.
+      Repo.query!("SET LOCAL work_mem = '64kB'")
+      Repo.query!("ANALYZE source_reports")
+
+      now = DateTime.utc_now()
+      compute(context.blocklist, now)
+      :ok = Sources.withdraw(context.scope, source_id, "Poisoned", now)
+      Intel.rescore_source(source_id, now)
+      :ok = Sources.restore(context.scope, source_id)
+
+      {microseconds, :ok} = :timer.tc(fn -> Intel.rescore_source(source_id, now) end)
+      assert {size(context), held(context)} == {20_000, nil}
+      assert microseconds < 20_000_000
+    end
+
+    test "to a source may empty the list", context do
+      start_with(context, 1..30)
+      :ok = Sources.withdraw(context.scope, context.source.id, "Poisoned", @now)
+      Intel.rescore_source(context.source.id, @now)
+      assert {size(context), held(context)} == {0, nil}
+    end
+
+    test "to a source leaves held what another one lost", context do
+      other = source_fixture(%{confidence: 90})
+      report(context.source, 1..50)
+      report(other, 51..100)
+      compute(context.blocklist, @now)
+
+      lose(other, 51..100)
+      :ok = Sources.withdraw(context.scope, context.source.id, "Poisoned", @now)
+      Intel.rescore_source(context.source.id, @now)
+      assert size(context) == 50
+      assert %{size: 0, removed: 50} = held(context)
+    end
+  end
+end

@@ -46,18 +46,28 @@ defmodule Busybody.Blocklists do
     Blocklist |> Repo.get!(id) |> Repo.preload(pulls: pulls, entries: entries)
   end
 
-  @spec change(Blocklist.t(), map()) :: Ecto.Changeset.t()
-  def change(%Blocklist{} = blocklist, attrs \\ %{}), do: Blocklist.changeset(blocklist, attrs)
+  @doc "Leaves out the limits for a sudden change, unless the person is an admin."
+  @spec change(Scope.t(), Blocklist.t(), map()) :: Ecto.Changeset.t()
+  def change(%Scope{} = scope, %Blocklist{} = blocklist, attrs \\ %{}) do
+    changeset = Blocklist.changeset(blocklist, attrs)
 
-  @doc "Returns the token too. Only its hash is stored, so it cannot be read again."
-  @spec create(Scope.t(), map()) ::
+    if Scope.admin?(scope),
+      do: Blocklist.limits_changeset(changeset, attrs),
+      else: changeset
+  end
+
+  @doc """
+  Returns the token too. Only its hash is stored, so it cannot be read again. `size` is how many
+  values the person saw that the filter selects.
+  """
+  @spec create(Scope.t(), map(), size :: non_neg_integer()) ::
           {:ok, Blocklist.t(), token :: String.t()} | {:error, Ecto.Changeset.t()}
-  def create(%Scope{} = scope, attrs) do
+  def create(%Scope{} = scope, attrs, size) do
     {token, hash} = new_token()
 
-    %Blocklist{token_hash: hash}
-    |> change(attrs)
-    |> save(scope, "blocklist.create", &computed(Repo.insert(&1)))
+    scope
+    |> change(%Blocklist{token_hash: hash}, attrs)
+    |> save(scope, "blocklist.create", &confirmed(Repo.insert(&1), size))
     |> with_token(token)
   end
 
@@ -69,7 +79,7 @@ defmodule Busybody.Blocklists do
 
     result =
       Versions.transact(fn ->
-        with {:ok, blocklist, token} <- create(scope, attrs),
+        with {:ok, blocklist, token} <- create(scope, attrs, 0),
              :ok <- put_entries(scope, blocklist, :include, values),
              do: {:ok, {blocklist, token}}
       end)
@@ -77,13 +87,44 @@ defmodule Busybody.Blocklists do
     with {:ok, {blocklist, token}} <- result, do: {:ok, blocklist, token}
   end
 
-  @spec update(Scope.t(), Blocklist.t(), map()) ::
+  @doc """
+  Changes the filter. `size` is how many values the person saw that it then selects. A held change
+  stays held, see `accept/4`.
+  """
+  @spec update(Scope.t(), Blocklist.t(), map(), size :: non_neg_integer()) ::
           {:ok, Blocklist.t()} | {:error, Ecto.Changeset.t()}
-  def update(%Scope{} = scope, %Blocklist{} = blocklist, attrs),
-    do:
-      blocklist
-      |> change(attrs)
-      |> save(scope, "blocklist.update", &computed(Repo.update(&1, stale_error_field: :id)))
+  def update(%Scope{} = scope, %Blocklist{} = blocklist, attrs, size) do
+    write = &confirmed(Repo.update(&1, stale_error_field: :id), size)
+    scope |> change(blocklist, attrs) |> save(scope, "blocklist.update", write)
+  end
+
+  @doc """
+  Lets the next computation apply a held change, if it still adds the values that `preview/2` found, and
+  removes about as many. `seen` is what that returned.
+  """
+  @spec accept(Scope.t(), Blocklist.t(), map(), reason :: String.t()) ::
+          :ok | {:error, :no_reason | :changed}
+  def accept(%Scope{user: %User{role: :admin}} = scope, %Blocklist{} = blocklist, seen, reason) do
+    result =
+      Versions.transact(fn ->
+        held = from b in Blocklist, where: b.id == ^blocklist.id and not is_nil(b.held)
+
+        with {:ok, reason} <- Audit.reason(reason),
+             true <- Repo.exists?(held) do
+          details = seen |> Map.drop([:at, :digest]) |> Map.put(:reason, reason)
+          Audit.log!(scope, "blocklist.accept", blocklist.slug, details)
+          {:ok, Versions.accept(blocklist, seen)}
+        else
+          false -> {:error, :changed}
+          error -> error
+        end
+      end)
+
+    with {:ok, :ok} <- result, do: :ok
+  end
+
+  @doc "What accepting the held change of the blocklist would do, see `accept/4`."
+  defdelegate preview(blocklist, now), to: Versions
 
   @doc "Replaces the token. The old one stops working at once."
   @spec rotate_token(Scope.t(), Blocklist.t()) ::
@@ -113,9 +154,9 @@ defmodule Busybody.Blocklists do
     end)
   end
 
-  defp computed(result) do
-    with {:ok, %Blocklist{id: id}} <- result,
-         do: Versions.enqueue(where(Blocklist, id: ^id), :edit)
+  defp confirmed(result, size) do
+    with {:ok, %Blocklist{} = blocklist} <- result,
+         do: Versions.save_filter(blocklist, size)
 
     result
   end
@@ -275,9 +316,13 @@ defmodule Busybody.Blocklists do
   defp without_entry(blocklist, %Entry{kind: :exclude}),
     do: Versions.enqueue(where(Blocklist, id: ^blocklist.id), :edit)
 
+  @doc "How many values would be on the blocklist, which need not be saved yet."
   @spec count(Blocklist.t(), DateTime.t()) :: non_neg_integer()
   def count(%Blocklist{} = blocklist, now),
-    do: blocklist |> Contents.query(now) |> Repo.aggregate(:count)
+    do: %{blocklist | id: blocklist.id || 0} |> Contents.query(now) |> Repo.aggregate(:count)
+
+  @spec size(Blocklist.t()) :: non_neg_integer()
+  defdelegate size(blocklist), to: Versions
 
   @doc "The entries for the values, with their blocklists, by type and value."
   @spec entries_for([value()]) :: %{{Normalise.type(), String.t()} => [Entry.t()]}

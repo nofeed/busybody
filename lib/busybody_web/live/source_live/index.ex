@@ -3,8 +3,10 @@ defmodule BusybodyWeb.SourceLive.Index do
 
   use BusybodyWeb, :live_view
 
+  import BusybodyWeb.IndicatorComponents, only: [count: 2]
   import BusybodyWeb.SourceComponents
 
+  alias Busybody.Blocklists.Effects
   alias Busybody.Sources
   alias Busybody.Sources.{Connector, Source}
 
@@ -78,6 +80,12 @@ defmodule BusybodyWeb.SourceLive.Index do
           searches and not on blocklists. Values that another source reports, or that somebody added to
           a blocklist, stay. "Restore" brings everything back.
         </p>
+        <ul id="withdraw-effects" class="mt-3">
+          <li :for={%{blocklist: blocklist, size: size, values: values} <- @effects}>
+            {blocklist.name}: at least {values} of {count(size, "value")} leave.
+            <span :if={values >= size} class="font-semibold">The list will be empty.</span>
+          </li>
+        </ul>
         <.form for={@withdraw_form} id="withdraw-form" phx-submit="withdraw" class="mt-4">
           <.input
             field={@withdraw_form[:reason]}
@@ -92,6 +100,29 @@ defmodule BusybodyWeb.SourceLive.Index do
             <.button id="cancel-withdraw" type="button" phx-click="cancel_withdraw">Cancel</.button>
           </div>
         </.form>
+      </.question>
+
+      <.question :if={@restore} id="restore" title={"Restore everything #{@restore.name} reported?"}>
+        <p class="mt-1 text-gray-700">
+          All its reports count again, and their values come back on the blocklists at once, however
+          many they are. The source stays off until you enable it.
+        </p>
+        <ul id="restore-effects" class="mt-3">
+          <li :for={%{blocklist: blocklist, size: size, values: values} <- @effects}>
+            {blocklist.name}: about {values} come back. It has {size} now.
+          </li>
+        </ul>
+        <div class="mt-4 flex gap-3">
+          <.button
+            id="confirm-restore"
+            variant="primary"
+            phx-click="restore"
+            phx-disable-with="Restoring…"
+          >
+            Restore
+          </.button>
+          <.button id="cancel-restore" phx-click="cancel_restore">Cancel</.button>
+        </div>
       </.question>
 
       <.table id="sources" rows={@streams.sources}>
@@ -168,11 +199,10 @@ defmodule BusybodyWeb.SourceLive.Index do
             <.button
               :if={row.source.withdrawn_at}
               id={"restore-#{row.source.id}"}
-              phx-click="restore"
+              phx-click="show_restore"
               phx-value-id={row.source.id}
-              phx-disable-with="Restoring…"
             >
-              Restore
+              Restore…
             </.button>
             <.button
               :if={can_enable?(row.source) and terms_pending?(row.source)}
@@ -223,7 +253,14 @@ defmodule BusybodyWeb.SourceLive.Index do
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(page_title: "Sources", terms: nil, shrunk: nil, withdraw: nil)
+     |> assign(
+       page_title: "Sources",
+       terms: nil,
+       shrunk: nil,
+       withdraw: nil,
+       restore: nil,
+       effects: []
+     )
      |> assign(withdraw_form: to_form(%{"reason" => ""}, as: :withdraw))
      |> stream_configure(:sources, dom_id: &"source-#{&1.source.id}")
      |> load()}
@@ -271,12 +308,17 @@ defmodule BusybodyWeb.SourceLive.Index do
     |> done(assign(socket, terms: nil), "Terms accepted. You can now enable the source.")
   end
 
-  def handle_event("show_withdraw", %{"id" => id}, socket) do
-    case Sources.get(String.to_integer(id)) do
-      %Source{} = source -> {:noreply, assign(socket, withdraw: source)}
-      nil -> done({:error, :not_found}, socket, nil)
-    end
-  end
+  def handle_event("show_withdraw", %{"id" => id}, socket),
+    do: ask(socket, :withdraw, &Effects.withdrawal/2, id)
+
+  def handle_event("show_restore", %{"id" => id}, socket),
+    do: ask(socket, :restore, &Effects.restoring/2, id)
+
+  def handle_event("cancel_restore", _params, socket),
+    do: {:noreply, assign(socket, restore: nil)}
+
+  def handle_event("restore", _params, %{assigns: %{restore: nil}} = socket),
+    do: {:noreply, socket}
 
   def handle_event("cancel_withdraw", _params, socket),
     do: {:noreply, assign(socket, withdraw: nil)}
@@ -290,10 +332,10 @@ defmodule BusybodyWeb.SourceLive.Index do
     |> done(assign(socket, withdraw: nil), "The source is withdrawn.")
   end
 
-  def handle_event("restore", %{"id" => id}, socket) do
+  def handle_event("restore", _params, socket) do
     socket.assigns.current_scope
-    |> Sources.restore(String.to_integer(id))
-    |> done(socket, "The source is restored. Enable it to read it again.")
+    |> Sources.restore(socket.assigns.restore.id)
+    |> done(assign(socket, restore: nil), "The source is restored. Enable it to read it again.")
   end
 
   def handle_event("show_shrunk", %{"id" => id}, socket) do
@@ -325,6 +367,17 @@ defmodule BusybodyWeb.SourceLive.Index do
       assign(socket, shrunk: nil),
       "Accepted. The next read takes off what it doesn't have."
     )
+  end
+
+  defp ask(socket, question, effects, id) do
+    case Sources.get(String.to_integer(id)) do
+      %Source{} = source ->
+        effects = effects.(source.id, DateTime.utc_now())
+        {:noreply, socket |> assign(effects: effects) |> assign(question, source)}
+
+      nil ->
+        done({:error, :not_found}, socket, nil)
+    end
   end
 
   defp done(:ok, socket, message), do: {:noreply, socket |> put_flash(:info, message) |> load()}

@@ -392,7 +392,8 @@ defmodule Busybody.Intel do
 
     rescore(observables, 0, now)
     withdrawn = from s in Source, where: s.id == ^source_id and not is_nil(s.withdrawn_at)
-    Versions.compute(if(Repo.exists?(withdrawn), do: :withdrawal, else: :restoring), now)
+    cause = if Repo.exists?(withdrawn), do: :withdrawal, else: :restoring
+    Versions.compute_source({cause, source_id}, now)
   end
 
   defp rescore(observables, last_id, now) do

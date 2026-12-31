@@ -3,36 +3,18 @@ defmodule Busybody.Blocklists.Version do
 
   use Ecto.Schema
 
-  alias Busybody.Blocklists.Blocklist
-
-  @type cause ::
-          :fetch
-          | :rescoring
-          | :withdrawal
-          | :restoring
-          | :edit
-          | :never_block
-          | :false_positive
-          | :expiry
+  alias Busybody.Blocklists.{Blocklist, Cause}
 
   schema "blocklist_versions" do
     field :number, :integer
-
-    field :cause, Ecto.Enum,
-      values: [
-        :fetch,
-        :rescoring,
-        :withdrawal,
-        :restoring,
-        :edit,
-        :never_block,
-        :false_positive,
-        :expiry
-      ]
+    field :causes, {:array, Ecto.Enum}, values: Cause.all()
 
     field :size, :integer
     field :added, :integer
     field :removed, :integer
+    # Of these, what the breaker counts: not what a person did or accepted.
+    field :counted_added, :integer
+    field :counted_removed, :integer
     belongs_to :blocklist, Blocklist
     timestamps(type: :utc_datetime_usec, updated_at: false)
   end

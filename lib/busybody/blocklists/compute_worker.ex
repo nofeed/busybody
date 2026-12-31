@@ -19,13 +19,9 @@ defmodule Busybody.Blocklists.ComputeWorker do
   alias Busybody.PrivateTask
 
   @impl true
-  def perform(%Oban.Job{args: %{"blocklist_id" => id, "cause" => cause}}) do
+  def perform(%Oban.Job{args: %{"blocklist_id" => id}}) do
     PrivateTask.run_job(__MODULE__, fn ->
-      Versions.compute(
-        where(Blocklist, id: ^id),
-        String.to_existing_atom(cause),
-        DateTime.utc_now()
-      )
+      Versions.compute(where(Blocklist, id: ^id), DateTime.utc_now())
     end)
   end
 end

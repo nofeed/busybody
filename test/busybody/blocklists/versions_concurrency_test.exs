@@ -63,13 +63,13 @@ defmodule Busybody.Blocklists.VersionsConcurrencyTest do
 
   test "a value removed just before a computation is not on its list", context do
     remove = fn -> remove(context.observable) end
-    compute = fn -> Versions.compute(:fetch, @now) end
+    compute = fn -> Versions.compute(@now) end
     assert overlap(remove, compute) == ["8.8.8.2"]
   end
 
   test "a value removed during a computation leaves its list", context do
     remove = fn -> remove(context.observable) end
-    compute = fn -> Versions.compute(:fetch, @now) end
+    compute = fn -> Versions.compute(@now) end
     assert overlap(compute, remove) == ["8.8.8.2"]
   end
 end
