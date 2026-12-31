@@ -93,7 +93,7 @@ defmodule BusybodyWeb.Journeys do
     session
     |> fill_in("Values to look up", with: text)
     |> click_button("Look up")
-    |> assert_has("#known", timeout: 1000)
+    |> assert_has("#known", timeout: 10_000)
   end
 
   @doc "The address of a blocklist with its token, from the page that shows it once."

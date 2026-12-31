@@ -18,6 +18,7 @@ defmodule BusybodyWeb.SearchLive do
   alias Busybody.{Allowlist, Blocklists, Extractor, Intel, PrivateTask, Search, Sources}
   alias Busybody.Intel.Normalise
 
+  @part_size 10_000
   @max_rows 1_000
   @newest 20
   @hashes [:md5, :sha1, :sha256, :sha512]
@@ -55,6 +56,21 @@ defmodule BusybodyWeb.SearchLive do
       </.form>
 
       <p :if={@summary} id="search-summary" class="mt-2 text-gray-600">{@summary}</p>
+
+      <div :if={@steps != []} id="parts" class="mt-2 text-gray-600">
+        <p id="checked-so-far">{checked_so_far(@tallies, @total)}</p>
+        <div class="mt-3 flex flex-wrap gap-3">
+          <.button
+            :for={{label, part} <- @steps}
+            id={"part-#{part}"}
+            phx-click="part"
+            phx-value-part={part}
+            data-confirm={@tick_changed? && "Go on without saving your ticked values?"}
+          >
+            {label}
+          </.button>
+        </div>
+      </div>
 
       <div :if={!@summary} id="overview" class="mt-10 space-y-10">
         <section :if={@sources != []} id="feeds">
@@ -164,6 +180,9 @@ defmodule BusybodyWeb.SearchLive do
               </.button>
               <p :if={@hidden > 0} id="hidden-ticks" class="w-full text-amber-800">
                 {count(@hidden, "ticked value")} {if @hidden == 1, do: "is", else: "are"} hidden by the filters and won’t be saved.
+              </p>
+              <p :if={@steps != []} id="part-only" class="w-full text-gray-600">
+                This saves values of this part only. To block a whole long list, paste it into a blocklist’s own values.
               </p>
             </.form>
             <div :if={@left_out.count > 0} id="left-out" class="mt-3">
@@ -366,6 +385,7 @@ defmodule BusybodyWeb.SearchLive do
      |> stream_configure(:internal, dom_id: &"internal-#{&1.match.type}-#{&1.match.value}")
      |> assign(form: to_form(%{"paste" => ""}, as: "search"))
      |> assign(save_form: empty_form(%{"name" => ""}, "list"), saving?: false, saved: nil)
+     |> assign(part: 1, total: 0, tallies: %{}, unticked: [])
      |> overview()
      |> clear(nil)}
   end
@@ -376,26 +396,40 @@ defmodule BusybodyWeb.SearchLive do
       :ok ->
         {:noreply,
          socket
-         |> clear_flash()
-         |> assign(form: to_form(%{"paste" => text}, as: "search"))
-         |> clear("Looking up…")
-         |> cancel_async(:read)
-         |> start_async(:read, fn -> read(text) end)}
+         |> assign(form: to_form(%{"paste" => text}, as: "search"), tallies: %{}, unticked: [])
+         |> look_up(1)}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, refusal_text(reason))}
     end
   end
 
+  def handle_event("part", %{"part" => wanted}, socket) do
+    case Enum.find(socket.assigns.steps, fn {_label, part} -> to_string(part) == wanted end) do
+      {_label, part} -> {:noreply, look_up(socket, part)}
+      nil -> {:noreply, socket}
+    end
+  end
+
   def handle_event("filter", params, socket) do
-    checked = {Map.get(params, "types", []), Map.get(params, "verdicts", [])}
-    {:noreply, load(socket, checked)}
+    %{type_options: types, verdict_options: verdicts, unticked: unticked} = socket.assigns
+    options = Enum.map(types ++ verdicts, &elem(&1, 0))
+    checked = Map.get(params, "types", []) ++ Map.get(params, "verdicts", [])
+
+    # What was unticked in another part may have no box in this one.
+    {:noreply,
+     socket |> assign(unticked: (unticked -- options) ++ (options -- checked)) |> load()}
   end
 
   # A browser sends the value of a checkbox only when it is ticked.
   def handle_event("tick", %{"place" => place} = params, socket) do
     change = if is_map_key(params, "value"), do: &MapSet.put/2, else: &MapSet.delete/2
-    {:noreply, socket |> update(:ticked, &change.(&1, place)) |> count_chosen()}
+
+    {:noreply,
+     socket
+     |> assign(tick_changed?: true)
+     |> update(:ticked, &change.(&1, place))
+     |> count_chosen()}
   end
 
   def handle_event("name_list", %{"list" => params}, socket),
@@ -423,8 +457,18 @@ defmodule BusybodyWeb.SearchLive do
 
   @impl true
   def handle_async(:read, {:ok, {:ok, result}}, socket) do
-    summary = summary(socket.assigns.form.params["paste"], result.matches)
-    {:noreply, show(socket, summary, result)}
+    %{part: part, form: form, tallies: tallies} = socket.assigns
+    tallies = Map.put(tallies, part, result.tally)
+
+    summary =
+      if result.total > @part_size,
+        do: part_summary(part, result.total, tallies),
+        else: summary(form.params["paste"], result.matches)
+
+    {:noreply,
+     socket
+     |> show(summary, result)
+     |> assign(total: result.total, tallies: tallies, steps: steps(part, result.total))}
   end
 
   def handle_async(:read, {:ok, {:error, reason}}, socket), do: {:noreply, fail(socket, reason)}
@@ -439,6 +483,7 @@ defmodule BusybodyWeb.SearchLive do
   defp saved(socket, {:ok, {:ok, blocklist, token}}) do
     assign(socket,
       saved: %{blocklist: blocklist, token: token},
+      tick_changed?: false,
       save_form: empty_form(%{"name" => ""}, "list")
     )
   end
@@ -454,41 +499,59 @@ defmodule BusybodyWeb.SearchLive do
   defp saved(socket, {:error, :crashed}),
     do: put_flash(socket, :error, "Something went wrong, and the blocklist was not saved.")
 
-  # Runs in a task. Were the page to crash on the lookup, its last message, and so the values
-  # that the text holds, would be logged.
-  defp read(text) do
-    with {:ok, matches} <- Extractor.Defang.extract(text, Extractor.timeout()),
-         do: PrivateTask.run("Looking up a pasted text", fn -> result(text, matches) end)
+  defp look_up(socket, part) do
+    text = socket.assigns.form.params["paste"]
+
+    socket
+    |> clear_flash()
+    |> assign(part: part)
+    |> clear("Looking up…")
+    |> cancel_async(:read)
+    |> start_async(:read, fn -> read(text, part) end)
   end
 
-  defp result(text, found) do
-    # The surest finding of a value counts.
-    matches =
+  # Runs in a task. Were the page to crash on the lookup, its last message, and so the values
+  # that the text holds, would be logged.
+  defp read(text, part) do
+    with {:ok, found} <- Extractor.Defang.extract(text, Extractor.timeout()),
+         do: PrivateTask.run("Looking up a pasted text", fn -> result(text, found, part) end)
+  end
+
+  defp result(text, found, part) do
+    part = Extractor.Defang.part(found, part, @part_size)
+
+    surest =
       found
       |> Enum.sort_by(&{unsure?(&1), :host_bits in &1.tags})
       |> Enum.uniq_by(&{&1.type, &1.value})
+      |> Map.new(&{{&1.type, &1.value}, &1})
+
+    matches = for value <- part.values, do: surest[{value.type, value.value}]
 
     public = Enum.reject(matches, &internal?/1)
     allowed = Map.new(Allowlist.covering(matches), fn {key, entry} -> {key, [entry]} end)
+    looked_up = lookup(public)
 
     %{
-      highlights: highlight(text, found),
+      total: part.total,
+      tally: %{checked: length(matches), known: Enum.count(looked_up.known, &pasted/1)},
+      highlights: highlight(text, part),
       matches: matches,
-      found: lookup(public),
+      found: looked_up,
       refusals: Blocklists.refusals(public),
       rules: Map.merge(Blocklists.entries_for(matches), allowed, fn _key, a, b -> a ++ b end)
     }
   end
 
-  # The text up to the last value shown, or all of it when every value is.
-  defp highlight(text, matches) do
+  # The text of the part up to the last value shown, or to its end when every value is.
+  defp highlight(text, %{mentions: matches, from: from, last?: last?}) do
     # A network written as one of its hosts gives two matches in one place.
     places = Enum.uniq_by(matches, & &1.start)
 
     {shown, position} =
       places
       |> Enum.take(@max_rows)
-      |> Enum.map_reduce(0, fn match, position ->
+      |> Enum.map_reduce(from, fn match, position ->
         before = binary_part(text, position, match.start - position)
         value = display_value(%{type: match.type, value: match.raw})
         {{before, value}, match.start + match.length}
@@ -497,15 +560,24 @@ defmodule BusybodyWeb.SearchLive do
     count = length(places)
 
     rest =
-      if count > @max_rows, do: "…", else: binary_part(text, position, byte_size(text) - position)
+      if last? and count <= @max_rows,
+        do: binary_part(text, position, byte_size(text) - position),
+        else: "…"
 
     %{count: count, places: shown, rest: rest}
   end
 
   defp lookup(matches), do: Search.lookup(matches, DateTime.utc_now())
 
-  defp fail(socket, reason),
+  defp fail(%{assigns: %{tallies: tallies}} = socket, reason) when tallies == %{},
     do: socket |> clear(nil) |> put_flash(:error, failure(reason))
+
+  defp fail(%{assigns: %{part: part, total: total}} = socket, reason) do
+    socket
+    |> clear("#{holds(total)} Values #{values_of(part, total)} could not be looked up.")
+    |> assign(steps: [{"Try this part again", part}])
+    |> put_flash(:error, failure(reason))
+  end
 
   defp failure(:crashed), do: "Something went wrong, and this text could not be looked up."
   defp failure(reason), do: refusal_text(reason)
@@ -513,7 +585,7 @@ defmodule BusybodyWeb.SearchLive do
   defp clear(socket, summary),
     do:
       show(socket, summary, %{
-        highlights: highlight("", []),
+        highlights: highlight("", %{mentions: [], from: 0, last?: true}),
         matches: [],
         found: lookup([]),
         refusals: %{},
@@ -569,6 +641,8 @@ defmodule BusybodyWeb.SearchLive do
     socket
     |> assign(
       summary: summary,
+      steps: [],
+      tick_changed?: false,
       highlights: result.highlights,
       internal_count: length(internal),
       found: result.found,
@@ -579,7 +653,7 @@ defmodule BusybodyWeb.SearchLive do
     )
     |> assign(unsure: for(m <- public, unsure?(m), into: MapSet.new(), do: {m.type, m.value}))
     |> stream(:internal, internal_rows(internal, result.rules), reset: true)
-    |> load(:all)
+    |> load()
   end
 
   defp internal_rows(matches, rules) do
@@ -593,16 +667,13 @@ defmodule BusybodyWeb.SearchLive do
     do:
       :ambiguous in match.tags or (match.type in [:domain | @hashes] and match.confidence == :low)
 
-  defp load(socket, checked) do
+  defp load(socket) do
     %{known: known, covered: covered, missing: missing} = socket.assigns.found
     type_options = type_options(known, covered ++ missing)
     verdict_options = verdict_options(known, covered, missing)
 
-    {types, verdicts} =
-      case checked do
-        :all -> {Enum.map(type_options, &elem(&1, 0)), Enum.map(verdict_options, &elem(&1, 0))}
-        {types, verdicts} -> {types, verdicts}
-      end
+    types = Enum.map(type_options, &elem(&1, 0)) -- socket.assigns.unticked
+    verdicts = Enum.map(verdict_options, &elem(&1, 0)) -- socket.assigns.unticked
 
     known =
       Enum.filter(known, fn %{observable: observable} ->
@@ -715,6 +786,46 @@ defmodule BusybodyWeb.SearchLive do
   end
 
   defp count_types(types), do: types |> Enum.frequencies_by(&type_label/1) |> Enum.sort()
+
+  defp steps(part, total) do
+    left = total - part * @part_size
+
+    back =
+      if part > 1, do: [{"Back to the previous #{number(@part_size)}", part - 1}], else: []
+
+    next =
+      if left > 0,
+        do: [{"Check the next #{left |> min(@part_size) |> number()}", part + 1}],
+        else: []
+
+    back ++ next
+  end
+
+  defp part_summary(part, total, tallies) do
+    unchecked =
+      case total - sum(tallies, :checked) do
+        0 -> ""
+        1 -> " 1 is not checked yet."
+        left -> " #{number(left)} are not checked yet."
+      end
+
+    "#{holds(total)} These are values #{values_of(part, total)}.#{unchecked}"
+  end
+
+  defp checked_so_far(tallies, total) do
+    "Checked so far: #{number(sum(tallies, :checked))} of #{number(total)}. " <>
+      "Known among them: #{number(sum(tallies, :known))}."
+  end
+
+  defp holds(total), do: "This text holds #{number(total)} values."
+
+  defp values_of(part, total),
+    do: "#{number((part - 1) * @part_size + 1)} to #{number(min(part * @part_size, total))}"
+
+  defp sum(tallies, key), do: tallies |> Map.values() |> Enum.sum_by(& &1[key])
+
+  defp number(number),
+    do: number |> to_string() |> String.replace(~r/(?<=\d)(?=(\d{3})+$)/, ",")
 
   defp summary("", _matches), do: nil
 
