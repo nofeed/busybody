@@ -5,6 +5,7 @@ defmodule Busybody.Intel do
 
   alias Busybody.Accounts.Scope
   alias Busybody.Audit
+  alias Busybody.Blocklists.Versions
   alias Busybody.Intel.{FalsePositive, Inet, Normalise, Observable, Score, SourceReport, TLP}
   alias Busybody.{Repo, Stix, Storable}
   alias Busybody.Sources.{Source, SourceObject}
@@ -324,24 +325,30 @@ defmodule Busybody.Intel do
   @doc "Takes the observable off every blocklist."
   @spec mark_false_positive(Scope.t(), Observable.t()) :: :ok
   def mark_false_positive(%Scope{user: user} = scope, %Observable{} = observable) do
-    change_false_positive(scope, observable, "false_positive.mark", fn ->
-      Repo.insert_all(
-        FalsePositive,
-        [
-          %{
-            observable_id: observable.id,
-            user_id: user.id,
-            inserted_at: DateTime.utc_now()
-          }
-        ],
-        on_conflict: :nothing
-      )
-    end)
+    change_false_positive(
+      scope,
+      observable,
+      "false_positive.mark",
+      &Versions.remove_refused(&1, [observable]),
+      fn ->
+        Repo.insert_all(
+          FalsePositive,
+          [
+            %{
+              observable_id: observable.id,
+              user_id: user.id,
+              inserted_at: DateTime.utc_now()
+            }
+          ],
+          on_conflict: :nothing
+        )
+      end
+    )
   end
 
   @spec unmark_false_positive(Scope.t(), Observable.t()) :: :ok
   def unmark_false_positive(%Scope{} = scope, %Observable{} = observable) do
-    change_false_positive(scope, observable, "false_positive.unmark", fn ->
+    change_false_positive(scope, observable, "false_positive.unmark", &Versions.enqueue/1, fn ->
       observable |> false_positive() |> Repo.delete_all()
     end)
   end
@@ -350,10 +357,14 @@ defmodule Busybody.Intel do
     do: from(f in FalsePositive, where: f.observable_id == ^observable.id)
 
   # A repeated click changes nothing, and is not recorded.
-  defp change_false_positive(scope, observable, action, change) do
+  defp change_false_positive(scope, observable, action, follow, change) do
     {:ok, :ok} =
-      Repo.transact(fn ->
-        with {1, _} <- change.(), do: Audit.log!(scope, action, observable.value)
+      Versions.transact(fn ->
+        with {1, _} <- change.() do
+          Audit.log!(scope, action, observable.value)
+          follow.(:false_positive)
+        end
+
         {:ok, :ok}
       end)
 
@@ -367,15 +378,21 @@ defmodule Busybody.Intel do
       from o in Observable, where: o.expires_at > ^now or o.score > 0, select: %{id: o.id}
 
     rescore(observables, 0, now)
+    Versions.enqueue(:rescoring)
   end
 
-  @doc "Scores again every observable that the source reported, also those that count nothing."
+  @doc """
+  Scores again every observable that the source reported, also those that count nothing, and computes
+  the blocklists.
+  """
   @spec rescore_source(integer(), DateTime.t()) :: :ok
   def rescore_source(source_id, now) do
     observables =
       from r in SourceReport, where: r.source_id == ^source_id, select: %{id: r.observable_id}
 
     rescore(observables, 0, now)
+    withdrawn = from s in Source, where: s.id == ^source_id and not is_nil(s.withdrawn_at)
+    Versions.compute(if(Repo.exists?(withdrawn), do: :withdrawal, else: :restoring), now)
   end
 
   defp rescore(observables, last_id, now) do

@@ -49,6 +49,9 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
       add :labels, {:array, :text}, null: false, default: []
       add :max_tlp, :text, null: false
       add :token_hash, :binary, null: false
+      add :version, :integer, null: false, default: 0
+      add :values_changed_at, :utc_datetime_usec
+      add :rows_changed_at, :utc_datetime_usec
       timestamps(type: :utc_datetime_usec)
     end
 
@@ -73,6 +76,48 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
 
     create unique_index(:blocklist_entries, [:blocklist_id, :type, :value])
     create index(:blocklist_entries, ["ip inet_ops"], using: :gist)
+
+    create table(:blocklist_versions) do
+      add :blocklist_id, references(:blocklists, on_delete: :delete_all), null: false
+      add :number, :integer, null: false
+      add :cause, :text, null: false
+      add :size, :integer, null: false
+      add :added, :integer, null: false
+      add :removed, :integer, null: false
+      add :inserted_at, :utc_datetime_usec, null: false
+    end
+
+    create unique_index(:blocklist_versions, [:blocklist_id, :number])
+
+    create table(:blocklist_rows, primary_key: false) do
+      add :blocklist_id, references(:blocklists, on_delete: :delete_all),
+        null: false,
+        primary_key: true
+
+      add :type, :text, null: false, primary_key: true
+      add :value, :text, null: false, primary_key: true
+      add :added, :integer, null: false, primary_key: true
+      add :removed, :integer
+      add :ip, :inet
+      add :score, :integer
+      add :last_seen, :utc_datetime_usec
+      add :expires_at, :utc_datetime_usec
+    end
+
+    create index(:blocklist_rows, [:blocklist_id, :removed], where: "removed IS NOT NULL")
+
+    # Empty but for the transaction that computes a list. The role that runs busybody may not create
+    # temporary tables.
+    create table(:blocklist_next, primary_key: false, modifiers: "UNLOGGED") do
+      add :blocklist_id, :bigint, null: false
+      add :type, :text, null: false
+      add :value, :text, null: false
+      add :added, :integer, null: false
+      add :ip, :inet
+      add :score, :integer
+      add :last_seen, :utc_datetime_usec
+      add :expires_at, :utc_datetime_usec
+    end
 
     create table(:blocklist_pulls) do
       add :blocklist_id, references(:blocklists, on_delete: :delete_all), null: false

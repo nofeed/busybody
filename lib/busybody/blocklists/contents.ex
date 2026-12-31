@@ -13,9 +13,9 @@ defmodule Busybody.Blocklists.Contents do
   alias Busybody.Blocklists.{Blocklist, Entry}
   alias Busybody.Intel.{FalsePositive, Normalise, Observable, SourceReport, TLP}
 
-  require Allowlist
+  require Allowlist.Entry
 
-  @doc "Selects the type, value, score, last_seen, expires_at and updated_at, each value once."
+  @doc "Selects the type, value, ip, score, last_seen, expires_at and updated_at, each value once."
   @spec query(Blocklist.t(), DateTime.t()) :: Ecto.Query.t()
   def query(%Blocklist{} = blocklist, now) do
     included = blocklist |> included() |> without_false_positives() |> without_allowed()
@@ -29,6 +29,38 @@ defmodule Busybody.Blocklists.Contents do
       |> union(^included)
 
     from(e in subquery(listed))
+  end
+
+  @doc """
+  Of `rows`, stored rows of the blocklist named `:item`, those that something keeps off it now. The
+  same rules as for a new value, but for the filter.
+  """
+  @spec refused(Blocklist.t(), Ecto.Query.t()) :: Ecto.Query.t()
+  def refused(%Blocklist{} = blocklist, rows) do
+    own = from r in rows, where: exists(own()), select: map(r, [:type, :value, :ip])
+    others = from r in without_own(rows), select: map(r, [:type, :value, :ip])
+    unexcluded = others |> without_excluded(blocklist) |> union_all(^own)
+
+    kept =
+      from(r in subquery(unexcluded), as: :item)
+      |> without_false_positives()
+      |> without_allowed()
+
+    same =
+      from k in subquery(kept),
+        where: k.type == parent_as(:item).type and k.value == parent_as(:item).value
+
+    from r in rows, where: not exists(same)
+  end
+
+  @doc "Of `rows`, stored rows named `:item`, those that nobody put on their blocklist."
+  @spec without_own(Ecto.Query.t()) :: Ecto.Query.t()
+  def without_own(rows), do: from(r in rows, where: not exists(own()))
+
+  defp own do
+    from e in Entry,
+      where: e.blocklist_id == parent_as(:item).blocklist_id and e.kind == :include,
+      where: e.type == parent_as(:item).type and e.value == parent_as(:item).value
   end
 
   defp filtered(blocklist, now) do
@@ -46,7 +78,7 @@ defmodule Busybody.Blocklists.Contents do
       where: o.expires_at > ^now and o.score >= ^blocklist.min_score and o.tags == ^[],
       where: exists(allowing),
       where: o.type in ^blocklist.types and o.verdict in ^blocklist.verdicts,
-      select: map(o, [:type, :value, :score, :last_seen, :expires_at, :updated_at])
+      select: map(o, [:type, :value, :ip, :score, :last_seen, :expires_at, :updated_at])
   end
 
   defp with_labels(reports, []), do: reports
@@ -83,6 +115,7 @@ defmodule Busybody.Blocklists.Contents do
       select: %{
         type: e.type,
         value: e.value,
+        ip: e.ip,
         score: o.score,
         last_seen: o.last_seen,
         expires_at: o.expires_at,
@@ -125,7 +158,7 @@ defmodule Busybody.Blocklists.Contents do
       as(:item).type != :domain or
         not fragment(
           "EXISTS (SELECT 1 FROM unnest(?) AS parent WHERE parent = ANY (ARRAY(?)))",
-          Allowlist.parents(as(:item).value),
+          Allowlist.Entry.parents(as(:item).value),
           subquery(own_domains)
         )
     )

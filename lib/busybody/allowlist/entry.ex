@@ -15,4 +15,18 @@ defmodule Busybody.Allowlist.Entry do
     field :preset, :boolean
     timestamps(type: :utc_datetime_usec)
   end
+
+  @doc "In a query, the domains that a domain is under: `b.com` and `com` for `a.b.com`."
+  defmacro parents(domain) do
+    quote do
+      fragment(
+        """
+        ARRAY(SELECT array_to_string((string_to_array(?, '.'))[i:], '.')
+              FROM generate_series(2, cardinality(string_to_array(?, '.'))) AS i)
+        """,
+        unquote(domain),
+        unquote(domain)
+      )
+    end
+  end
 end
