@@ -73,7 +73,7 @@ defmodule Busybody.Blocklists do
     attrs = %{name: name, slug: Blocklist.slug(name), types: [], verdicts: []}
 
     result =
-      Repo.transact(fn ->
+      Versions.transact(fn ->
         with {:ok, blocklist, token} <- create(scope, attrs),
              :ok <- put_entries(scope, blocklist, :include, values),
              do: {:ok, {blocklist, token}}
@@ -110,7 +110,7 @@ defmodule Busybody.Blocklists do
   end
 
   defp save(changeset, scope, action, write) do
-    Repo.transact(fn ->
+    Versions.transact(fn ->
       with {:ok, blocklist} <- write.(changeset) do
         Audit.log!(scope, action, blocklist.slug, changes(changeset))
         {:ok, blocklist}
@@ -238,7 +238,7 @@ defmodule Busybody.Blocklists do
       end
 
     {:ok, :ok} =
-      Repo.transact(fn ->
+      Versions.transact(fn ->
         Repo.insert_chunks(Entry, rows,
           on_conflict: {:replace, [:kind, :updated_at]},
           conflict_target: [:blocklist_id, :type, :value]
@@ -258,7 +258,7 @@ defmodule Busybody.Blocklists do
   @spec delete_entry(Scope.t(), Blocklist.t(), String.t()) :: :ok
   def delete_entry(%Scope{} = scope, %Blocklist{id: blocklist_id} = blocklist, id) do
     {:ok, :ok} =
-      Repo.transact(fn ->
+      Versions.transact(fn ->
         deleted =
           from e in Entry, where: e.id == ^id and e.blocklist_id == ^blocklist_id, select: e
 

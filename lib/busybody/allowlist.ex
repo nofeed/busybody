@@ -38,7 +38,7 @@ defmodule Busybody.Allowlist do
       end
 
     {:ok, :ok} =
-      Repo.transact(fn ->
+      Versions.transact(fn ->
         Repo.delete_all(from e in Entry, where: e.preset)
         Repo.insert_all(Entry, rows)
         {:ok, Versions.remove_refused(:never_block, rows)}
@@ -80,7 +80,7 @@ defmodule Busybody.Allowlist do
     rows = Enum.map(matches, &row(&1, name, false))
 
     {:ok, :ok} =
-      Repo.transact(fn ->
+      Versions.transact(fn ->
         Repo.insert_chunks(Entry, rows,
           on_conflict: {:replace, [:name, :updated_at]},
           conflict_target: [:type, :value, :preset]
@@ -97,7 +97,7 @@ defmodule Busybody.Allowlist do
   @spec remove(Scope.t(), String.t()) :: :ok
   def remove(%Scope{user: %User{role: :admin}} = scope, id) do
     {:ok, :ok} =
-      Repo.transact(fn ->
+      Versions.transact(fn ->
         removed = from e in Entry, where: e.id == ^id and not e.preset, select: e
 
         with {1, [entry]} <- Repo.delete_all(removed) do

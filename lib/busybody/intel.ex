@@ -359,7 +359,7 @@ defmodule Busybody.Intel do
   # A repeated click changes nothing, and is not recorded.
   defp change_false_positive(scope, observable, action, follow, change) do
     {:ok, :ok} =
-      Repo.transact(fn ->
+      Versions.transact(fn ->
         with {1, _} <- change.() do
           Audit.log!(scope, action, observable.value)
           follow.(:false_positive)

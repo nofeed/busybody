@@ -21,6 +21,19 @@ defmodule Busybody.Blocklists.Versions do
   @kept_minutes 10
   @few_values 100
 
+  @doc "Runs an action that takes values off, or changes a blocklist: it may wait for a computation."
+  @spec transact((-> {:ok, result} | {:error, reason})) :: {:ok, result} | {:error, reason}
+        when result: var, reason: var
+  def transact(action) do
+    Repo.transact(
+      fn ->
+        Repo.put_time_limit("statement_timeout", @timeout)
+        action.()
+      end,
+      timeout: @timeout
+    )
+  end
+
   @doc "Queues a computation of each of the blocklists. One that already waits is enough."
   @spec enqueue(Ecto.Queryable.t(), Version.cause()) :: :ok
   def enqueue(blocklists \\ Blocklist, cause) do
@@ -105,14 +118,10 @@ defmodule Busybody.Blocklists.Versions do
   defp each_locked(blocklists, work) do
     for id <- Repo.all(from b in blocklists, order_by: b.id, select: b.id) do
       {:ok, _result} =
-        Repo.transact(
-          fn ->
-            Repo.put_time_limit("statement_timeout", @timeout)
-            locked = from b in Blocklist, where: b.id == ^id, lock: "FOR NO KEY UPDATE"
-            {:ok, if(blocklist = Repo.one(locked), do: work.(blocklist))}
-          end,
-          timeout: @timeout
-        )
+        transact(fn ->
+          locked = from b in Blocklist, where: b.id == ^id, lock: "FOR NO KEY UPDATE"
+          {:ok, if(blocklist = Repo.one(locked), do: work.(blocklist))}
+        end)
     end
 
     :ok
