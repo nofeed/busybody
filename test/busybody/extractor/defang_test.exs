@@ -83,6 +83,35 @@ defmodule Busybody.Extractor.DefangTest do
     end
   end
 
+  @tag :property
+  property "the parts hold every value once, and show no value before its part" do
+    key = &{&1.type, &1.value}
+
+    check all raws <- list_of(map(observable(), &elem(&1, 1)), min_length: 1, max_length: 50),
+              text <- paste(raws ++ Enum.take(raws, 5)),
+              size <- integer(1..10),
+              max_runs: runs(:pure) do
+      found = Extractor.Defang.extract(text)
+      different = found |> Enum.map(key) |> Enum.uniq()
+      count = max(ceil(length(different) / size), 1)
+      parts = Enum.map(1..count, &Extractor.Defang.part(found, &1, size))
+
+      assert Enum.map(parts, fn part -> Enum.map(part.values, key) end) ==
+               if(different == [], do: [[]], else: Enum.chunk_every(different, size))
+
+      assert Enum.map(parts, & &1.last?) == List.duplicate(false, count - 1) ++ [true]
+
+      shown =
+        Enum.map(parts, fn part -> part.mentions |> Enum.map(key) |> Enum.uniq() end)
+
+      assert shown == Enum.map(parts, fn part -> Enum.map(part.values, key) end)
+
+      starts = Enum.map(tl(parts), & &1.from)
+      ends = parts |> Enum.drop(-1) |> Enum.map(&List.last(&1.mentions).start)
+      assert Enum.zip_with(ends, starts, &<=/2) |> Enum.all?()
+    end
+  end
+
   # Around a comma, such as in `http://a.com/,'`, the two readers can differ.
   @tag :property
   property "a line that is one value gives exactly that value" do

@@ -662,6 +662,153 @@ defmodule BusybodyWeb.SearchLiveTest do
       refute has_element?(view, "#missing-rows tr:nth-child(1001)")
     end
 
+    defp hosts(range), do: Enum.map_join(range, "\n", &"v#{&1}.example.com")
+    defp go(view, part), do: view |> element("#part-#{part}") |> render_click()
+
+    defp go_and_wait(view, part) do
+      go(view, part)
+      render_async(view, 10_000)
+    end
+
+    defp checked(view), do: view |> element("#checked-so-far") |> render() |> text()
+    defp text(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
+
+    test "checks 10,000 different values at once without a word about parts", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, hosts(1..10_000) <> "\n" <> hosts(1..100))
+
+      assert has_element?(view, "#search-summary", "Found 10000 indicators: 10000 Domain.")
+      assert has_element?(view, "#save-form button", "Save 10000 values")
+      refute has_element?(view, "#parts")
+      refute has_element?(view, "#part-only")
+    end
+
+    test "checks a longer text part by part", %{conn: conn, scope: scope} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "Seen: evil.com\n#{hosts(1..10_000)}\nand 8.8.8.0/24 evil.com 8.8.8.8 bye")
+
+      assert has_element?(
+               view,
+               "#search-summary",
+               "This text holds 10,003 values. These are values 1 to 10,000. 3 are not checked yet."
+             )
+
+      assert checked(view) == "Checked so far: 10,000 of 10,003. Known among them: 1."
+      assert has_element?(view, "#part-only")
+      assert has_element?(view, "#part-2", "Check the next 3")
+      refute has_element?(view, "#part-0")
+      assert has_element?(view, "#pasted pre", "Seen: evil[.]com")
+      assert has_element?(view, "#missing h2", "9999")
+      refute has_element?(view, "#search-filters", "IPv4")
+
+      go_and_wait(view, 2)
+
+      assert has_element?(view, "#search-summary", "These are values 10,001 to 10,003.")
+      refute has_element?(view, "#search-summary", "not checked yet")
+      assert checked(view) == "Checked so far: 10,003 of 10,003. Known among them: 2."
+      assert has_element?(view, "#part-1", "Back to the previous 10,000")
+      refute has_element?(view, "#part-3")
+      refute has_element?(view, "#known-rows tr", "evil[.]com")
+
+      assert view |> element("#pasted pre") |> render() |> text() ==
+               "v10000[.]example[.]com\nand 8[.]8[.]8[.]0/24 evil.com 8[.]8[.]8[.]8 bye"
+
+      save(view, "Part")
+      assert saved_values(scope, "Part") == ["8.8.8.0/24", "8.8.8.8", "v10000.example.com"]
+
+      go_and_wait(view, 1)
+      assert checked(view) == "Checked so far: 10,003 of 10,003. Known among them: 2."
+      refute has_element?(view, "#known-rows tr", "8[.]8[.]8[.]8")
+
+      go_and_wait(view, 2)
+      assert checked(view) == "Checked so far: 10,003 of 10,003. Known among them: 2."
+
+      search(view, "8.8.8.8")
+      refute has_element?(view, "#parts")
+    end
+
+    test "puts a value in the part of its first mention, and judges it by its clearest",
+         context do
+      {:ok, view, _html} = live(context.conn, ~p"/")
+      search(view, "see late.com.zz now\n#{hosts(1..10_000)}\nlate.com")
+
+      assert has_element?(view, "#missing-domain-late\\.com input[checked]")
+      go_and_wait(view, 2)
+      assert has_element?(view, "#missing h2", "1")
+      refute has_element?(view, "#missing-domain-late\\.com")
+    end
+
+    test "keeps what was unticked in the filters, and ticks what is new in a part", context do
+      {:ok, view, _html} = live(context.conn, ~p"/")
+      search(view, "evil.com 8.8.8.8\n#{hosts(1..9_998)}\nother.example.com https://evil.com/a")
+
+      view
+      |> form("#search-filters")
+      |> render_change(%{types: ["Domain"], verdicts: ["suspicious", "missing"]})
+
+      go_and_wait(view, 2)
+      assert has_element?(view, "#search-filters input[value=Domain][checked]")
+      assert has_element?(view, "#search-filters input[value=URL][checked]")
+
+      go_and_wait(view, 1)
+      assert has_element?(view, "#search-filters input[value=Domain][checked]")
+      assert has_element?(view, "#search-filters input[value=IPv4]:not([checked])")
+      assert has_element?(view, "#search-filters input[value=malicious]:not([checked])")
+    end
+
+    test "asks before it leaves ticks that somebody changed and didn't save", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "evil.com\n#{hosts(1..10_000)}")
+      refute has_element?(view, "#part-2[data-confirm]")
+
+      tick(view, "#missing-domain-v1\\.example\\.com", false)
+      assert has_element?(view, "#part-2[data-confirm]")
+      save(view, "Saved")
+      refute has_element?(view, "#part-2[data-confirm]")
+
+      tick(view, "#missing-domain-v2\\.example\\.com", false)
+      go_and_wait(view, 2)
+      refute has_element?(view, "#part-1[data-confirm]")
+    end
+
+    test "a part that fails can be tried again, and nothing before it is lost", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "evil.com\n#{hosts(1..9_999)}\n8.8.8.8")
+      allow(Extractor.Defang, self(), view.pid)
+      stub(Extractor.Defang, :extract, fn _text, _timeout -> {:error, :timeout} end)
+
+      go_and_wait(view, 2)
+      assert has_element?(view, "#flash-error", "took too long to read")
+
+      assert has_element?(
+               view,
+               "#search-summary",
+               "Values 10,001 to 10,001 could not be looked up."
+             )
+
+      assert checked(view) == "Checked so far: 10,000 of 10,001. Known among them: 1."
+      refute has_element?(view, "#search-filters")
+
+      stub(Extractor.Defang, :extract, &call_original(Extractor.Defang, :extract, [&1, &2]))
+      assert has_element?(view, "#part-2", "Try this part again")
+      go_and_wait(view, 2)
+      refute has_element?(view, "#flash-error")
+      assert has_element?(view, "#known-rows tr", "8[.]8[.]8[.]8")
+      assert checked(view) == "Checked so far: 10,001 of 10,001. Known among them: 2."
+    end
+
+    test "goes only to a part that the page offers", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "evil.com\n#{hosts(1..10_000)}")
+      for part <- ["0", "3", "x"], do: render_click(view, "part", %{"part" => part})
+
+      # The second click of two comes while the page looks up.
+      go(view, 2)
+      render_click(view, "part", %{"part" => "2"})
+      render_async(view, 10_000)
+      assert has_element?(view, "#search-summary", "These are values 10,001 to 10,001.")
+    end
+
     test "says when reading takes too long or fails", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/")
       allow(Extractor.Defang, self(), view.pid)
