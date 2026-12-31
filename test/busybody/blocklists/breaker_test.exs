@@ -108,6 +108,19 @@ defmodule Busybody.Blocklists.BreakerTest do
       assert %{size: 0, removed: 15} = held(context)
     end
 
+    test "is applied on an empty list, up to the number of new values", context do
+      Repo.update_all(Blocklist, set: [max_added: 100])
+      start_with(context, [])
+      report(context.source, 1..60)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {60, nil}
+
+      report(context.source, 61..101)
+      compute(context.blocklist, @now)
+      assert size(context) == 60
+      assert %{size: 101, added: 41} = held(context)
+    end
+
     test "counts together with the last hour", context do
       start_with(context, 1..100)
       report(context.source, 101..130)

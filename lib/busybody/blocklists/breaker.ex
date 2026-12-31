@@ -62,7 +62,7 @@ defmodule Busybody.Blocklists.Breaker do
     removed = hour.removed + change.removed
 
     added + removed >= @few_values and
-      (added * 100 > blocklist.max_growth * before or
+      ((before > 0 and added * 100 > blocklist.max_growth * before) or
          removed * 100 > blocklist.max_shrinking * before or
          added > blocklist.max_added)
   end
