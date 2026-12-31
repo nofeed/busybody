@@ -371,6 +371,64 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       assert has_element?(view, "#held")
     end
 
+    test "lists the last 20 changes, and opens the values of one", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      refute has_element?(view, "#changes")
+
+      report_many()
+      Versions.enqueue(:fetch)
+      size(view)
+
+      for n <- 1..20 do
+        :ok =
+          Blocklists.put_entries(scope, blocklist, :include, [%{type: :ipv4, value: "9.9.1.#{n}"}])
+
+        compute(blocklist)
+      end
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      refute has_element?(view, "#change-1")
+
+      assert has_element?(
+               view,
+               "#changes li:first-child",
+               "1 added, 0 removed, 171 values after it"
+             )
+
+      assert has_element?(view, "#changes li:last-child", "Somebody edited the list")
+
+      open = fn number ->
+        view |> element("#change-#{number} [aria-expanded]") |> render_click()
+      end
+
+      open.(21)
+      assert has_element?(view, "#change-21 #change-added", "9[.]1[.]20")
+      refute has_element?(view, "#change-removed")
+
+      open.(2)
+      assert has_element?(view, "#change-2 #change-added", "9[.]1[.]1")
+      refute has_element?(view, "#change-21 #change-added")
+
+      open.(2)
+      refute has_element?(view, "#change-added")
+
+      render_click(view, "open_change", %{"number" => "1"})
+      refute has_element?(view, "#change-added")
+    end
+
+    test "shows the first 100 values of a large change", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      report_many()
+      Versions.enqueue(:fetch)
+      Oban.drain_queue(queue: :default)
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      assert has_element?(view, "#change-1", "A source was read")
+      view |> element("#change-1 [aria-expanded]") |> render_click()
+      assert has_element?(view, "#change-added summary", "Added: the first 100 of 151")
+    end
+
     test "lets only an admin change the limits", %{scope: scope} do
       {blocklist, _token} = blocklist_fixture(scope)
       analyst = user_scope_fixture(user_fixture(%{role: :analyst}))

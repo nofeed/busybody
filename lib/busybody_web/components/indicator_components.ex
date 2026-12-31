@@ -31,20 +31,25 @@ defmodule BusybodyWeb.IndicatorComponents do
 
   attr :of, :map, required: true, doc: "anything with a type and a value"
 
+  attr :id_prefix, :string,
+    default: "copy",
+    doc: "another one where a page can show a value twice"
+
   def indicator_value(assigns) do
     ~H"""
     <span class="inline-block min-w-48 break-all font-mono">{display_value(@of)}</span>
-    <.copy_value of={@of} />
+    <.copy_value of={@of} id_prefix={@id_prefix} />
     """
   end
 
   attr :of, :map, required: true, doc: "anything with a type and a value"
+  attr :id_prefix, :string, default: "copy"
 
   @doc "Copies the plain value."
   def copy_value(assigns) do
     ~H"""
     <button
-      id={"copy-#{@of.type}-#{@of.value}"}
+      id={"#{@id_prefix}-#{@of.type}-#{@of.value}"}
       type="button"
       phx-hook="Copy"
       data-copy={@of.value}
