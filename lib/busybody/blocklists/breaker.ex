@@ -66,12 +66,13 @@ defmodule Busybody.Blocklists.Breaker do
     before = hour.size - hour.added + hour.removed
     added = hour.added + change.added
     removed = hour.removed + change.removed
+    filling? = filling?(blocklist, before, now)
+    had = if filling?, do: hour.added, else: before
 
     added + removed >= @few_values and
       (added > blocklist.max_added or
-         (not filling?(blocklist, before, now) and
-            (added * 100 > blocklist.max_growth * before or
-               removed * 100 > blocklist.max_shrinking * before)))
+         (not filling? and added * 100 > blocklist.max_growth * before) or
+         removed * 100 > blocklist.max_shrinking * had)
   end
 
   defp filling?(%Blocklist{filling_until: until}, before, now),

@@ -115,7 +115,8 @@ defmodule Busybody.Blocklists.Versions do
   @spec compute_waiting(Blocklist.t(), DateTime.t()) :: :ok
   def compute_waiting(%Blocklist{id: id}, now) do
     each_locked(where(Blocklist, id: ^id), fn blocklist ->
-      if may_wait?(blocklist), do: replace(blocklist, nil, now)
+      causes = waiting_causes(blocklist)
+      if causes != [], do: replace(%{blocklist | waiting: causes}, nil, now)
     end)
   end
 
@@ -129,7 +130,7 @@ defmodule Busybody.Blocklists.Versions do
     {:ok, waiting} =
       transact(fn ->
         {:ok,
-         if may_wait?(blocklist) do
+         if waiting_causes(blocklist) != [] do
            with_next(blocklist, now, fn next ->
              {{verdict, _why}, change, _rows} = judge(blocklist, next, nil)
              values = change.added + change.removed
@@ -141,10 +142,13 @@ defmodule Busybody.Blocklists.Versions do
     waiting
   end
 
-  defp may_wait?(%Blocklist{held: nil, waiting: waiting}),
-    do: waiting != [] or Repo.exists?(FetchRun.running())
+  # Also of work that still runs, which queues a computation only at its end.
+  defp waiting_causes(%Blocklist{held: nil, waiting: waiting}) do
+    fetch = if Repo.exists?(FetchRun.running()), do: [:fetch], else: []
+    Enum.uniq(waiting ++ fetch ++ Intel.rescoring())
+  end
 
-  defp may_wait?(_held), do: false
+  defp waiting_causes(_held), do: []
 
   @doc "Computes the blocklists after a source was withdrawn or restored, which holds none of its values."
   @spec compute_source({:withdrawal | :restoring, source_id :: integer()}, DateTime.t()) :: :ok
