@@ -19,6 +19,7 @@ defmodule Busybody.Blocklists.Versions do
   @timeout :timer.minutes(5)
   # For clients that still read the version before.
   @kept_minutes 10
+  @page_size 5_000
   @few_values 100
 
   @doc "Runs an action that takes values off, or changes a blocklist: it may wait for a computation."
@@ -96,6 +97,41 @@ defmodule Busybody.Blocklists.Versions do
       rows = where(current(blocklist), type: ^type, value: ^value)
       close(blocklist, without(rows, Contents.query(blocklist, now)), :edit)
     end)
+  end
+
+  def page_size, do: @page_size
+
+  @doc false
+  def page(%Blocklist{id: id, version: version}, last, read_at) do
+    rows =
+      from(r in Row,
+        where: r.blocklist_id == ^id,
+        where: r.added <= ^version and (is_nil(r.removed) or r.removed > ^version),
+        order_by: [r.type, r.value],
+        limit: @page_size,
+        select: map(r, [:type, :value, :score, :last_seen, :expires_at])
+      )
+      |> following(last)
+      |> Repo.all()
+
+    # After the query, which may have waited for a connection.
+    cond do
+      DateTime.diff(DateTime.utc_now(), read_at, :minute) >= @kept_minutes ->
+        raise "a blocklist was read for more than #{@kept_minutes} minutes"
+
+      length(rows) < @page_size and not Repo.exists?(where(Blocklist, id: ^id)) ->
+        raise "a blocklist was deleted while it was read"
+
+      true ->
+        rows
+    end
+  end
+
+  defp following(rows, nil), do: rows
+
+  defp following(rows, %{type: type, value: value}) do
+    from r in rows,
+      where: fragment("(?, ?) > (?, ?)", r.type, r.value, ^Atom.to_string(type), ^value)
   end
 
   @doc "Deletes the rows that left a blocklist more than #{@kept_minutes} minutes ago."

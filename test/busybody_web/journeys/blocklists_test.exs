@@ -20,11 +20,15 @@ defmodule BusybodyWeb.Journeys.BlocklistsTest do
   end
 
   defp save_search(session) do
+    session =
+      session
+      |> look_up(@alert)
+      |> fill_in("Name of the blocklist", with: "Firewall")
+      |> click_button("Save 2 values")
+      |> assert_has("#new-token", text: "Copy this address now", timeout: 1000)
+
+    assert %{success: 1} = Oban.drain_queue(queue: :default)
     session
-    |> look_up(@alert)
-    |> fill_in("Name of the blocklist", with: "Firewall")
-    |> click_button("Save 2 values")
-    |> assert_has("#new-token", text: "Copy this address now", timeout: 1000)
   end
 
   test "a search becomes a blocklist, and a false positive leaves it", %{conn: conn} do

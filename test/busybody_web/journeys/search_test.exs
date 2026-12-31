@@ -30,6 +30,7 @@ defmodule BusybodyWeb.Journeys.SearchTest do
       |> click_button("Save 10000 values")
       |> assert_has("#new-token", timeout: 10_000)
 
+    assert %{success: 1} = Oban.drain_queue(queue: :default)
     assert {200, lines} = session |> shown_address() |> pull()
     assert Enum.sort(lines) == addresses |> Enum.slice(10_000, 10_000) |> Enum.sort()
 

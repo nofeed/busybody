@@ -15,10 +15,6 @@ defmodule Busybody.Blocklists do
   @max_user_agent 200
   @max_pulls 1000
   @pulls_kept_days 90
-  # A slow client holds a database connection for as long as its download takes, up to this.
-  @pull_timeout :timer.minutes(5)
-  # The digest of an empty list, as PostgreSQL's md5('') gives it.
-  @empty "d41d8cd98f00b204e9800998ecf8427e"
 
   @type row :: %{
           type: Normalise.type(),
@@ -31,7 +27,6 @@ defmodule Busybody.Blocklists do
   @type refusal ::
           {:invalid | :not_public | :too_large, value :: String.t()}
           | {:allowlisted, value :: String.t(), name :: String.t()}
-  @type version :: %{digest: String.t(), changed_at: DateTime.t()}
 
   @doc "Lists the blocklists by name, each with its latest pull in `pulls`."
   @spec list(Scope.t()) :: [Blocklist.t()]
@@ -349,126 +344,23 @@ defmodule Busybody.Blocklists do
     end
   end
 
+  @doc "When what a format of the blocklist shows last changed. Nil while nothing is stored yet."
+  @spec changed_at(Blocklist.t(), :txt | :csv) :: DateTime.t() | nil
+  def changed_at(%Blocklist{} = blocklist, :txt), do: blocklist.values_changed_at
+  def changed_at(%Blocklist{} = blocklist, :csv), do: blocklist.rows_changed_at
+
   @doc """
-  Reads what a format of the blocklist shows, from one snapshot of the database, without holding
-  the whole list in memory. `fun` gets `{:version, version}` first, then `{:rows, rows}` in
-  batches, so the version always describes the rows that follow.
+  The next rows after `last`, by type and value, of the version that the blocklist had at `read_at`.
+  Fewer than `page_size/0` are the last ones.
 
-  Raises `DBConnection.ConnectionError` with the reason `:queue_timeout`, before `fun` is called,
-  when other pulls keep every connection for too long.
-
-  The version is a digest of the rows, and when one of them last changed. Only the digest tells
-  whether the list is still the same: a value that expires leaves no trace in the time.
+  Raises when rows of that version may be gone: `read_at` is too long ago, or the blocklist was
+  deleted.
   """
-  @spec reduce_while(
-          Blocklist.t(),
-          :txt | :csv,
-          DateTime.t(),
-          acc,
-          ({:version, version()} | {:rows, [row()]}, acc -> {:cont | :halt, acc})
-        ) :: acc
-        when acc: term()
-  def reduce_while(%Blocklist{} = blocklist, format, now, acc, fun) do
-    query =
-      with_cte(rows_and_version(format), "contents",
-        as: ^Contents.query(blocklist, now),
-        materialized: true
-      )
+  @spec page(Blocklist.t(), row() | nil, read_at :: DateTime.t()) :: [row()]
+  defdelegate page(blocklist, last, read_at), to: Versions
 
-    pool = Repo.put_dynamic_repo(Application.fetch_env!(:busybody, :pull_pool))
-
-    try do
-      {:ok, acc} =
-        Repo.transact(
-          fn ->
-            Repo.put_time_limit("idle_in_transaction_session_timeout", @pull_timeout)
-
-            events =
-              query
-              |> Repo.stream(timeout: @pull_timeout)
-              |> Stream.chunk_every(500)
-              |> Stream.transform(
-                fn -> :first end,
-                &events(blocklist, &1, &2),
-                &last_events(blocklist, &1),
-                fn _state -> :ok end
-              )
-
-            {:ok, Enum.reduce_while(events, acc, fun)}
-          end,
-          timeout: @pull_timeout
-        )
-
-      acc
-    after
-      Repo.put_dynamic_repo(pool)
-    end
-  end
-
-  # In one statement, so that the version and the rows come from one snapshot.
-  defp rows_and_version(format) do
-    numbered =
-      from e in {"contents", Observable},
-        windows: [listed: [order_by: [e.type, e.value]]],
-        select: %{position: over(row_number(), :listed), updated_at: e.updated_at},
-        select_merge: ^%{line: line(format)}
-
-    # In parts, because PostgreSQL would need 90 MB to join the lines of a long list in one string.
-    parts =
-      from n in subquery(numbered),
-        group_by: fragment("? / 1000", n.position),
-        select: %{
-          part: fragment("? / 1000", n.position),
-          digest: fragment("md5(string_agg(?, E'\\n' ORDER BY ?))", n.line, n.position),
-          changed_at: max(n.updated_at)
-        }
-
-    version =
-      from p in subquery(parts),
-        select: %{
-          digest: fragment("md5(string_agg(?, '' ORDER BY ?))", p.digest, p.part),
-          changed_at: max(p.changed_at)
-        }
-
-    from e in {"contents", Observable},
-      cross_join: v in subquery(version),
-      order_by: [e.type, e.value],
-      select:
-        merge(
-          map(e, [:type, :value, :score, :last_seen, :expires_at]),
-          map(v, [:digest, :changed_at])
-        )
-  end
-
-  defp line(:txt), do: dynamic([e], e.value)
-
-  defp line(:csv) do
-    dynamic(
-      [e],
-      fragment(
-        "concat_ws(',', ?, ?, ?, ?, ?)",
-        e.value,
-        e.type,
-        e.score,
-        e.last_seen,
-        e.expires_at
-      )
-    )
-  end
-
-  defp events(blocklist, [first | _] = rows, :first),
-    do: {[{:version, version(blocklist, first.digest, first.changed_at)}, {:rows, rows}], :rest}
-
-  defp events(_blocklist, rows, :rest), do: {[{:rows, rows}], :rest}
-
-  defp last_events(blocklist, :first), do: {[{:version, version(blocklist, @empty, nil)}], :rest}
-  defp last_events(_blocklist, :rest), do: {[], :rest}
-
-  defp version(blocklist, digest, changed_at),
-    do: %{
-      digest: digest,
-      changed_at: Enum.max([blocklist.updated_at | List.wrap(changed_at)], DateTime)
-    }
+  @spec page_size() :: pos_integer()
+  defdelegate page_size, to: Versions
 
   @doc "Remembers who fetched a blocklist, and when."
   @spec record_pull(Blocklist.t(), user_agent :: String.t(), ip :: String.t(), DateTime.t()) ::

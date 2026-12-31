@@ -30,12 +30,7 @@ defmodule Busybody.AllowlistTest do
 
   defp allow(scope, text), do: Allowlist.add(scope, Extractor.extract(text), "Our office")
 
-  defp values(blocklist) do
-    Blocklists.reduce_while(blocklist, :txt, @now, [], fn
-      {:version, _version}, acc -> {:cont, acc}
-      {:rows, rows}, acc -> {:cont, acc ++ Enum.map(rows, & &1.value)}
-    end)
-  end
+  defp values(blocklist), do: for(row <- pulled(blocklist, @now), do: row.value)
 
   test "an address keeps out itself and every network that overlaps it", context do
     ingest("8.8.8.8 8.8.0.0/16 9.9.9.9 9.9.0.0/24 1.1.1.1")

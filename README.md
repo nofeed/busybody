@@ -106,6 +106,9 @@ Each has an address, as text or CSV, and a token that is shown once:
 $ curl -H "Authorization: Bearer $TOKEN" https://your.domain/feeds/firewall.txt
 ```
 
+If a download fails or breaks off, keep the list your firewall has.
+Replace it only after a complete one.
+
 Clients that cannot send a header can add `?token=…` to the address. The token then ends up in the
 logs of any proxy on the way. The Caddy that comes with busybody hides it. With another proxy, hide
 it there.

@@ -1,6 +1,7 @@
 # `check-medallion` runs the tests that need a container.
 ExUnit.start(exclude: [:medallion], assert_receive_timeout: 5_000)
 Mimic.copy(Busybody.Attempts)
+Mimic.copy(Busybody.Blocklists)
 Mimic.copy(Busybody.Extractor)
 Mimic.copy(Busybody.Extractor.Defang)
 Mimic.copy(Busybody.Intel)

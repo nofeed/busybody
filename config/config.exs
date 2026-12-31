@@ -43,7 +43,6 @@ config :busybody, Oban,
   ]
 
 config :busybody, :search, Busybody.Search.Postgres
-config :busybody, :pull_pool, Busybody.PullPool
 # Proxies whose X-Forwarded-For is believed. See BusybodyWeb.ClientIp.
 config :busybody, :trusted_proxies, []
 

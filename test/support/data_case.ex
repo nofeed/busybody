@@ -42,13 +42,6 @@ defmodule Busybody.DataCase do
     on_exit(fn -> Sandbox.stop_owner(pid) end)
   end
 
-  @doc "Blocklist pulls take their connections from `pool` until the test ends."
-  def pull_from(pool) do
-    before = Application.fetch_env!(:busybody, :pull_pool)
-    on_exit(fn -> Application.put_env(:busybody, :pull_pool, before) end)
-    Application.put_env(:busybody, :pull_pool, pool)
-  end
-
   @doc "Runs `fun` in a transaction that is rolled back, so that each run of a property starts clean."
   def rolled_back(fun) do
     {:error, {:rolled_back, result}} =

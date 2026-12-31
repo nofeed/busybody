@@ -8,7 +8,7 @@ defmodule Busybody.IntelPropertiesTest do
   import Busybody.Generators
   import Busybody.SourcesFixtures
 
-  alias Busybody.{Blocklists, Intel, Sources}
+  alias Busybody.{Intel, Sources}
   alias Busybody.Intel.{Normalise, Observable, Score, SourceReport}
 
   @moduletag :property_db
@@ -163,6 +163,8 @@ defmodule Busybody.IntelPropertiesTest do
     end
   end
 
+  # Each run computes 24 blocklists.
+  @tag timeout: 120_000
   property "withdrawing a source gives the scores and lists of its reports expiring, and restoring undoes it" do
     check all reports <- list_of(report(), min_length: 1, max_length: 20),
               max_runs: runs(:db) do
@@ -191,13 +193,7 @@ defmodule Busybody.IntelPropertiesTest do
              from o in Observable,
                order_by: [o.type, o.value],
                select: {o.value, o.score, o.verdict, o.tlp}
-           ),
-           for list <- lists do
-             Blocklists.reduce_while(list, :txt, @now, [], fn
-               {:rows, rows}, values -> {:cont, values ++ Enum.map(rows, & &1.value)}
-               _version, values -> {:cont, values}
-             end)
-           end}
+           ), for(list <- lists, do: for(row <- pulled(list, @now), do: row.value))}
         end)
       end
 

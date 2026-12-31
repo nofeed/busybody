@@ -51,12 +51,7 @@ defmodule Busybody.BlocklistsTest do
     assert put(scope, blocklist, :include, "10.0.0.0/7") == {:error, {:not_public, "10.0.0.0/7"}}
   end
 
-  defp values(blocklist, now \\ @now) do
-    Blocklists.reduce_while(blocklist, :txt, now, [], fn
-      {:version, _version}, acc -> {:cont, acc}
-      {:rows, rows}, acc -> {:cont, acc ++ Enum.map(rows, & &1.value)}
-    end)
-  end
+  defp values(blocklist, now \\ @now), do: for(row <- pulled(blocklist, now), do: row.value)
 
   defp put(scope, blocklist, kind, text),
     do: Blocklists.put_entries(scope, blocklist, kind, Extractor.extract(text))
@@ -324,55 +319,6 @@ defmodule Busybody.BlocklistsTest do
       assert {:ok, _blocklist} = Blocklists.authenticate("a", token)
       assert values(blocklist) == ["8.8.8.8"]
       assert {:error, %Ecto.Changeset{}} = Blocklists.create_with(scope, "A", [hd(values)])
-    end
-
-    test "a value added during a pull is in neither the version nor the rows", %{scope: scope} do
-      {blocklist, _token} = blocklist_fixture(scope, %{types: [], verdicts: []})
-      :ok = Blocklists.put_entries(scope, blocklist, :include, Extractor.extract("8.8.8.8"))
-
-      pull = fn on_version ->
-        Blocklists.reduce_while(blocklist, :txt, DateTime.utc_now(), nil, fn
-          {:version, version}, nil ->
-            on_version.()
-            {:cont, version.digest}
-
-          {:rows, rows}, digest ->
-            {:cont, {digest, Enum.map(rows, & &1.value)}}
-        end)
-      end
-
-      add = fn ->
-        :ok = Blocklists.put_entries(scope, blocklist, :include, Extractor.extract("9.9.9.9"))
-      end
-
-      md5 = &Base.encode16(:crypto.hash(:md5, &1), case: :lower)
-
-      assert {digest, ["8.8.8.8"]} = pull.(add)
-      assert digest == md5.(md5.("8.8.8.8"))
-      assert {later, ["8.8.8.8", "9.9.9.9"]} = pull.(fn -> :ok end)
-      assert later == md5.(md5.("8.8.8.8\n9.9.9.9"))
-    end
-
-    test "a slow client may take longer than a query", %{scope: scope} do
-      {blocklist, _token} = blocklist_fixture(scope)
-
-      # The sandbox has no time limit for a connection, so this one is real, and sees no blocklist.
-      impatient =
-        start_supervised!(
-          {Repo,
-           name: nil,
-           pool: DBConnection.ConnectionPool,
-           timeout: 100,
-           parameters: [idle_in_transaction_session_timeout: "100ms"]}
-        )
-
-      pull_from(impatient)
-
-      assert Blocklists.reduce_while(blocklist, :txt, DateTime.utc_now(), nil, fn
-               {:version, _version}, nil ->
-                 Process.sleep(300)
-                 {:cont, :finished}
-             end) == :finished
     end
 
     test "says which includes are not served, and why", %{scope: scope} do
