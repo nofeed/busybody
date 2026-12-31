@@ -76,12 +76,17 @@ defmodule Busybody.Blocklists.VersionsTest do
     )
   end
 
+  defp compute_all(cause, now) do
+    Versions.enqueue(cause)
+    Versions.compute(now)
+  end
+
   defp versions(%{blocklist: blocklist}) do
     Repo.all(
       from v in Version,
         where: v.blocklist_id == ^blocklist.id,
         order_by: v.number,
-        select: {v.number, v.cause, v.size, v.added, v.removed}
+        select: {v.number, v.causes, v.size, v.added, v.removed}
     )
   end
 
@@ -108,7 +113,7 @@ defmodule Busybody.Blocklists.VersionsTest do
             Blocklists.put_entries(context.scope, context.blocklist, :include, [match])
           end
 
-          Versions.compute(:fetch, @now)
+          compute_all(:fetch, @now)
           assert stored(context) == expected(context)
 
           for {{_type, text, _preset}, way} <- Enum.zip(never_block, ways) do
@@ -124,7 +129,7 @@ defmodule Busybody.Blocklists.VersionsTest do
           assert stored(context) == expected(context)
 
           before = versions(context)
-          Versions.compute(:fetch, @now)
+          compute_all(:fetch, @now)
           assert versions(context) == before
         end)
       end
@@ -149,7 +154,7 @@ defmodule Busybody.Blocklists.VersionsTest do
 
     test "is checked whole when many values are added to the never-block list", context do
       ingest(context.source, ["8.8.8.8", "9.9.9.9", "www.evil.zz"])
-      Versions.compute(:fetch, @now)
+      compute_all(:fetch, @now)
       others = for n <- 1..150, do: "11.0.0.#{n}"
       take_off(context, :never_block, extract(["8.8.8.8", "evil.zz" | others]))
       assert values(context) == ["9.9.9.9"]
@@ -158,50 +163,50 @@ defmodule Busybody.Blocklists.VersionsTest do
 
   describe "a version" do
     test "says what caused it, and how many values came and left", context do
-      Versions.compute(:edit, @now)
+      compute_all(:edit, @now)
       ingest(context.source, ["8.8.8.8", "9.9.9.9", "8.8.4.4"])
-      Versions.compute(:fetch, @now)
+      compute_all(:fetch, @now)
       Intel.mark_false_positive(context.scope, observable("8.8.8.8"))
       put(context, :exclude, ["9.9.9.9"])
 
       assert versions(context) == [
-               {1, :edit, 0, 0, 0},
-               {2, :fetch, 3, 3, 0},
-               {3, :false_positive, 2, 0, 1},
-               {4, :edit, 1, 0, 1}
+               {1, [:edit], 0, 0, 0},
+               {2, [:fetch], 3, 3, 0},
+               {3, [:false_positive], 2, 0, 1},
+               {4, [:edit], 1, 0, 1}
              ]
     end
 
     test "is not made when only dates change, or nothing", context do
       ingest(context.source, ["8.8.8.8"])
-      Versions.compute(:fetch, @now)
+      compute_all(:fetch, @now)
       {values_at, rows_at} = times(context)
-      Versions.compute(:fetch, @now)
+      compute_all(:fetch, @now)
       assert times(context) == {values_at, rows_at}
 
       later = DateTime.add(@now, 1, :hour)
       Intel.ingest(context.source, [%{type: :ipv4, value: "8.8.8.8", raw: %{}}], later)
-      Versions.compute(:fetch, later)
+      compute_all(:fetch, later)
 
       assert [%{last_seen: ^later}] = stored(context)
       assert {^values_at, changed_at} = times(context)
       assert DateTime.after?(changed_at, rows_at)
-      assert [{1, :fetch, 1, 1, 0}] = versions(context)
+      assert [{1, [:fetch], 1, 1, 0}] = versions(context)
     end
 
     test "is later than the one before, also when the clock was set back", context do
-      Versions.compute(:edit, @now)
+      compute_all(:edit, @now)
       ahead = ~U[2099-01-01 00:00:00.000000Z]
       Repo.update_all(Blocklist, set: [values_changed_at: ahead, rows_changed_at: ahead])
       ingest(context.source, ["8.8.8.8"])
-      Versions.compute(:fetch, @now)
+      compute_all(:fetch, @now)
       next = ~U[2099-01-01 00:00:00.000001Z]
       assert times(context) == {next, next}
     end
 
     test "still has its values after the next one", context do
       ingest(context.source, ["8.8.8.8", "9.9.9.9"])
-      Versions.compute(:fetch, @now)
+      compute_all(:fetch, @now)
       Intel.mark_false_positive(context.scope, observable("8.8.8.8"))
 
       first = from r in Row, where: r.added <= 1 and (is_nil(r.removed) or r.removed > 1)
@@ -258,7 +263,7 @@ defmodule Busybody.Blocklists.VersionsTest do
   test "a value that a person takes off the own values stays if the filter selects it", context do
     ingest(context.source, ["8.8.8.8"])
     put(context, :include, ["8.8.8.8", "9.9.9.9"])
-    Versions.compute(:edit, @now)
+    compute_all(:edit, @now)
     Repo.update_all(SourceReport, set: [expires_at: ~U[2099-01-01 00:00:00.000000Z]])
     Repo.update_all(Observable, set: [expires_at: ~U[2099-01-01 00:00:00.000000Z]])
 
@@ -271,7 +276,7 @@ defmodule Busybody.Blocklists.VersionsTest do
   describe "a computation is queued" do
     test "once for a new blocklist, however often it changes", context do
       assert waiting() == [context.blocklist.id]
-      {:ok, _blocklist} = Blocklists.update(context.scope, context.blocklist, %{min_score: 10})
+      {:ok, _blocklist} = Blocklists.update(context.scope, context.blocklist, %{min_score: 10}, 0)
       put(context, :include, ["8.8.8.8"])
       assert waiting() == [context.blocklist.id]
       assert %{success: 1} = Oban.drain_queue(queue: :default)
@@ -291,7 +296,7 @@ defmodule Busybody.Blocklists.VersionsTest do
       [allowed] = Allowlist.list_added()
 
       changes = [
-        edit: fn -> Blocklists.update(scope, blocklist, %{min_score: 10}) end,
+        edit: fn -> Blocklists.update(scope, blocklist, %{min_score: 10}, 0) end,
         edit: fn -> Blocklists.delete_entry(scope, blocklist, "#{exclude.id}") end,
         false_positive: fn -> Intel.unmark_false_positive(scope, observable("8.8.8.8")) end,
         never_block: fn -> Allowlist.remove(admin, "#{allowed.id}") end,
@@ -302,18 +307,19 @@ defmodule Busybody.Blocklists.VersionsTest do
       causes =
         for {_cause, change} <- changes do
           Repo.delete_all(Oban.Job)
+          Repo.update_all(Blocklist, set: [waiting: []])
           change.()
-          [job] = all_enqueued(worker: ComputeWorker)
-          job.args["cause"]
+          assert waiting() == [blocklist.id]
+          Repo.reload!(blocklist).waiting
         end
 
-      assert causes == for({cause, _change} <- changes, do: to_string(cause))
+      assert causes == for({cause, _change} <- changes, do: [cause])
     end
 
     test "for a list with an expired value, unless a person put it there", context do
       ingest(context.source, ["8.8.8.8", "9.9.9.9"], %{expires_at: DateTime.add(@now, 1, :day)})
       put(context, :include, ["9.9.9.9"])
-      Versions.compute(:fetch, @now)
+      compute_all(:fetch, @now)
       Repo.delete_all(Oban.Job)
 
       Versions.enqueue_expired(@now)
@@ -323,7 +329,7 @@ defmodule Busybody.Blocklists.VersionsTest do
       Versions.enqueue_expired(later)
       assert waiting() == [context.blocklist.id]
 
-      Versions.compute(:expiry, later)
+      compute_all(:expiry, later)
       Repo.delete_all(Oban.Job)
       Versions.enqueue_expired(later)
       assert waiting() == []
@@ -341,7 +347,7 @@ defmodule Busybody.Blocklists.VersionsTest do
     admin = %{context.scope | user: %{context.scope.user | role: :admin}}
     ingest(context.source, ["8.8.8.8"])
     ingest(source_fixture(%{confidence: 90}), ["9.9.9.9"])
-    Versions.compute(:fetch, @now)
+    compute_all(:fetch, @now)
 
     :ok = Sources.withdraw(admin, context.source.id, "Poisoned", @now)
     Intel.rescore_source(context.source.id, @now)
@@ -351,15 +357,15 @@ defmodule Busybody.Blocklists.VersionsTest do
     Intel.rescore_source(context.source.id, @now)
 
     assert versions(context) == [
-             {1, :fetch, 2, 2, 0},
-             {2, :withdrawal, 1, 0, 1},
-             {3, :restoring, 2, 1, 0}
+             {1, [:fetch], 2, 2, 0},
+             {2, [:withdrawal], 1, 0, 1},
+             {3, [:restoring], 2, 1, 0}
            ]
   end
 
   test "the entries that ship with a new release take values off", context do
     ingest(context.source, ["1.1.1.1", "9.0.0.7"])
-    Versions.compute(:fetch, @now)
+    compute_all(:fetch, @now)
     Allowlist.install_presets()
     assert values(context) == ["9.0.0.7"]
   end

@@ -36,12 +36,29 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       :ok
     end
 
+    # As a person does it: the button waits for the number of values.
+    defp save(view, attrs) do
+      form = form(view, "#blocklist-form")
+      render_change(form, blocklist: attrs)
+      render_async(view, 5_000)
+      assert has_element?(view, "#selected", "This filter selects")
+      render_submit(form, blocklist: attrs)
+    end
+
+    # Once the waiting job has computed the list.
+    defp size(view) do
+      Oban.drain_queue(queue: :default)
+      send(view.pid, :refresh)
+      view |> element("#count") |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
+    end
+
     test "lists blocklists with their filter, size and last client", %{conn: conn, scope: scope} do
       {:ok, view, _html} = live(conn, ~p"/blocklists")
       assert has_element?(view, "#no-blocklists")
 
       {blocklist, _token} = blocklist_fixture(scope, %{slug: "fw"})
       Blocklists.record_pull(blocklist, "FortiGate/7.4", "8.8.4.4", DateTime.utc_now())
+      compute(blocklist)
 
       {:ok, view, _html} = live(conn, ~p"/blocklists")
       row = "#blocklist-#{blocklist.id}"
@@ -65,9 +82,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
     test "makes a blocklist and shows its token once", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/blocklists/new")
 
-      view
-      |> form("#blocklist-form", blocklist: %{name: "Firewall · Más alta", labels: "a, b"})
-      |> render_submit()
+      save(view, %{name: "Firewall · Más alta", labels: "a, b"})
 
       "/blocklists/" <> id = path = assert_patch(view)
       assert has_element?(view, "#count", "0")
@@ -106,9 +121,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
     test "makes a list without a filter, for values added by hand", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/blocklists/new")
 
-      view
-      |> form("#blocklist-form")
-      |> render_submit(blocklist: %{name: "By hand", types: [""], verdicts: [""]})
+      save(view, %{name: "By hand", types: [""], verdicts: [""]})
 
       assert_patch(view)
       assert has_element?(view, "header", "Only the values you add")
@@ -116,11 +129,11 @@ defmodule BusybodyWeb.BlocklistLiveTest do
 
       add = &(view |> form("#entry-form", entry: %{text: &1, kind: "include"}) |> render_submit())
       add.("8.8.8.8")
-      assert has_element?(view, "#count", "1")
+      assert size(view) == "1"
 
       add.("45.0.0.0/8")
       assert has_element?(view, "#flash-error", "45[.]0[.]0[.]0/8 is too large to block")
-      assert has_element?(view, "#count", "1")
+      assert size(view) == "1"
     end
 
     test "starts from a search", %{conn: conn} do
@@ -139,24 +152,21 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       assert has_element?(view, "input[value=domain][checked]")
       refute has_element?(view, "input[value=ipv6][checked]")
 
-      view |> form("#blocklist-form", blocklist: %{name: "Both"}) |> render_submit()
-      assert has_element?(view, "#count", "2")
+      save(view, %{name: "Both"})
+      assert size(view) == "2"
     end
 
     test "changes the filter", %{conn: conn, scope: scope} do
       {blocklist, _token} = blocklist_fixture(scope)
       {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
-      assert has_element?(view, "#count", "1")
+      assert size(view) == "1"
+      refute has_element?(view, "#calculating")
 
       view |> element("#edit") |> render_click()
 
-      view
-      |> form("#blocklist-form",
-        blocklist: %{verdicts: ["malicious", "suspicious"], min_score: 30}
-      )
-      |> render_submit()
+      save(view, %{verdicts: ["malicious", "suspicious"], min_score: 30})
 
-      assert has_element?(view, "#count", "2")
+      assert size(view) == "2"
     end
 
     test "adds and removes manual entries", %{conn: conn, scope: scope} do
@@ -167,7 +177,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       add.("8.8.8[.]8", "exclude")
       assert has_element?(view, "#entries tr", "8[.]8[.]8[.]8")
       assert has_element?(view, ~s(#entries button[data-copy="8.8.8.8"]))
-      assert has_element?(view, "#count", "0")
+      assert size(view) == "0"
 
       add.("192.168.1.1", "include")
       assert has_element?(view, "#flash-error", "192[.]168[.]1[.]1 is private")
@@ -185,7 +195,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
 
       view |> element("#entries button", "Remove") |> render_click()
       refute has_element?(view, "#entries")
-      assert has_element?(view, "#count", "1")
+      assert size(view) == "1"
     end
 
     test "refuses too much text, stops reading after a time, and works afterwards",
@@ -243,6 +253,58 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       assert has_element?(view, "#entries tr", "a1[.]example")
       refute has_element?(view, "#entries tr:nth-child(2)", "Not served")
       assert has_element?(view, "#entries-cut", "Showing the first 1000 of 1002.")
+    end
+
+    test "shows a held change, and applies it when an admin accepts", context do
+      %{conn: conn, scope: scope} = context
+      {blocklist, _token} = blocklist_fixture(scope)
+      compute(blocklist)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      refute has_element?(view, "#held")
+
+      entries = for n <- 1..150, do: %{type: :ipv4, value: "45.1.1.#{n}", raw: %{}}
+      Intel.ingest(source_fixture(%{name: "Burst", confidence: 90}), entries, DateTime.utc_now())
+      compute(blocklist)
+
+      {:ok, index, _html} = live(conn, ~p"/blocklists")
+      assert has_element?(index, "#held-#{blocklist.id}", "Change to 151 held since")
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      render_async(view, 5_000)
+      assert has_element?(view, "#held-preview", "150 values added, 0 removed, and 151 values")
+      assert has_element?(view, "#held-sources li", "Burst: 150 of the added values")
+      assert has_element?(view, "#held-added summary", "the first 100 of 150")
+      refute has_element?(view, "#held-removed")
+
+      view |> form("#accept-form", accept: %{reason: " "}) |> render_submit()
+      assert has_element?(view, "#flash-error", "write a reason")
+      render_async(view, 5_000)
+
+      view |> form("#accept-form", accept: %{reason: "A new feed"}) |> render_submit()
+      assert has_element?(view, "#calculating")
+      assert size(view) == "151"
+      refute has_element?(view, "#held")
+    end
+
+    test "lets only an admin accept a held change", %{scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      compute(blocklist)
+      entries = for n <- 1..150, do: %{type: :ipv4, value: "45.1.1.#{n}", raw: %{}}
+      Intel.ingest(source_fixture(%{confidence: 90}), entries, DateTime.utc_now())
+      compute(blocklist)
+
+      analyst = user_scope_fixture(user_fixture(%{role: :analyst}))
+
+      {:ok, view, _html} =
+        build_conn() |> log_in_user(analyst.user) |> live(~p"/blocklists/#{blocklist}")
+
+      render_async(view, 5_000)
+      assert has_element?(view, "#held-preview", "An admin can accept it.")
+      refute has_element?(view, "#accept-form")
+
+      assert_raise FunctionClauseError, fn ->
+        Blocklists.accept(analyst, blocklist, %{at: DateTime.utc_now(), size: 1}, "Mine")
+      end
     end
 
     test "makes a new token, and deletes", %{conn: conn, scope: scope} do

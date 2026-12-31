@@ -38,7 +38,17 @@ defmodule BusybodyWeb.BlocklistLive.Index do
           </.link>
         </:col>
         <:col :let={row} label="Filter">{filter_summary(row.blocklist)}</:col>
-        <:col :let={row} label="Entries">{row.count}</:col>
+        <:col :let={row} label="Entries">
+          {row.count}
+          <p
+            :if={held = row.blocklist.held}
+            id={"held-#{row.blocklist.id}"}
+            class="text-sm text-red-700"
+          >
+            Change to {held.size} held since
+            <.local_time id={"held-since-#{row.blocklist.id}"} at={held.since} format="ago" />
+          </p>
+        </:col>
         <:col :let={row} label="Pulled by">
           <.last_pull id={"pulled-#{row.blocklist.id}"} pulls={row.blocklist.pulls} />
         </:col>
@@ -57,11 +67,9 @@ defmodule BusybodyWeb.BlocklistLive.Index do
 
   @impl true
   def mount(_params, _session, socket) do
-    now = DateTime.utc_now()
-
     rows =
       for blocklist <- Blocklists.list(socket.assigns.current_scope),
-          do: %{blocklist: blocklist, count: Blocklists.count(blocklist, now)}
+          do: %{blocklist: blocklist, count: Blocklists.size(blocklist)}
 
     {:ok,
      socket

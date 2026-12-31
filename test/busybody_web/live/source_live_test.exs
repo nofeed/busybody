@@ -3,6 +3,7 @@ defmodule BusybodyWeb.SourceLiveTest do
   use Oban.Testing, repo: Busybody.Repo
 
   import Busybody.AccountsFixtures
+  import Busybody.BlocklistsFixtures
   import Ecto.Query, only: [from: 2]
   import Busybody.SourcesFixtures
 
@@ -20,6 +21,7 @@ defmodule BusybodyWeb.SourceLiveTest do
 
   alias Busybody.Accounts.Scope
   alias Busybody.Audit.Event
+  alias Busybody.{Blocklists, Intel}
   alias Busybody.Repo
   alias Busybody.Sources
   alias Busybody.Sources.{FetchRun, FetchWorker, Source}
@@ -319,9 +321,47 @@ defmodule BusybodyWeb.SourceLiveTest do
       assert actions() == [{"source.withdraw", "Rubbish"}]
 
       session
-      |> click_button("#restore-#{source.id}", "Restore")
+      |> click_button("#restore-#{source.id}", "Restore…")
+      |> click_button("#confirm-restore", "Restore")
       |> assert_has("#status-#{source.id}", "Disabled")
       |> assert_has("#enable-#{source.id}")
+    end
+
+    test "says what a withdrawal and a restoring do to the blocklists", context do
+      %{conn: conn, scope: scope} = context
+      source = source_fixture(%{name: "Rubbish", confidence: 90})
+      other = source_fixture(%{confidence: 90})
+      {blocklist, _token} = blocklist_fixture(scope, %{name: "Edge"})
+
+      for {source, values} <- [
+            {source, ["45.9.8.1", "45.9.8.2", "45.9.8.3", "45.9.8.4"]},
+            {other, ["45.9.8.3"]}
+          ] do
+        entries = for value <- values, do: %{type: :ipv4, value: value, raw: %{}}
+        Intel.ingest(source, entries, DateTime.utc_now())
+      end
+
+      own = [%{type: :ipv4, value: "45.9.8.4"}]
+      :ok = Blocklists.put_entries(scope, blocklist, :include, own)
+      compute(blocklist)
+
+      session =
+        conn
+        |> visit(~p"/sources")
+        |> click_button("#withdraw-#{source.id}", "Withdraw…")
+        |> assert_has("#withdraw-effects li", "Edge: at least 2 of 4 values leave.")
+        |> refute_has("#withdraw-effects li", "empty")
+        |> fill_in("Why? This goes in the audit log.", with: "Wrong")
+        |> click_button("#confirm-withdraw", "Withdraw")
+
+      Intel.rescore_source(source.id, DateTime.utc_now())
+
+      session
+      |> click_button("#restore-#{source.id}", "Restore…")
+      |> assert_has("#restore-effects li", "Edge: about 2 come back. It has 2 now.")
+      |> click_button("#cancel-restore", "Cancel")
+      |> refute_has("#restore")
+      |> assert_has("#status-#{source.id}", "Withdrawn")
     end
 
     test "accepts a list that shrank, after a question", %{conn: conn} do

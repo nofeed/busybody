@@ -57,7 +57,9 @@ defmodule Busybody.Blocklists.Contents do
   @spec without_own(Ecto.Query.t()) :: Ecto.Query.t()
   def without_own(rows), do: from(r in rows, where: not exists(own()))
 
-  defp own do
+  @doc "For a stored row named `:item`: the entry with which a person put it on its blocklist."
+  @spec own() :: Ecto.Query.t()
+  def own do
     from e in Entry,
       where: e.blocklist_id == parent_as(:item).blocklist_id and e.kind == :include,
       where: e.type == parent_as(:item).type and e.value == parent_as(:item).value

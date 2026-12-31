@@ -101,7 +101,7 @@ defmodule Busybody.AccountsUsersTest do
   end
 
   test "analysts cannot do what is for admins", %{admin: admin, analyst: analyst} do
-    {:ok, blocklist, _token} = Blocklists.create(analyst, %{name: "A", slug: "analyst-list"})
+    {:ok, blocklist, _token} = Blocklists.create(analyst, %{name: "A", slug: "analyst-list"}, 0)
     id = "#{admin.user.id}"
 
     for forbidden <- [

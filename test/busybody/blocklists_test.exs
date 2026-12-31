@@ -91,12 +91,13 @@ defmodule Busybody.BlocklistsTest do
 
     test "matches no label", %{scope: scope, bad: bad} do
       {labelled, _} = blocklist_fixture(scope, %{labels: ["asyncrat"]})
+      {later, _} = blocklist_fixture(scope, %{labels: ["asyncrat"]})
       ingest("8.8.8.8", %{labels: ["AsyncRAT"]}, bad)
       ingest("8.8.8.8")
       assert values(labelled) == ["8.8.8.8"]
 
       Sources.withdraw(scope, bad.id, "Wrong labels", @now)
-      assert values(labelled) == []
+      assert values(later) == []
     end
 
     test "leaves a file to the source of its other hash", context do
@@ -204,10 +205,11 @@ defmodule Busybody.BlocklistsTest do
 
     test "stops when the report that allowed it expires", %{scope: scope} do
       {green, _} = blocklist_fixture(scope)
+      {later, _} = blocklist_fixture(scope)
       ingest("8.8.8.8", %{}, source_fixture(%{confidence: 90, ttl_days: 1}))
       ingest("8.8.8.8", %{tlp: :amber})
       assert values(green) == ["8.8.8.8"]
-      assert values(green, DateTime.add(@now, 2, :day)) == []
+      assert values(later, DateTime.add(@now, 2, :day)) == []
     end
 
     test "never lists a value on partial reports alone", %{scope: scope} do
@@ -222,8 +224,9 @@ defmodule Busybody.BlocklistsTest do
     test "leaves out what has expired", %{scope: scope} do
       ingest("8.8.8.8")
       {blocklist, _} = blocklist_fixture(scope)
+      {later, _} = blocklist_fixture(scope)
       assert values(blocklist, DateTime.add(@now, 29, :day)) == ["8.8.8.8"]
-      assert values(blocklist, DateTime.add(@now, 30, :day)) == []
+      assert values(later, DateTime.add(@now, 30, :day)) == []
     end
 
     test "follows scores down as reports age", %{scope: scope} do
@@ -497,24 +500,26 @@ defmodule Busybody.BlocklistsTest do
     {blocklist, _} = blocklist_fixture(scope)
 
     assert {:error, changeset} =
-             Blocklists.create(scope, %{name: "A", slug: "../x", types: []})
+             Blocklists.create(scope, %{name: "A", slug: "../x", types: []}, 0)
 
     assert %{slug: [_], types: [_]} = errors_on(changeset)
 
-    assert {:error, changeset} = Blocklists.create(scope, %{name: "A", slug: "a", verdicts: []})
+    assert {:error, changeset} =
+             Blocklists.create(scope, %{name: "A", slug: "a", verdicts: []}, 0)
+
     assert %{verdicts: [_]} = errors_on(changeset)
 
     {empty, _} = blocklist_fixture(scope, %{types: [], verdicts: []})
-    assert {:error, changeset} = Blocklists.update(scope, empty, %{types: [:ipv4]})
+    assert {:error, changeset} = Blocklists.update(scope, empty, %{types: [:ipv4]}, 0)
     assert %{verdicts: [_]} = errors_on(changeset)
 
-    assert {:error, changeset} = Blocklists.create(scope, %{name: "B", slug: blocklist.slug})
+    assert {:error, changeset} = Blocklists.create(scope, %{name: "B", slug: blocklist.slug}, 0)
     assert %{slug: ["has already been taken"]} = errors_on(changeset)
   end
 
   test "records every change, without the token", %{scope: scope} do
     {%{slug: slug} = blocklist, _} = blocklist_fixture(scope, %{types: @all_types})
-    {:ok, blocklist} = Blocklists.update(scope, blocklist, %{min_score: 50})
+    {:ok, blocklist} = Blocklists.update(scope, blocklist, %{min_score: 50}, 0)
     {:ok, blocklist, _token} = Blocklists.rotate_token(scope, blocklist)
     put(scope, blocklist, :exclude, "8.8.8.8")
     {:ok, _} = Blocklists.delete(scope, blocklist)

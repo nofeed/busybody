@@ -190,7 +190,7 @@ defmodule BusybodyWeb.SearchLiveTest do
 
     test "shows what the team decided about a value, in every group", %{conn: conn, scope: scope} do
       :ok = Allowlist.add(scope, [%{type: :domain, value: "ours.com"}], "Our site")
-      {:ok, list, _token} = Blocklists.create(scope, %{name: "Firewall", slug: "firewall"})
+      {:ok, list, _token} = Blocklists.create(scope, %{name: "Firewall", slug: "firewall"}, 0)
       always = [%{type: :ipv4, value: "45.9.148.3"}]
       never = [%{type: :domain, value: "evil.com"}, %{type: :ipv4, value: "10.1.2.3"}]
       :ok = Blocklists.put_entries(scope, list, :include, always)
@@ -216,7 +216,7 @@ defmodule BusybodyWeb.SearchLiveTest do
     end
 
     test "makes as many queries for 1,000 values as for one", %{conn: conn, scope: scope} do
-      {:ok, list, _token} = Blocklists.create(scope, %{name: "Firewall", slug: "firewall"})
+      {:ok, list, _token} = Blocklists.create(scope, %{name: "Firewall", slug: "firewall"}, 0)
       values = for a <- 1..4, b <- 1..250, do: %{type: :ipv4, value: "45.9.#{a}.#{b}"}
       :ok = Blocklists.put_entries(scope, list, :include, values)
       {:ok, view, _html} = live(conn, ~p"/")

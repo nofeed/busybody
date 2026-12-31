@@ -90,7 +90,6 @@ defmodule Busybody.Sources do
   @addable ["taxii", "generic_list"]
 
   @recent_runs 20
-  @max_reason 500
 
   # A source with fewer live values may lose most of them at once.
   @min_guarded 20
@@ -355,19 +354,14 @@ defmodule Busybody.Sources do
           :ok | {:error, :not_found | :changed | :no_reason}
   def withdraw(%Scope{user: %User{role: :admin}} = scope, id, reason, now) do
     change_source(scope, id, "source.withdraw", fn source ->
-      reason = String.trim(reason)
-
-      cond do
-        source.withdrawn_at ->
-          {:error, :changed}
-
-        String.length(reason) not in 1..@max_reason or Storable.check(reason) != :ok ->
-          {:error, :no_reason}
-
-        true ->
-          withdrawn(source, now)
-          reports = Repo.aggregate(from(r in SourceReport, where: r.source_id == ^id), :count)
-          {:ok, %{reason: reason, reports: reports}}
+      with nil <- source.withdrawn_at,
+           {:ok, reason} <- Audit.reason(reason) do
+        withdrawn(source, now)
+        reports = Repo.aggregate(from(r in SourceReport, where: r.source_id == ^id), :count)
+        {:ok, %{reason: reason, reports: reports}}
+      else
+        %DateTime{} -> {:error, :changed}
+        error -> error
       end
     end)
   end

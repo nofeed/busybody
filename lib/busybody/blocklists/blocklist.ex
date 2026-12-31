@@ -8,7 +8,7 @@ defmodule Busybody.Blocklists.Blocklist do
 
   import Ecto.Changeset
 
-  alias Busybody.Blocklists.{Entry, Pull}
+  alias Busybody.Blocklists.{Cause, Confirmed, Entry, Held, Pull}
   alias Busybody.Intel.{Normalise, TLP}
   alias Busybody.Storable
 
@@ -39,6 +39,16 @@ defmodule Busybody.Blocklists.Blocklist do
     field :values_changed_at, :utc_datetime_usec
     field :rows_changed_at, :utc_datetime_usec
 
+    # More than this in an hour is held: percent of the size, and a number of values.
+    field :max_growth, :integer, default: 50
+    field :max_shrinking, :integer, default: 50
+    field :max_added, :integer, default: 10_000
+
+    # For the next computation: what asks for it, and what a person confirmed.
+    field :waiting, {:array, Ecto.Enum}, values: Cause.all(), default: []
+    embeds_one :confirmed, Confirmed
+    embeds_one :held, Held
+
     has_many :entries, Entry
     has_many :pulls, Pull
     timestamps(type: :utc_datetime_usec)
@@ -46,13 +56,35 @@ defmodule Busybody.Blocklists.Blocklist do
 
   def changeset(blocklist, attrs) do
     blocklist
-    |> cast(attrs, [:name, :slug, :types, :verdicts, :min_score, :labels, :max_tlp])
+    |> cast(attrs, [
+      :name,
+      :slug,
+      :types,
+      :verdicts,
+      :min_score,
+      :labels,
+      :max_tlp,
+      :max_growth,
+      :max_shrinking,
+      :max_added
+    ])
     |> update_change(:labels, fn labels -> labels |> Enum.map(&String.trim/1) |> Enum.uniq() end)
-    |> validate_required([:name, :slug, :min_score, :max_tlp])
+    |> validate_required([
+      :name,
+      :slug,
+      :min_score,
+      :max_tlp,
+      :max_growth,
+      :max_shrinking,
+      :max_added
+    ])
     |> validate_length(:name, max: 100)
     |> validate_format(:slug, @slug_format, message: "use lower-case letters, digits and dashes")
     |> validate_filter()
     |> validate_number(:min_score, greater_than_or_equal_to: 0, less_than_or_equal_to: 100)
+    |> validate_number(:max_growth, greater_than: 0, less_than_or_equal_to: 1_000)
+    |> validate_number(:max_shrinking, greater_than: 0, less_than_or_equal_to: 100)
+    |> validate_number(:max_added, greater_than: 0, less_than_or_equal_to: 1_000_000)
     |> Storable.validate([:name, :labels])
     |> unique_constraint(:slug)
   end
