@@ -12,6 +12,7 @@ defmodule Busybody.Blocklists.BreakerTest do
   alias Busybody.{Blocklists, Intel, Sources}
   alias Busybody.Blocklists.{Blocklist, Row, Version, Versions}
   alias Busybody.Intel.{Observable, SourceReport}
+  alias Busybody.Sources.FetchRun
 
   @now ~U[2026-12-20 12:00:00.000000Z]
 
@@ -314,6 +315,91 @@ defmodule Busybody.Blocklists.BreakerTest do
       lose(context.source, 101..110)
       compute(context.blocklist, @now)
       assert {size(context), held(context)} == {100, nil}
+    end
+  end
+
+  describe "saving the filter" do
+    setup context do
+      start_with(context, 1..100)
+      report(source_fixture(%{confidence: 40}), 501..600)
+      %{wider: %{min_score: 10, verdicts: [:malicious, :suspicious, :unknown]}}
+    end
+
+    defp fetched(context, numbers) do
+      report(context.source, numbers)
+      Versions.enqueue(:fetch)
+    end
+
+    defp save(context, attrs) do
+      filter = context.blocklist |> Repo.reload!() |> struct!(attrs)
+      size = Blocklists.count(filter, DateTime.utc_now())
+      {:ok, _} = Blocklists.update(context.scope, context.blocklist, attrs, size)
+    end
+
+    test "unchanged does not let in a bad fetch that waits", context do
+      fetched(context, 101..200)
+      save(context, %{})
+      assert %{added: 100, expected: nil} = held(context)
+
+      compute(context.blocklist, @now)
+      assert size(context) == 100
+      assert %{added: 100} = held(context)
+    end
+
+    test "with another filter does not let it in either, and saves the filter", context do
+      fetched(context, 101..200)
+      save(context, context.wider)
+      assert %{added: 100} = held(context)
+      assert Repo.reload!(context.blocklist).min_score == 10
+
+      compute(context.blocklist, @now)
+      assert size(context) == 100
+      assert %{added: 200} = held(context)
+    end
+
+    test "does not let in what a fetch has stored that still runs", context do
+      run = %FetchRun{source_id: context.source.id, status: :running, started_at: @now}
+      Repo.insert!(run)
+      report(context.source, 101..200)
+      save(context, %{})
+      compute(context.blocklist, @now)
+      assert size(context) == 100
+      assert %{added: 100} = held(context)
+    end
+
+    test "counts a small change that waits as one of the last hour", context do
+      fetched(context, 101..140)
+      save(context, %{})
+      assert {size(context), held(context)} == {140, nil}
+      compute(context.blocklist, @now)
+
+      fetched(context, 141..151)
+      save(context, %{})
+      assert size(context) == 140
+      assert %{added: 11} = held(context)
+    end
+
+    test "is applied on a quiet list, without another computation in the save", context do
+      parent = self()
+      handler = {__MODULE__, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:busybody, :repo, :query],
+        fn _event, _measurements, %{query: query}, _config ->
+          if query =~ "blocklist_next", do: send(parent, :computed)
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      save(context, context.wider)
+      refute_received :computed
+
+      compute(context.blocklist, @now)
+      assert_received :computed
+      assert {size(context), held(context)} == {200, nil}
     end
   end
 
