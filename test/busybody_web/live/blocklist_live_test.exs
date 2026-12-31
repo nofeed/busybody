@@ -81,6 +81,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
         |> List.wrap()
 
       %{path: "/feeds/firewall-mas-alta.txt" = feed, query: query} = URI.parse(String.trim(url))
+      assert %{success: 1} = Oban.drain_queue(queue: :default)
       assert build_conn() |> get("#{feed}?#{query}") |> response(200) == ""
 
       {:ok, view, _html} = live(conn, path)

@@ -197,14 +197,19 @@ defmodule BusybodyWeb.FeedPropertiesTest do
         Intel.ingest(source, entries, @now)
 
         state =
-          %{context | blocklist: blocklist}
+          %{context | blocklist: blocklist, token: token}
           |> Map.merge(%{source: source, other: other, now: @now})
 
-        Enum.reduce(operations, version(state), fn operation, {digest, values} ->
-          state = apply_operation(state, operation, values)
-          {new_digest, new_values} = version(state)
-          if new_values != values, do: assert(new_digest != digest)
-          {new_digest, new_values}
+        Enum.reduce(operations, {state, version(state)}, fn operation, {state, before} ->
+          [{_tag, text}, _csv] = before
+          state = apply_operation(state, operation, String.split(text, "\n", trim: true))
+          version = version(state)
+
+          for {{tag, body}, {new_tag, new_body}} <- Enum.zip(before, version),
+              body != new_body,
+              do: assert(new_tag != tag)
+
+          {state, version}
         end)
 
         context = %{context | blocklist: blocklist, token: token}
@@ -274,10 +279,12 @@ defmodule BusybodyWeb.FeedPropertiesTest do
   end
 
   defp version(state) do
-    Blocklists.reduce_while(state.blocklist, :txt, state.now, {nil, []}, fn
-      {:version, version}, {nil, values} -> {:cont, {version.digest, values}}
-      {:rows, rows}, {digest, values} -> {:cont, {digest, values ++ Enum.map(rows, & &1.value)}}
-    end)
+    compute(state.blocklist, state.now)
+
+    for format <- ["txt", "csv"] do
+      conn = pull(state, format)
+      {get_resp_header(conn, "etag"), response(conn, 200)}
+    end
   end
 
   defp text(ip), do: ip |> :inet.ntoa() |> List.to_string()
@@ -335,6 +342,7 @@ defmodule BusybodyWeb.FeedPropertiesTest do
 
   # The values of the plain-text list, checked against the CSV list, with their types.
   defp served(context) do
+    compute(context.blocklist)
     values = context |> pull("txt") |> response(200) |> String.split("\n", trim: true)
     rows = csv(context)
 
@@ -347,6 +355,7 @@ defmodule BusybodyWeb.FeedPropertiesTest do
   end
 
   defp csv(context) do
+    compute(context.blocklist)
     [header | rows] = context |> pull("csv") |> response(200) |> String.split("\r\n", trim: true)
     assert header == "value,type,score,last_seen,expires_at"
     Enum.map(rows, &cells(&1, "", [], false))

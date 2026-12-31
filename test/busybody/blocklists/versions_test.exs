@@ -10,7 +10,17 @@ defmodule Busybody.Blocklists.VersionsTest do
   import Busybody.SourcesFixtures
 
   alias Busybody.{Allowlist, Blocklists, Extractor, Intel, Sources}
-  alias Busybody.Blocklists.{Blocklist, ComputeWorker, ExpiryWorker, Row, Version, Versions}
+
+  alias Busybody.Blocklists.{
+    Blocklist,
+    ComputeWorker,
+    Contents,
+    ExpiryWorker,
+    Row,
+    Version,
+    Versions
+  }
+
   alias Busybody.Intel.{Normalise, Observable, SourceReport}
   alias Busybody.Sources.HTTP
 
@@ -56,14 +66,14 @@ defmodule Busybody.Blocklists.VersionsTest do
 
   defp values(context), do: context |> stored() |> Enum.map(& &1.value) |> Enum.sort()
 
-  defp served(%{blocklist: blocklist}) do
-    Blocklists.reduce_while(blocklist, :csv, @now, [], fn
-      {:version, _version}, rows ->
-        {:cont, rows}
+  defp expected(%{blocklist: blocklist}) do
+    contents = Contents.query(blocklist, @now)
 
-      {:rows, more}, rows ->
-        {:cont, rows ++ Enum.map(more, &Map.drop(&1, [:digest, :changed_at]))}
-    end)
+    Repo.all(
+      from c in contents,
+        order_by: [c.type, c.value],
+        select: map(c, [:type, :value, :score, :last_seen, :expires_at])
+    )
   end
 
   defp versions(%{blocklist: blocklist}) do
@@ -85,7 +95,7 @@ defmodule Busybody.Blocklists.VersionsTest do
   describe "what is stored" do
     @describetag :property_db
 
-    property "is what a pull gives, after any removal too", context do
+    property "is what the filter and the own values give, after any removal too", context do
       check all {never_block, candidates} <- feed_case(),
                 own <- list_of(boolean(), length: length(candidates)),
                 ways <- list_of(member_of([:false_positive, :exclude, :never_block]), length: 6),
@@ -99,11 +109,11 @@ defmodule Busybody.Blocklists.VersionsTest do
           end
 
           Versions.compute(:fetch, @now)
-          assert stored(context) == served(context)
+          assert stored(context) == expected(context)
 
           for {{_type, text, _preset}, way} <- Enum.zip(never_block, ways) do
             take_off(context, way, extract([text]))
-            assert stored(context) == served(context)
+            assert stored(context) == expected(context)
           end
 
           for %{kind: :include, id: id} <-
@@ -111,7 +121,7 @@ defmodule Busybody.Blocklists.VersionsTest do
             Blocklists.delete_entry(context.scope, context.blocklist, "#{id}")
           end
 
-          assert stored(context) == served(context)
+          assert stored(context) == expected(context)
 
           before = versions(context)
           Versions.compute(:fetch, @now)
@@ -201,6 +211,47 @@ defmodule Busybody.Blocklists.VersionsTest do
       assert Versions.prune(DateTime.add(now, 9, :minute)) == 0
       assert Versions.prune(DateTime.add(now, 11, :minute)) == 1
       assert values(context) == ["9.9.9.9"]
+    end
+  end
+
+  describe "a pull" do
+    setup context do
+      values = for a <- 1..101, b <- 1..100, do: %{type: :ipv4, value: "45.1.#{a}.#{b}"}
+      Blocklists.put_entries(context.scope, context.blocklist, :include, values)
+      compute(context.blocklist, @now)
+      %{blocklist: Repo.reload!(context.blocklist), values: Enum.map(values, & &1.value)}
+    end
+
+    test "gets the version it started, whatever comes and leaves meanwhile", context do
+      %{blocklist: blocklist, values: values} = context
+      now = DateTime.utc_now()
+      first = Blocklists.page(blocklist, nil, now)
+
+      put(context, :exclude, ["45.1.1.1", "45.1.99.99"])
+      put(context, :include, ["45.1.99.200"])
+      compute(blocklist, @now)
+
+      second = Blocklists.page(blocklist, List.last(first), now)
+      third = Blocklists.page(blocklist, List.last(second), now)
+      assert Enum.map([first, second, third], &length/1) == [5_000, 5_000, 100]
+      assert for(row <- first ++ second ++ third, do: row.value) == Enum.sort(values)
+
+      assert blocklist |> pulled(@now) |> Enum.map(& &1.value) ==
+               Enum.sort(["45.1.99.200" | values -- ["45.1.1.1", "45.1.99.99"]])
+    end
+
+    test "fails when the blocklist is deleted, instead of ending early", context do
+      %{scope: scope, blocklist: blocklist} = context
+      now = DateTime.utc_now()
+      first = Blocklists.page(blocklist, nil, now)
+      Blocklists.delete(%{scope | user: %{scope.user | role: :admin}}, blocklist)
+      assert_raise RuntimeError, fn -> Blocklists.page(blocklist, List.last(first), now) end
+    end
+
+    test "fails after 10 minutes, when its rows may be gone", context do
+      read_at = DateTime.add(DateTime.utc_now(), -10, :minute)
+      assert [_ | _] = Blocklists.page(context.blocklist, nil, DateTime.add(read_at, 5))
+      assert_raise RuntimeError, fn -> Blocklists.page(context.blocklist, nil, read_at) end
     end
   end
 

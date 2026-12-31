@@ -1,10 +1,10 @@
 defmodule BusybodyWeb.FeedControllerTest do
   # Not async: a test keeps its rows locked until it ends, and others store the same addresses.
   use BusybodyWeb.ConnCase, async: false
+  use Mimic
 
   import Busybody.AccountsFixtures
   import Busybody.BlocklistsFixtures
-  import Busybody.DataCase, only: [pull_from: 1]
   import Busybody.SourcesFixtures
   import ExUnit.CaptureLog
 
@@ -25,7 +25,12 @@ defmodule BusybodyWeb.FeedControllerTest do
     Intel.ingest(source_fixture(%{confidence: 90}), [entry], ~U[2099-01-01 00:00:00.000000Z])
   end
 
-  defp fetch(conn, blocklist, format, token),
+  defp fetch(conn, blocklist, format, token) do
+    compute(blocklist)
+    pull(conn, blocklist, format, token)
+  end
+
+  defp pull(conn, blocklist, format, token),
     do: get(conn, ~p"/feeds/#{"#{blocklist.slug}.#{format}"}?#{%{token: token}}")
 
   test "serves plain text, one value per line", %{conn: conn, blocklist: blocklist, token: token} do
@@ -63,6 +68,7 @@ defmodule BusybodyWeb.FeedControllerTest do
   end
 
   test "accepts a bearer token", %{conn: conn, blocklist: blocklist, token: token} do
+    compute(blocklist)
     conn = put_req_header(conn, "authorization", "Bearer " <> token)
     assert conn |> get(~p"/feeds/#{blocklist.slug <> ".txt"}") |> response(200) == "8.8.8.8\n"
   end
@@ -96,19 +102,26 @@ defmodule BusybodyWeb.FeedControllerTest do
     assert get_resp_header(changed, "etag") != [etag]
   end
 
-  test "the tag is the digest of the rows it came with", context do
+  test "a list that was never computed asks the client to come back", context do
+    conn = pull(context.conn, context.blocklist, "txt", context.token)
+    assert response(conn, 503) == "Try again later"
+    assert get_resp_header(conn, "retry-after") == ["60"]
+    assert get_resp_header(conn, "etag") == []
+  end
+
+  test "a value that a person removes changes the list at once", context do
     %{conn: conn, scope: scope, blocklist: blocklist, token: token} = context
-    md5 = &(:crypto.hash(:md5, &1) |> Base.encode16(case: :lower))
+    before = for format <- ["txt", "csv"], do: fetch(conn, blocklist, format, token)
+    Intel.mark_false_positive(scope, Repo.get_by!(Intel.Observable, value: "8.8.8.8"))
+    later = for format <- ["txt", "csv"], do: pull(conn, blocklist, format, token)
 
-    ingest("9.9.9.9")
-    response = fetch(conn, blocklist, "txt", token)
-    assert response(response, 200) == "8.8.8.8\n9.9.9.9\n"
-    assert get_resp_header(response, "etag") == [~s("#{md5.(md5.("8.8.8.8\n9.9.9.9"))}")]
+    assert Enum.map(later, &response(&1, 200)) == [
+             "",
+             "value,type,score,last_seen,expires_at\r\n"
+           ]
 
-    {:ok, empty} = Blocklists.update(scope, blocklist, %{types: [:domain]})
-    response = fetch(conn, empty, "txt", token)
-    assert response(response, 200) == ""
-    assert get_resp_header(response, "etag") == [~s("#{md5.("")}")]
+    tags = Enum.map(before ++ later, &get_resp_header(&1, "etag"))
+    assert tags == Enum.uniq(tags)
   end
 
   test "the tag of a long list changes with any of its rows", context do
@@ -208,86 +221,100 @@ defmodule BusybodyWeb.FeedControllerTest do
     %{conn: conn, blocklist: blocklist, token: token} = context
 
     {conn, log} =
-      with_log(fn -> without_database(fn -> fetch(conn, blocklist, "txt", token) end) end)
+      with_log(fn -> without_database(fn -> pull(conn, blocklist, "txt", token) end) end)
 
-    assert log =~ "A blocklist pull raised DBConnection.ConnectionError at Busybody."
+    assert log =~ "A blocklist pull raised DBConnection.ConnectionError at Busybody"
     refute log =~ token
     assert response(conn, 503) == "Try again later"
     assert get_resp_header(conn, "retry-after") == ["60"]
   end
 
-  test "ten slow clients leave /healthz and the pages their connections", context do
-    %{conn: conn, blocklist: blocklist} = context
-    pull_from(Busybody.PullPool)
-    test = self()
-
-    for n <- 1..10 do
-      start_supervised!(
-        {Task,
-         fn ->
-           Blocklists.reduce_while(blocklist, :txt, DateTime.utc_now(), nil, fn _event, nil ->
-             send(test, :reading)
-             Process.sleep(:infinity)
-           end)
-         end},
-        id: n
-      )
-    end
-
-    for _ <- 1..5, do: assert_receive(:reading)
-    refute_receive :reading
-
-    assert conn |> get(~p"/healthz") |> response(200) == "ok"
-    assert conn |> get(~p"/users/log-in") |> html_response(200)
-  end
-
-  test "asks a client to come back when other pulls keep every connection", context do
+  test "says it is unavailable when the database goes before the first row", context do
     %{conn: conn, blocklist: blocklist, token: token} = context
-    pull_from(pool_without_connections())
+
+    stub(Blocklists, :page, fn _blocklist, nil, _read_at ->
+      raise DBConnection.ConnectionError, "gone"
+    end)
 
     {conn, log} = with_log(fn -> fetch(conn, blocklist, "txt", token) end)
-
     assert log =~ "A blocklist pull raised DBConnection.ConnectionError at "
-    refute log =~ token
     assert response(conn, 503) == "Try again later"
-    assert get_resp_header(conn, "retry-after") == ["60"]
+    assert get_resp_header(conn, "etag") == []
   end
 
-  test "a list that breaks halfway is a failed download, not a short list", context do
-    %{scope: scope, blocklist: blocklist, token: token} = context
-    values = for n <- 1..600, do: %{type: :ipv4, value: "9.9.#{div(n, 256)}.#{rem(n, 256)}"}
-    :ok = Blocklists.put_entries(scope, blocklist, :include, values)
+  describe "over a real connection" do
+    setup :set_mimic_global
 
-    # Sorts last, and cannot be read: by then the first rows have been sent.
-    Repo.query!("UPDATE blocklist_entries SET type = 'zzz', ip = NULL WHERE value = '9.9.0.1'")
+    setup %{scope: scope, blocklist: blocklist} do
+      values = for a <- 0..99, b <- 1..100, do: %{type: :ipv4, value: "9.9.#{a}.#{b}"}
+      :ok = Blocklists.put_entries(scope, blocklist, :include, values)
+      compute(blocklist)
 
-    server =
-      start_supervised!(
-        {Bandit, plug: BusybodyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false},
-        id: :server
-      )
+      server =
+        start_supervised!(
+          {Bandit, plug: BusybodyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false},
+          id: :server
+        )
 
-    {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-    {:ok, socket} = :gen_tcp.connect(:localhost, port, [:binary, active: false])
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+      %{port: port}
+    end
 
-    :ok =
-      :gen_tcp.send(
-        socket,
-        "GET /feeds/#{blocklist.slug}.txt?token=#{token} HTTP/1.1\r\nhost: localhost\r\n\r\n"
-      )
+    defp connect_to(port, blocklist, token) do
+      {:ok, socket} = :gen_tcp.connect(:localhost, port, [:binary, active: false, recbuf: 4_096])
 
-    {received, log} =
-      with_log(fn ->
-        received = read_all(socket, "")
-        :ok = stop_supervised!(:server)
-        received
+      :ok =
+        :gen_tcp.send(
+          socket,
+          "GET /feeds/#{blocklist.slug}.csv?token=#{token} HTTP/1.1\r\nhost: localhost\r\n\r\n"
+        )
+
+      socket
+    end
+
+    test "ten clients that stop reading leave the others the database", context do
+      %{conn: conn, blocklist: blocklist, token: token, port: port} = context
+      sockets = for _ <- 1..10, do: connect_to(port, blocklist, token)
+      for socket <- sockets, do: assert({:ok, "HTTP/1.1 200" <> _} = :gen_tcp.recv(socket, 0))
+
+      assert conn |> get(~p"/healthz") |> response(200) == "ok"
+      assert conn |> get(~p"/users/log-in") |> html_response(200)
+    end
+
+    test "a list that breaks halfway is a failed download, not a short list", context do
+      %{blocklist: blocklist, token: token, port: port} = context
+
+      # Sorts last, and cannot be read: by then the first rows have been sent.
+      Repo.query!("UPDATE blocklist_rows SET type = 'zzz', ip = NULL WHERE value = '9.9.0.1'")
+
+      {received, log} =
+        with_log(fn ->
+          received = port |> connect_to(blocklist, token) |> read_all("")
+          :ok = stop_supervised!(:server)
+          received
+        end)
+
+      assert log =~ "Crashed: "
+      refute log =~ token
+      assert received =~ "HTTP/1.1 200"
+      assert received =~ ~s("9.9.0.2")
+      refute String.ends_with?(received, "0\r\n\r\n")
+    end
+
+    test "a pull that takes too long is an error for the client", context do
+      %{blocklist: blocklist, token: token, port: port} = context
+      url = "http://localhost:#{port}/feeds/#{blocklist.slug}.txt?token=#{token}"
+      assert %{status: 200} = Req.get!(url, retry: false)
+
+      stub(Blocklists, :page, fn blocklist, last, read_at ->
+        read_at = if last, do: DateTime.add(read_at, -10, :minute), else: read_at
+        call_original(Blocklists, :page, [blocklist, last, read_at])
       end)
 
-    assert log =~ "Crashed: "
-    refute log =~ token
-    assert received =~ "HTTP/1.1 200"
-    assert received =~ "9.9.0.2\n"
-    refute String.ends_with?(received, "0\r\n\r\n")
+      {result, log} = with_log(fn -> Req.get(url, retry: false) end)
+      assert {:error, %{__exception__: true}} = result
+      refute log =~ token
+    end
   end
 
   defp read_all(socket, received) do

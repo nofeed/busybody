@@ -15,7 +15,7 @@ defmodule Busybody.Blocklists.Contents do
 
   require Allowlist.Entry
 
-  @doc "Selects the type, value, ip, score, last_seen, expires_at and updated_at, each value once."
+  @doc "Selects the type, value, ip, score, last_seen and expires_at, each value once."
   @spec query(Blocklist.t(), DateTime.t()) :: Ecto.Query.t()
   def query(%Blocklist{} = blocklist, now) do
     included = blocklist |> included() |> without_false_positives() |> without_allowed()
@@ -78,7 +78,7 @@ defmodule Busybody.Blocklists.Contents do
       where: o.expires_at > ^now and o.score >= ^blocklist.min_score and o.tags == ^[],
       where: exists(allowing),
       where: o.type in ^blocklist.types and o.verdict in ^blocklist.verdicts,
-      select: map(o, [:type, :value, :ip, :score, :last_seen, :expires_at, :updated_at])
+      select: map(o, [:type, :value, :ip, :score, :last_seen, :expires_at])
   end
 
   defp with_labels(reports, []), do: reports
@@ -118,8 +118,7 @@ defmodule Busybody.Blocklists.Contents do
         ip: e.ip,
         score: o.score,
         last_seen: o.last_seen,
-        expires_at: o.expires_at,
-        updated_at: coalesce(o.updated_at, e.updated_at)
+        expires_at: o.expires_at
       }
   end
 

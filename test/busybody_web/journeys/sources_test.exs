@@ -45,6 +45,7 @@ defmodule BusybodyWeb.Journeys.SourcesTest do
       |> click_button("Save")
       |> assert_has("h1", text: "Proxy")
 
+    assert %{success: 1} = Oban.drain_queue(queue: :default)
     assert {200, urls} = session |> shown_address() |> pull()
     assert @malware in urls
 

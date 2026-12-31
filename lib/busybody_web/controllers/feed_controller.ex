@@ -11,12 +11,14 @@ defmodule BusybodyWeb.FeedController do
   alias Busybody.{Attempts, Blocklists, PrivateTask}
   alias Busybody.Blocklists.Blocklist
 
+  @chunk_size 500
+
   def show(conn, %{"file" => file} = params) do
     now = DateTime.utc_now()
 
     with {:ok, slug, format} <- parse(file),
          {:ok, token} <- token(conn, params),
-         {:ok, blocklist} <- prepare(conn, slug, token, now) do
+         {:ok, blocklist} <- available(fn -> prepare(conn, slug, token, now) end) do
       send_list(conn, blocklist, format, now)
     else
       {:error, :not_found} -> conn |> put_status(404) |> text("Not found")
@@ -42,6 +44,10 @@ defmodule BusybodyWeb.FeedController do
       refused ->
         with :ok <- Attempts.limit_ip("feed-refused-ip", ip, 60, 60), do: refused
     end
+  end
+
+  defp available(work) do
+    work.()
   rescue
     error in DBConnection.ConnectionError ->
       PrivateTask.log("A blocklist pull", error, __STACKTRACE__)
@@ -83,25 +89,14 @@ defmodule BusybodyWeb.FeedController do
     |> text("Wrong address or token")
   end
 
-  # An error once the list has started must crash: the connection then closes before the end of the
-  # list, and the client sees a failed transfer instead of a short list.
+  # Never an empty list: a firewall would drop all its rules.
+  defp send_list(conn, %Blocklist{version: 0}, _format, _now), do: unavailable(conn)
+
   defp send_list(conn, blocklist, format, now) do
-    Blocklists.reduce_while(blocklist, format, now, conn, fn
-      {:version, version}, conn -> start(conn, version, format)
-      {:rows, rows}, conn -> send_chunk(conn, Enum.map(rows, &line(format, &1)))
-    end)
-  rescue
-    error in DBConnection.ConnectionError ->
-      # Only this one is certain to come before the list has started.
-      if error.reason != :queue_timeout, do: reraise(error, __STACKTRACE__)
-      PrivateTask.log("A blocklist pull", error, __STACKTRACE__)
-      unavailable(conn)
-  end
+    changed_at = Blocklists.changed_at(blocklist, format)
+    etag = ~s("#{blocklist.id}-#{format}-#{DateTime.to_unix(changed_at, :microsecond)}")
 
-  defp start(conn, %{digest: digest, changed_at: changed_at}, format) do
-    etag = ~s("#{digest}")
-
-    conn =
+    listed =
       conn
       |> put_resp_header("etag", etag)
       |> put_resp_header(
@@ -110,17 +105,46 @@ defmodule BusybodyWeb.FeedController do
       )
       |> put_resp_header("cache-control", "private, no-cache")
 
-    if etag in if_none_match(conn),
-      do: {:halt, send_resp(conn, 304, "")},
-      else: conn |> put_content_type(format) |> send_chunked(200) |> send_chunk(header(format))
+    with false <- etag in if_none_match(conn),
+         {:ok, rows} <- available(fn -> {:ok, Blocklists.page(blocklist, nil, now)} end) do
+      listed
+      |> put_content_type(format)
+      |> send_chunked(200)
+      |> send_rows(blocklist, format, header(format), rows, now)
+    else
+      true -> send_resp(listed, 304, "")
+      {:error, :unavailable} -> unavailable(conn)
+    end
   end
 
-  # A client that hangs up ends the read.
-  defp send_chunk(conn, data) do
-    case chunk(conn, data) do
-      {:ok, conn} -> {:cont, conn}
-      {:error, _closed} -> {:halt, conn}
+  # An error once the list has started must crash: the connection then closes before the end of the
+  # list, and the client sees a failed transfer instead of a short list. No connection to the
+  # database is held while the client reads.
+  defp send_rows(conn, blocklist, format, before, rows, now) do
+    lines = rows |> Enum.map(&line(format, &1)) |> Enum.chunk_every(@chunk_size)
+
+    case send_chunks(conn, [before | lines]) do
+      {:ok, conn} ->
+        if length(rows) < Blocklists.page_size() do
+          conn
+        else
+          next = Blocklists.page(blocklist, List.last(rows), now)
+          send_rows(conn, blocklist, format, "", next, now)
+        end
+
+      {:error, _hung_up} ->
+        conn
     end
+  end
+
+  # The server hangs up on a client that takes longer than 30 seconds for one chunk.
+  defp send_chunks(conn, chunks) do
+    Enum.reduce_while(chunks, {:ok, conn}, fn chunk, {:ok, conn} ->
+      case chunk(conn, chunk) do
+        {:ok, conn} -> {:cont, {:ok, conn}}
+        error -> {:halt, error}
+      end
+    end)
   end
 
   # Proxies that compress mark the tag as weak.
