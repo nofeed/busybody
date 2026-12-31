@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the image, starts it on empty volumes over http and then https, and starts it again.
 set -euo pipefail
+# After a pipe, grep without -q: that stops at the first match, and the command before it then fails.
 cd "$(dirname "$0")/.."
 
 env=$(mktemp)
@@ -45,7 +46,7 @@ docker compose up --build --detach --wait app || fail "it does not start"
 [ "$(curl -fsS http://localhost:4040/healthz)" = ok ] || fail "/healthz does not answer"
 link=$(docker compose logs --no-log-prefix app | grep -o 'http://localhost:4040/users/log-in/[^ ]*' | head -1)
 curl -fsS -o /dev/null "$link" || fail "the sign-in link does not open"
-curl -fsS http://localhost:4040/users/log-in | grep -q 'id="no-email"' ||
+curl -fsS http://localhost:4040/users/log-in | grep 'id="no-email"' >/dev/null ||
   fail "the login page offers email, which cannot be sent"
 step "it starts on empty volumes, and the sign-in link opens"
 
@@ -53,8 +54,8 @@ release() { docker compose exec -T app /app/bin/busybody eval "Busybody.Release.
 link=$(release sign_in_link | grep -o 'http://localhost:4040/users/log-in/[^ ]*') ||
   fail "the command prints no sign-in link"
 curl -fsS -o /dev/null "$link" || fail "the link of the command does not open"
-! docker compose logs app | grep -qF "${link##*/}" || fail "the link of the command is in the log"
-release reset_two_step | grep -q "is off for admin@example.com" || fail "two-step sign-in is not reset"
+! docker compose logs app | grep -F "${link##*/}" >/dev/null || fail "the link of the command is in the log"
+release reset_two_step | grep "is off for admin@example.com" >/dev/null || fail "two-step sign-in is not reset"
 step "somebody who is locked out can be let in from the server"
 
 docker compose exec -T app sh -c '
@@ -153,7 +154,7 @@ step "behind Caddy, the WebSocket refuses another website"
 redirected=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Host: busybody.example" \
   http://localhost:4040/users/log-in/visible-secret)
 [ "$redirected" = https://localhost/users/log-in/visible-secret ] || fail "http does not lead to https"
-! docker compose logs app | grep -q visible-secret || fail "a redirect to https logged a token"
+! docker compose logs app | grep visible-secret >/dev/null || fail "a redirect to https logged a token"
 step "a redirect to https logs no token"
 
 docker compose stop app
