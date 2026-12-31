@@ -242,6 +242,10 @@ defmodule BusybodyWeb.BlocklistLive.Show do
             This filter selects <span class="font-semibold">{count(@selected, "value")}</span> now.
           </span>
         </p>
+        <p :if={@waiting} id="waiting" class="mt-1">
+          Waiting from before your edit: {count(@waiting.values, "value")}{if @waiting.held?,
+            do: ", which would be held"}.
+        </p>
         <div class="mt-3 flex gap-3">
           <.button variant="primary" phx-disable-with="Saving…" disabled={@selected == nil}>Save</.button>
           <.button :if={@live_action == :new} navigate={~p"/blocklists"}>Cancel</.button>
@@ -346,7 +350,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
 
   @impl true
   def mount(_params, _session, socket),
-    do: {:ok, assign(socket, token: nil, filter: nil, selected: 0, preview: nil)}
+    do: {:ok, assign(socket, token: nil, filter: nil, selected: 0, preview: nil, waiting: nil)}
 
   # A search links here with the types and verdicts it shows.
   @impl true
@@ -362,7 +366,13 @@ defmodule BusybodyWeb.BlocklistLive.Show do
 
   def handle_params(%{"id" => id}, _uri, %{assigns: %{live_action: :edit}} = socket) do
     socket = load(socket, id)
-    {:noreply, count_selected(socket, socket.assigns.form.source)}
+    %{blocklist: blocklist, form: form} = socket.assigns
+
+    {:noreply,
+     socket
+     |> count_selected(form.source)
+     |> assign(waiting: nil)
+     |> start_async(:waiting, fn -> Blocklists.waiting(blocklist, DateTime.utc_now()) end)}
   end
 
   def handle_params(%{"id" => id}, _uri, socket), do: {:noreply, load(socket, id)}
@@ -422,6 +432,9 @@ defmodule BusybodyWeb.BlocklistLive.Show do
 
   def handle_async(:selected, {:ok, selected}, socket),
     do: {:noreply, assign(socket, selected: selected)}
+
+  def handle_async(:waiting, {:ok, waiting}, socket),
+    do: {:noreply, assign(socket, waiting: waiting)}
 
   # Only the size: a person may be typing.
   @impl true
@@ -530,9 +543,25 @@ defmodule BusybodyWeb.BlocklistLive.Show do
     %{current_scope: scope, blocklist: blocklist, selected: selected} = socket.assigns
 
     case Blocklists.update(scope, blocklist, params, selected) do
-      {:ok, blocklist} -> {:noreply, push_patch(socket, to: ~p"/blocklists/#{blocklist}")}
-      {:error, changeset} -> {:noreply, assign(socket, form: to_form(changeset))}
+      {:ok, blocklist} ->
+        {:noreply,
+         socket
+         |> say_held(Blocklists.get!(scope, blocklist.id).held)
+         |> push_patch(to: ~p"/blocklists/#{blocklist}")}
+
+      {:error, changeset} ->
+        {:noreply, assign(socket, form: to_form(changeset))}
     end
+  end
+
+  defp say_held(socket, nil), do: socket
+
+  defp say_held(socket, held) do
+    message =
+      "A change of #{count(held.added + held.removed, "value")} was waiting on this list from " <>
+        "before your edit. It is held. Your filter is saved."
+
+    put_flash(socket, :info, message)
   end
 
   defp gone(socket) do

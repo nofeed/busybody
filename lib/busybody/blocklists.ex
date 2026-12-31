@@ -88,13 +88,18 @@ defmodule Busybody.Blocklists do
   end
 
   @doc """
-  Changes the filter. `size` is how many values the person saw that it then selects. A held change
-  stays held, see `accept/4`.
+  Changes the filter. `size` is how many values the person saw that it then selects. That is about the
+  change of the filter only: what was waiting before is applied or held first, as without the edit. A
+  held change stays held, see `accept/4`.
   """
   @spec update(Scope.t(), Blocklist.t(), map(), size :: non_neg_integer()) ::
           {:ok, Blocklist.t()} | {:error, Ecto.Changeset.t()}
   def update(%Scope{} = scope, %Blocklist{} = blocklist, attrs, size) do
-    write = &confirmed(Repo.update(&1, stale_error_field: :id), size)
+    write = fn changeset ->
+      if changeset.valid?, do: Versions.compute_waiting(blocklist, DateTime.utc_now())
+      confirmed(Repo.update(changeset, stale_error_field: :id), size)
+    end
+
     scope |> change(blocklist, attrs) |> save(scope, "blocklist.update", write)
   end
 
@@ -125,6 +130,9 @@ defmodule Busybody.Blocklists do
 
   @doc "What accepting the held change of the blocklist would do, see `accept/4`."
   defdelegate preview(blocklist, now), to: Versions
+
+  @doc "What waits on the blocklist from before an edit, see `update/4`."
+  defdelegate waiting(blocklist, now), to: Versions
 
   @doc "Replaces the token. The old one stops working at once."
   @spec rotate_token(Scope.t(), Blocklist.t()) ::

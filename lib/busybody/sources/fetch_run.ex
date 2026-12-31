@@ -3,6 +3,8 @@ defmodule Busybody.Sources.FetchRun do
 
   use Ecto.Schema
 
+  import Ecto.Query
+
   alias Busybody.Sources.Source
 
   @type t :: %__MODULE__{}
@@ -32,6 +34,9 @@ defmodule Busybody.Sources.FetchRun do
 
     belongs_to :source, Source
   end
+
+  @spec running() :: Ecto.Query.t()
+  def running, do: from(r in __MODULE__, where: r.status == :running)
 
   @doc "Whether the run, or its counts, had records and every one was rejected."
   @spec all_rejected?(t() | Busybody.Intel.counts()) :: boolean()

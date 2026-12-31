@@ -10,6 +10,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
   import Phoenix.LiveViewTest
 
   alias Busybody.{Allowlist, Blocklists, Extractor, Intel}
+  alias Busybody.Blocklists.Versions
 
   test "every page needs a signed-in user", %{conn: conn} do
     {blocklist, _token} = blocklist_fixture(user_scope_fixture())
@@ -48,9 +49,13 @@ defmodule BusybodyWeb.BlocklistLiveTest do
     defp hold(blocklist) do
       compute(blocklist)
       changed_before(61)
+      report_many()
+      compute(blocklist)
+    end
+
+    defp report_many do
       entries = for n <- 1..150, do: %{type: :ipv4, value: "45.1.1.#{n}", raw: %{}}
       Intel.ingest(source_fixture(%{confidence: 90}), entries, DateTime.utc_now())
-      compute(blocklist)
     end
 
     # Once the waiting job has computed the list.
@@ -330,6 +335,40 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       assert size(view) == "1"
       assert has_element?(view, "#held")
       refute has_element?(view, "#held-expected")
+    end
+
+    test "holds what waited before an edit, and says so", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      compute(blocklist)
+      changed_before(61)
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}/edit")
+      render_async(view, 5_000)
+      refute has_element?(view, "#waiting")
+
+      report_many()
+      Versions.enqueue(:fetch)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}/edit")
+      render_async(view, 5_000)
+
+      assert has_element?(
+               view,
+               "#waiting",
+               "Waiting from before your edit: 150 values, which would be held."
+             )
+
+      save(view, %{name: "Renamed"})
+
+      assert has_element?(
+               view,
+               "#flash-info",
+               "A change of 150 values was waiting on this list from before your edit. It is held. " <>
+                 "Your filter is saved."
+             )
+
+      assert has_element?(view, "header", "Renamed")
+      assert size(view) == "1"
+      assert has_element?(view, "#held")
     end
 
     test "lets only an admin change the limits", %{scope: scope} do

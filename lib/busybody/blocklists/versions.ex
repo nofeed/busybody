@@ -29,7 +29,7 @@ defmodule Busybody.Blocklists.Versions do
   alias Busybody.Intel
   alias Busybody.Intel.{Inet, Observable, SourceReport}
   alias Busybody.Repo
-  alias Busybody.Sources.Source
+  alias Busybody.Sources.{FetchRun, Source}
 
   @timeout :timer.minutes(5)
   # For clients that still read the version before.
@@ -107,6 +107,44 @@ defmodule Busybody.Blocklists.Versions do
   """
   @spec compute(Ecto.Queryable.t(), DateTime.t()) :: :ok
   def compute(blocklists \\ Blocklist, now), do: each_locked(blocklists, &replace(&1, nil, now))
+
+  @doc """
+  Computes the blocklist if its values may have changed since the last computation. Before somebody
+  changes the filter: what they confirm must not cover values that came before.
+  """
+  @spec compute_waiting(Blocklist.t(), DateTime.t()) :: :ok
+  def compute_waiting(%Blocklist{id: id}, now) do
+    each_locked(where(Blocklist, id: ^id), fn blocklist ->
+      if may_wait?(blocklist), do: replace(blocklist, nil, now)
+    end)
+  end
+
+  @doc """
+  How many values `compute_waiting/2` would add and remove, and whether it would hold that. Nil when
+  nothing waits, or a change is held already.
+  """
+  @spec waiting(Blocklist.t(), DateTime.t()) ::
+          %{values: pos_integer(), held?: boolean()} | nil
+  def waiting(%Blocklist{} = blocklist, now) do
+    {:ok, waiting} =
+      transact(fn ->
+        {:ok,
+         if may_wait?(blocklist) do
+           with_next(blocklist, now, fn next ->
+             {{verdict, _why}, change, _rows} = judge(blocklist, next, nil)
+             values = change.added + change.removed
+             if values > 0, do: %{values: values, held?: verdict == :held}
+           end)
+         end}
+      end)
+
+    waiting
+  end
+
+  defp may_wait?(%Blocklist{held: nil, waiting: waiting}),
+    do: waiting != [] or Repo.exists?(FetchRun.running())
+
+  defp may_wait?(_held), do: false
 
   @doc "Computes the blocklists after a source was withdrawn or restored, which holds none of its values."
   @spec compute_source({:withdrawal | :restoring, source_id :: integer()}, DateTime.t()) :: :ok
@@ -286,10 +324,7 @@ defmodule Busybody.Blocklists.Versions do
 
   defp replace(blocklist, source, now) do
     with_next(blocklist, now, fn next ->
-      {change, rows} = changes(blocklist, next, source)
-      hour = last_hour(blocklist)
-      {verdict, why} = Breaker.judge(blocklist, change, hour, DateTime.utc_now())
-      change = Map.drop(change, [:on_purpose, :digest])
+      {{verdict, why}, change, rows} = judge(blocklist, next, source)
 
       if why in [:late, :added, :removed] do
         details = Map.put(change, :why, why)
@@ -304,6 +339,12 @@ defmodule Busybody.Blocklists.Versions do
     end)
 
     change(blocklist, waiting: [], confirmed: nil)
+  end
+
+  defp judge(blocklist, next, source) do
+    {change, rows} = changes(blocklist, next, source)
+    verdict = Breaker.judge(blocklist, change, last_hour(blocklist), DateTime.utc_now())
+    {verdict, Map.drop(change, [:on_purpose, :digest]), rows}
   end
 
   defp with_next(blocklist, now, work) do

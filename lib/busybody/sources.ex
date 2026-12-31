@@ -482,7 +482,7 @@ defmodule Busybody.Sources do
     {:ok, run} =
       Repo.transact(fn ->
         # Jobs of a source never overlap, so a run still marked as running was cut short.
-        interrupt(where(running(), source_id: ^source.id), now)
+        interrupt(where(FetchRun.running(), source_id: ^source.id), now)
 
         plan(source, next_fetch_at: DateTime.add(now, source.interval_minutes, :minute))
         {:ok, Repo.insert!(%FetchRun{source_id: source.id, status: :running, started_at: now})}
@@ -506,7 +506,7 @@ defmodule Busybody.Sources do
       Repo.transact(fn ->
         Repo.update_all(again, set: [state: "available"])
         Repo.update_all(stopped, set: [state: "discarded", discarded_at: now])
-        cut = select(running(), [r], r.source_id)
+        cut = select(FetchRun.running(), [r], r.source_id)
         before = FetchRun |> where([r], r.status != :running) |> last_of_each_source()
 
         cut_before =
@@ -521,7 +521,7 @@ defmodule Busybody.Sources do
           set: [next_fetch_at: now]
         )
 
-        {:ok, interrupt(running(), now)}
+        {:ok, interrupt(FetchRun.running(), now)}
       end)
 
     :ok
@@ -529,8 +529,6 @@ defmodule Busybody.Sources do
 
   defp last_of_each_source(runs),
     do: from(r in runs, distinct: r.source_id, order_by: [desc: r.started_at, desc: r.id])
-
-  defp running, do: from(r in FetchRun, where: r.status == :running)
 
   defp interrupt(runs, now) do
     Repo.update_all(runs,
@@ -660,9 +658,9 @@ defmodule Busybody.Sources do
 
   defp update_run(run, changes) do
     changes = Map.put(changes, :finished_at, DateTime.utc_now())
-    run = run |> Ecto.Changeset.change(changes) |> Repo.update!()
+    # Before the run ends: at every moment, either the run or the blocklists say that values came.
     Versions.enqueue(:fetch)
-    run
+    run |> Ecto.Changeset.change(changes) |> Repo.update!()
   end
 
   defp retry_seconds({:rate_limited, seconds}, _failures) when is_integer(seconds), do: seconds
