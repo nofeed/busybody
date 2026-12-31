@@ -37,7 +37,8 @@ config :busybody, Oban,
        {"* * * * *", Busybody.Sources.Scheduler},
        {"20 3 * * *", Busybody.Intel.RescoreWorker},
        {"40 * * * *", Busybody.Attempts.PruneWorker},
-       {"50 3 * * *", Busybody.Blocklists.PruneWorker}
+       {"50 3 * * *", Busybody.Blocklists.PruneWorker},
+       {"*/5 * * * *", Busybody.Blocklists.ExpiryWorker}
      ]}
   ]
 

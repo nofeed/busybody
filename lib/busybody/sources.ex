@@ -5,6 +5,7 @@ defmodule Busybody.Sources do
 
   alias Busybody.Accounts.{Scope, User}
   alias Busybody.{Audit, Intel, PrivateTask, Repo, Storable}
+  alias Busybody.Blocklists.Versions
   alias Busybody.Intel.{RescoreSourceWorker, SourceReport}
   alias Busybody.Sources.{Connector, FetchRun, FetchWorker, RefusedError, Source, TooLargeError}
   alias Busybody.Sources.Connectors.Taxii
@@ -665,7 +666,9 @@ defmodule Busybody.Sources do
 
   defp update_run(run, changes) do
     changes = Map.put(changes, :finished_at, DateTime.utc_now())
-    run |> Ecto.Changeset.change(changes) |> Repo.update!()
+    run = run |> Ecto.Changeset.change(changes) |> Repo.update!()
+    Versions.enqueue(:fetch)
+    run
   end
 
   defp retry_seconds({:rate_limited, seconds}, _failures) when is_integer(seconds), do: seconds

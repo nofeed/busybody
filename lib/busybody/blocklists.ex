@@ -6,7 +6,7 @@ defmodule Busybody.Blocklists do
   alias Busybody.Accounts.{Scope, User}
   alias Busybody.Allowlist
   alias Busybody.Audit
-  alias Busybody.Blocklists.{Blocklist, Contents, Entry, Pull}
+  alias Busybody.Blocklists.{Blocklist, Contents, Entry, Pull, Versions}
   alias Busybody.Extractor
   alias Busybody.Intel
   alias Busybody.Intel.{Inet, Normalise, Observable}
@@ -62,7 +62,7 @@ defmodule Busybody.Blocklists do
 
     %Blocklist{token_hash: hash}
     |> change(attrs)
-    |> save(scope, "blocklist.create", &Repo.insert/1)
+    |> save(scope, "blocklist.create", &computed(Repo.insert(&1)))
     |> with_token(token)
   end
 
@@ -88,7 +88,7 @@ defmodule Busybody.Blocklists do
     do:
       blocklist
       |> change(attrs)
-      |> save(scope, "blocklist.update", &Repo.update(&1, stale_error_field: :id))
+      |> save(scope, "blocklist.update", &computed(Repo.update(&1, stale_error_field: :id)))
 
   @doc "Replaces the token. The old one stops working at once."
   @spec rotate_token(Scope.t(), Blocklist.t()) ::
@@ -116,6 +116,13 @@ defmodule Busybody.Blocklists do
         {:ok, blocklist}
       end
     end)
+  end
+
+  defp computed(result) do
+    with {:ok, %Blocklist{id: id}} <- result,
+         do: Versions.enqueue(where(Blocklist, id: ^id), :edit)
+
+    result
   end
 
   defp changes(changeset), do: Map.drop(changeset.changes, [:token_hash])
@@ -239,7 +246,9 @@ defmodule Busybody.Blocklists do
 
         details = %{values: Enum.map(rows, & &1.value)}
         Audit.log!(scope, "blocklist.#{kind}", blocklist.slug, details)
-        {:ok, :ok}
+        this = where(Blocklist, id: ^blocklist.id)
+        if kind == :exclude, do: Versions.remove_refused(this, :edit, rows)
+        {:ok, Versions.enqueue(this, :edit)}
       end)
 
     :ok
@@ -256,6 +265,7 @@ defmodule Busybody.Blocklists do
         with {1, [entry]} <- Repo.delete_all(deleted) do
           details = %{kind: entry.kind, value: entry.value}
           Audit.log!(scope, "blocklist.remove_entry", blocklist.slug, details)
+          without_entry(blocklist, entry)
         end
 
         {:ok, :ok}
@@ -263,6 +273,12 @@ defmodule Busybody.Blocklists do
 
     :ok
   end
+
+  defp without_entry(blocklist, %Entry{kind: :include} = entry),
+    do: Versions.remove_unlisted(blocklist, entry, DateTime.utc_now())
+
+  defp without_entry(blocklist, %Entry{kind: :exclude}),
+    do: Versions.enqueue(where(Blocklist, id: ^blocklist.id), :edit)
 
   @spec count(Blocklist.t(), DateTime.t()) :: non_neg_integer()
   def count(%Blocklist{} = blocklist, now),

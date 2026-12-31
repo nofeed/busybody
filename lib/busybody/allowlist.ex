@@ -13,11 +13,14 @@ defmodule Busybody.Allowlist do
   alias Busybody.Accounts.{Scope, User}
   alias Busybody.Allowlist.Entry
   alias Busybody.Audit
+  alias Busybody.Blocklists.Versions
   alias Busybody.Extractor
   alias Busybody.Intel
   alias Busybody.Intel.Normalise
   alias Busybody.Repo
   alias Busybody.Storable
+
+  require Entry
 
   @presets_file "priv/allowlist.csv"
   @external_resource @presets_file
@@ -38,7 +41,7 @@ defmodule Busybody.Allowlist do
       Repo.transact(fn ->
         Repo.delete_all(from e in Entry, where: e.preset)
         Repo.insert_all(Entry, rows)
-        {:ok, :ok}
+        {:ok, Versions.remove_refused(:never_block, rows)}
       end)
 
     :ok
@@ -84,7 +87,7 @@ defmodule Busybody.Allowlist do
         )
 
         Audit.log!(scope, "allowlist.add", name, %{values: Enum.map(rows, & &1.value)})
-        {:ok, :ok}
+        {:ok, Versions.remove_refused(:never_block, rows)}
       end)
 
     :ok
@@ -97,8 +100,10 @@ defmodule Busybody.Allowlist do
       Repo.transact(fn ->
         removed = from e in Entry, where: e.id == ^id and not e.preset, select: e
 
-        with {1, [entry]} <- Repo.delete_all(removed),
-             do: Audit.log!(scope, "allowlist.remove", entry.name, %{values: [entry.value]})
+        with {1, [entry]} <- Repo.delete_all(removed) do
+          Audit.log!(scope, "allowlist.remove", entry.name, %{values: [entry.value]})
+          Versions.enqueue(:never_block)
+        end
 
         {:ok, :ok}
       end)
@@ -118,20 +123,6 @@ defmodule Busybody.Allowlist do
       inserted_at: now,
       updated_at: now
     }
-  end
-
-  @doc "In a query, the domains that a domain is under: `b.com` and `com` for `a.b.com`."
-  defmacro parents(domain) do
-    quote do
-      fragment(
-        """
-        ARRAY(SELECT array_to_string((string_to_array(?, '.'))[i:], '.')
-              FROM generate_series(2, cardinality(string_to_array(?, '.'))) AS i)
-        """,
-        unquote(domain),
-        unquote(domain)
-      )
-    end
   end
 
   @doc "The entry that keeps a value off the blocklists, or nil."
@@ -182,7 +173,7 @@ defmodule Busybody.Allowlist do
     dynamic(
       [e],
       e.type == :domain and not e.preset and parent_as(:item).type == e.type and
-        fragment("? = ANY (?)", e.value, parents(parent_as(:item).value))
+        fragment("? = ANY (?)", e.value, Entry.parents(parent_as(:item).value))
     )
   end
 end

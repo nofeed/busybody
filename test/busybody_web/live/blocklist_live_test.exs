@@ -1,6 +1,7 @@
 defmodule BusybodyWeb.BlocklistLiveTest do
   # Not async: a test keeps its rows locked until it ends, and others store the same addresses.
   use BusybodyWeb.ConnCase, async: false
+  use Oban.Testing, repo: Busybody.Repo
   use Mimic
 
   import Busybody.AccountsFixtures
@@ -54,8 +55,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       {blocklist, _token} = blocklist_fixture(scope)
       long_ago = DateTime.add(DateTime.utc_now(), -100, :day)
       Blocklists.record_pull(blocklist, "FortiGate/7.4", "8.8.4.4", long_ago)
-      Oban.insert!(Blocklists.PruneWorker.new(%{}))
-      assert %{success: 1} = Oban.drain_queue(queue: :default)
+      assert :ok = perform_job(Blocklists.PruneWorker, %{})
 
       {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
       assert has_element?(view, "#pulls li", "FortiGate/7.4")

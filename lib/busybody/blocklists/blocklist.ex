@@ -34,6 +34,11 @@ defmodule Busybody.Blocklists.Blocklist do
     field :max_tlp, Ecto.Enum, values: TLP.levels(), default: :green
     field :token_hash, :binary, redact: true
 
+    # Of the stored contents. Version 0 means that they were never computed.
+    field :version, :integer, default: 0
+    field :values_changed_at, :utc_datetime_usec
+    field :rows_changed_at, :utc_datetime_usec
+
     has_many :entries, Entry
     has_many :pulls, Pull
     timestamps(type: :utc_datetime_usec)
