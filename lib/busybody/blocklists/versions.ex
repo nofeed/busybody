@@ -20,6 +20,7 @@ defmodule Busybody.Blocklists.Versions do
     ComputeWorker,
     Confirmed,
     Contents,
+    Entry,
     Held,
     Row,
     Version
@@ -28,7 +29,7 @@ defmodule Busybody.Blocklists.Versions do
   alias Busybody.Intel
   alias Busybody.Intel.{Inet, Observable, SourceReport}
   alias Busybody.Repo
-  alias Busybody.Sources.{FetchRun, Source}
+  alias Busybody.Sources.Source
 
   @timeout :timer.minutes(5)
   # For clients that still read the version before.
@@ -59,14 +60,27 @@ defmodule Busybody.Blocklists.Versions do
     each_locked(blocklists, &enqueue_locked(&1, cause, []))
   end
 
+  @doc "Queues a computation after a person accepted a held change, of which they saw `seen`."
+  @spec accept(Blocklist.t(), map()) :: :ok
+  def accept(%Blocklist{id: id}, seen) do
+    confirmed = struct!(Confirmed, Map.delete(seen, :added))
+    each_locked(where(Blocklist, id: ^id), &enqueue_locked(&1, :acceptance, confirmed: confirmed))
+  end
+
   @doc """
-  Queues a computation after a person saw `numbers` and confirmed them: the size of the blocklist, and
-  for a held change what it adds and removes.
+  Queues a computation after a person saved the filter, and saw that it selects `size` values. That
+  confirms the size, unless a change is held.
   """
-  @spec confirm(Blocklist.t(), Cause.t(), map()) :: :ok
-  def confirm(%Blocklist{id: id}, cause, numbers) do
-    confirmed = struct!(Confirmed, numbers)
-    each_locked(where(Blocklist, id: ^id), &enqueue_locked(&1, cause, confirmed: confirmed))
+  @spec save_filter(Blocklist.t(), size :: non_neg_integer()) :: :ok
+  def save_filter(%Blocklist{id: id}, size) do
+    each_locked(where(Blocklist, id: ^id), fn blocklist ->
+      changes =
+        if held = blocklist.held,
+          do: [held: %{held | filter_saved: true}],
+          else: [confirmed: %Confirmed{at: DateTime.utc_now(), size: size}]
+
+      enqueue_locked(blocklist, :edit, changes)
+    end)
   end
 
   defp enqueue_locked(blocklist, cause, changes) do
@@ -119,14 +133,13 @@ defmodule Busybody.Blocklists.Versions do
 
         {:ok,
          with_next(blocklist, now, fn next ->
-           {change, _apart} = changes(blocklist, next, nil)
-           coming = Contents.without_own(without(next, current(blocklist)))
+           {change, rows} = changes(blocklist, next, nil)
 
            %{
              seen: change |> Map.delete(:on_purpose) |> Map.put(:at, at),
-             sources: by_source(coming, now),
-             added: shown(coming),
-             removed: blocklist |> leaving(next) |> shown()
+             sources: by_source(rows.added, now),
+             added: shown(rows.added),
+             removed: shown(rows.removed)
            }
          end)}
       end)
@@ -273,11 +286,18 @@ defmodule Busybody.Blocklists.Versions do
 
   defp replace(blocklist, source, now) do
     with_next(blocklist, now, fn next ->
-      {change, apart} = changes(blocklist, next, source)
+      {change, rows} = changes(blocklist, next, source)
       hour = last_hour(blocklist)
+      {verdict, why} = Breaker.judge(blocklist, change, hour, DateTime.utc_now())
+      change = Map.drop(change, [:on_purpose, :digest])
 
-      case Breaker.judge(blocklist, change, hour, last_fetch(), DateTime.utc_now()) do
-        :held -> hold(blocklist, change, apart, next, source)
+      if why in [:late, :added, :removed] do
+        details = Map.put(change, :why, why)
+        Audit.log!(:busybody, "blocklist.accept_void", blocklist.slug, details)
+      end
+
+      case verdict do
+        :held -> hold(blocklist, change, why, rows, next)
         :usual -> replace_all(blocklist, next, change)
         :confirmed -> replace_all(blocklist, next, @nothing)
       end
@@ -315,58 +335,95 @@ defmodule Busybody.Blocklists.Versions do
   end
 
   defp replace_all(blocklist, next, counted) do
-    removed = remove(blocklist, leaving(blocklist, next))
+    removed = remove(blocklist, blocklist |> current() |> without(next))
     updated = update_dates(blocklist, next)
     added = add(blocklist, next, next)
 
     cond do
-      blocklist.version == 0 -> save(blocklist, blocklist.waiting, added, removed, @nothing)
-      added + removed > 0 -> save(blocklist, blocklist.waiting, added, removed, counted)
-      updated > 0 -> change(blocklist, rows_changed_at: changed_at(blocklist))
-      true -> :unchanged
+      blocklist.version == 0 or added + removed > 0 ->
+        save(blocklist, blocklist.waiting, added, removed, counted)
+
+      updated > 0 ->
+        change(blocklist, rows_changed_at: changed_at(blocklist))
+
+      true ->
+        :unchanged
     end
 
     change(blocklist, held: nil)
   end
 
-  # Apart are the values that come or leave because of what a person did.
+  # The rows that are added and removed, apart from those that come or leave because of what a person
+  # did.
   defp changes(blocklist, next, source) do
     coming = without(next, current(blocklist))
-    leaving = leaving(blocklist, next)
-    apart = %{coming: on_purpose(coming, source), leaving: withdrawn(leaving, source)}
+    leaving = blocklist |> current() |> without(next)
+    chosen = chosen(blocklist, source)
+    withdrawn = withdrawn(source)
 
-    on_purpose = count(apart.coming)
+    rows = %{
+      added: without(coming, chosen),
+      chosen: among(next, chosen),
+      removed: without(leaving, withdrawn),
+      withdrawn: among(leaving, withdrawn)
+    }
+
+    {added, digest} = count_and_digest(rows.added)
 
     change = %{
       size: count(next),
-      on_purpose: on_purpose,
-      added: count(coming) - on_purpose,
-      removed: count(leaving) - count(apart.leaving)
+      on_purpose: count(coming) - added,
+      added: added,
+      digest: digest,
+      removed: count(rows.removed)
     }
 
-    {change, apart}
+    {change, rows}
   end
 
-  defp leaving(blocklist, next), do: blocklist |> current() |> without(next)
+  # Joined, and not an EXISTS for each of the two: with an OR between them, PostgreSQL may read a large
+  # source again for every row.
+  defp chosen(blocklist, {:restoring, source_id}) do
+    fields = [:type, :value]
+    reported = from o in reported(source_id), select: map(o, ^fields)
+    own = from e in chosen(blocklist, nil), select: map(e, ^fields), union_all: ^reported
+    from(v in subquery(own))
+  end
 
-  defp on_purpose(rows, {:restoring, source_id}),
-    do: from(r in rows, where: exists(Contents.own()) or exists(reported(source_id)))
+  defp chosen(blocklist, _source),
+    do: from(e in Entry, where: e.blocklist_id == ^blocklist.id and e.kind == :include)
 
-  defp on_purpose(rows, _source), do: from(r in rows, where: exists(Contents.own()))
-
-  defp withdrawn(rows, {:withdrawal, source_id}),
-    do: from(r in rows, where: exists(reported(source_id)))
-
-  defp withdrawn(rows, _source), do: where(rows, false)
+  defp withdrawn({:withdrawal, source_id}), do: reported(source_id)
+  defp withdrawn(_source), do: where(Observable, false)
 
   defp reported(source_id) do
     from o in Observable,
       join: r in SourceReport,
-      on: r.observable_id == o.id and r.source_id == ^source_id,
-      where: o.type == parent_as(:item).type and o.value == parent_as(:item).value
+      on: r.observable_id == o.id and r.source_id == ^source_id
   end
 
   defp count(rows), do: Repo.aggregate(rows, :count)
+
+  # A hash of each value first, so that no value can look like two.
+  defp count_and_digest(rows) do
+    Repo.one!(
+      from r in rows,
+        select:
+          {count(),
+           fragment(
+             """
+             encode(sha256(coalesce(string_agg(
+               sha256(convert_to(? || ' ' || ?, 'UTF8')), ''::bytea
+               ORDER BY ? COLLATE "C", ? COLLATE "C"
+             ), '')), 'hex')
+             """,
+             r.type,
+             r.value,
+             r.type,
+             r.value
+           )}
+    )
+  end
 
   defp last_hour(blocklist) do
     since = DateTime.add(DateTime.utc_now(), -1, :hour)
@@ -384,24 +441,24 @@ defmodule Busybody.Blocklists.Versions do
     Map.put(counted, :size, size(blocklist))
   end
 
-  defp last_fetch, do: Repo.aggregate(FetchRun, :max, :finished_at)
-
-  defp hold(%Blocklist{held: before} = blocklist, change, apart, next, source) do
-    removed = remove(blocklist, apart.leaving)
-    added = add(blocklist, next, on_purpose(next, source))
+  defp hold(%Blocklist{held: before} = blocklist, change, why, rows, next) do
+    removed = remove(blocklist, rows.withdrawn)
+    added = add(blocklist, next, rows.chosen)
     if added + removed > 0, do: save(blocklist, blocklist.waiting, added, removed, @nothing)
 
     now = DateTime.utc_now()
-    change = Map.delete(change, :on_purpose)
 
     held =
-      struct!(Held, change)
-      |> Map.merge(%{
-        since: if(before, do: before.since, else: now),
-        computed_at: now,
-        causes: Enum.uniq(if(before, do: before.causes, else: []) ++ blocklist.waiting),
-        expected: blocklist.confirmed && blocklist.confirmed.size
-      })
+      struct!(before || %Held{since: now, causes: []}, change)
+      |> Map.merge(%{computed_at: now, expected: nil})
+      |> Map.update!(:causes, &Enum.uniq(&1 ++ blocklist.waiting))
+
+    held =
+      case why do
+        nil -> held
+        :other_size -> %{held | expected: blocklist.confirmed.size}
+        void -> %{held | void: void}
+      end
 
     change(blocklist, held: held)
 
@@ -453,13 +510,14 @@ defmodule Busybody.Blocklists.Versions do
   end
 
   # Of `rows`, named `:item`, those whose value is not in `others`.
-  defp without(rows, others) do
-    same =
-      from o in others,
-        where: o.type == parent_as(:item).type and o.value == parent_as(:item).value,
-        select: true
+  defp without(rows, others), do: from(r in rows, where: not exists(same(others)))
 
-    from r in rows, where: not exists(same)
+  defp among(rows, others), do: from(r in rows, where: exists(same(others)))
+
+  defp same(others) do
+    from o in others,
+      where: o.type == parent_as(:item).type and o.value == parent_as(:item).value,
+      select: true
   end
 
   defp close(blocklist, rows, cause) do
@@ -471,11 +529,13 @@ defmodule Busybody.Blocklists.Versions do
     now = changed_at(blocklist)
     number = blocklist.version + 1
 
+    size = count(current(blocklist))
+
     Repo.insert!(%Version{
       blocklist_id: blocklist.id,
       number: number,
       causes: causes,
-      size: count(current(blocklist)),
+      size: size,
       added: added,
       removed: removed,
       counted_added: counted.added,
@@ -483,8 +543,18 @@ defmodule Busybody.Blocklists.Versions do
       inserted_at: now
     })
 
-    change(blocklist, version: number, values_changed_at: now, rows_changed_at: now)
+    change(blocklist,
+      version: number,
+      values_changed_at: now,
+      rows_changed_at: now,
+      filling_until: filling_until(blocklist.filling_until, size, now)
+    )
   end
+
+  defp filling_until(nil, 0, _now), do: nil
+  defp filling_until(nil, _size, now), do: DateTime.add(now, 1, :hour)
+  defp filling_until(until, 0, now), do: Enum.min([until, now], DateTime)
+  defp filling_until(until, _size, _now), do: until
 
   defp change(blocklist, changes),
     do: Repo.update_all(where(Blocklist, id: ^blocklist.id), set: changes)

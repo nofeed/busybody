@@ -39,6 +39,10 @@ defmodule Busybody.Blocklists.Blocklist do
     field :values_changed_at, :utc_datetime_usec
     field :rows_changed_at, :utc_datetime_usec
 
+    # Until an hour after it first held a value, or until it became empty again. Until then, nothing but
+    # the number of new values can hold a change. Nil means that it never held a value.
+    field :filling_until, :utc_datetime_usec
+
     # More than this in an hour is held: percent of the size, and a number of values.
     field :max_growth, :integer, default: 50
     field :max_shrinking, :integer, default: 50
@@ -63,30 +67,28 @@ defmodule Busybody.Blocklists.Blocklist do
       :verdicts,
       :min_score,
       :labels,
-      :max_tlp,
-      :max_growth,
-      :max_shrinking,
-      :max_added
+      :max_tlp
     ])
     |> update_change(:labels, fn labels -> labels |> Enum.map(&String.trim/1) |> Enum.uniq() end)
-    |> validate_required([
-      :name,
-      :slug,
-      :min_score,
-      :max_tlp,
-      :max_growth,
-      :max_shrinking,
-      :max_added
-    ])
+    |> validate_required([:name, :slug, :min_score, :max_tlp])
     |> validate_length(:name, max: 100)
     |> validate_format(:slug, @slug_format, message: "use lower-case letters, digits and dashes")
     |> validate_filter()
     |> validate_number(:min_score, greater_than_or_equal_to: 0, less_than_or_equal_to: 100)
+    |> Storable.validate([:name, :labels])
+    |> unique_constraint(:slug)
+  end
+
+  @doc "Adds what only an admin may set: how large a change has to be to be held."
+  def limits_changeset(blocklist, attrs) do
+    limits = [:max_growth, :max_shrinking, :max_added]
+
+    blocklist
+    |> cast(attrs, limits)
+    |> validate_required(limits)
     |> validate_number(:max_growth, greater_than: 0, less_than_or_equal_to: 1_000)
     |> validate_number(:max_shrinking, greater_than: 0, less_than_or_equal_to: 100)
     |> validate_number(:max_added, greater_than: 0, less_than_or_equal_to: 1_000_000)
-    |> Storable.validate([:name, :labels])
-    |> unique_constraint(:slug)
   end
 
   @doc "Whether a blocklist could have this slug."

@@ -46,8 +46,15 @@ defmodule Busybody.Blocklists do
     Blocklist |> Repo.get!(id) |> Repo.preload(pulls: pulls, entries: entries)
   end
 
-  @spec change(Blocklist.t(), map()) :: Ecto.Changeset.t()
-  def change(%Blocklist{} = blocklist, attrs \\ %{}), do: Blocklist.changeset(blocklist, attrs)
+  @doc "Leaves out the limits for a sudden change, unless the person is an admin."
+  @spec change(Scope.t(), Blocklist.t(), map()) :: Ecto.Changeset.t()
+  def change(%Scope{} = scope, %Blocklist{} = blocklist, attrs \\ %{}) do
+    changeset = Blocklist.changeset(blocklist, attrs)
+
+    if Scope.admin?(scope),
+      do: Blocklist.limits_changeset(changeset, attrs),
+      else: changeset
+  end
 
   @doc """
   Returns the token too. Only its hash is stored, so it cannot be read again. `size` is how many
@@ -58,8 +65,8 @@ defmodule Busybody.Blocklists do
   def create(%Scope{} = scope, attrs, size) do
     {token, hash} = new_token()
 
-    %Blocklist{token_hash: hash}
-    |> change(attrs)
+    scope
+    |> change(%Blocklist{token_hash: hash}, attrs)
     |> save(scope, "blocklist.create", &confirmed(Repo.insert(&1), size))
     |> with_token(token)
   end
@@ -80,17 +87,20 @@ defmodule Busybody.Blocklists do
     with {:ok, {blocklist, token}} <- result, do: {:ok, blocklist, token}
   end
 
-  @doc "Changes the filter. `size` is how many values the person saw that it then selects."
+  @doc """
+  Changes the filter. `size` is how many values the person saw that it then selects. A held change
+  stays held, see `accept/4`.
+  """
   @spec update(Scope.t(), Blocklist.t(), map(), size :: non_neg_integer()) ::
           {:ok, Blocklist.t()} | {:error, Ecto.Changeset.t()}
   def update(%Scope{} = scope, %Blocklist{} = blocklist, attrs, size) do
     write = &confirmed(Repo.update(&1, stale_error_field: :id), size)
-    blocklist |> change(attrs) |> save(scope, "blocklist.update", write)
+    scope |> change(blocklist, attrs) |> save(scope, "blocklist.update", write)
   end
 
   @doc """
-  Lets the next computation apply a held change, if it is about what `seen` says: the numbers of the
-  change, and when they were computed.
+  Lets the next computation apply a held change, if it still adds the values that `preview/2` found, and
+  removes about as many. `seen` is what that returned.
   """
   @spec accept(Scope.t(), Blocklist.t(), map(), reason :: String.t()) ::
           :ok | {:error, :no_reason | :changed}
@@ -101,9 +111,9 @@ defmodule Busybody.Blocklists do
 
         with {:ok, reason} <- Audit.reason(reason),
              true <- Repo.exists?(held) do
-          details = seen |> Map.delete(:at) |> Map.put(:reason, reason)
+          details = seen |> Map.drop([:at, :digest]) |> Map.put(:reason, reason)
           Audit.log!(scope, "blocklist.accept", blocklist.slug, details)
-          {:ok, Versions.confirm(blocklist, :acceptance, seen)}
+          {:ok, Versions.accept(blocklist, seen)}
         else
           false -> {:error, :changed}
           error -> error
@@ -146,7 +156,7 @@ defmodule Busybody.Blocklists do
 
   defp confirmed(result, size) do
     with {:ok, %Blocklist{} = blocklist} <- result,
-         do: Versions.confirm(blocklist, :edit, %{at: DateTime.utc_now(), size: size})
+         do: Versions.save_filter(blocklist, size)
 
     result
   end

@@ -45,6 +45,14 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       render_submit(form, blocklist: attrs)
     end
 
+    defp hold(blocklist) do
+      compute(blocklist)
+      changed_before(61)
+      entries = for n <- 1..150, do: %{type: :ipv4, value: "45.1.1.#{n}", raw: %{}}
+      Intel.ingest(source_fixture(%{confidence: 90}), entries, DateTime.utc_now())
+      compute(blocklist)
+    end
+
     # Once the waiting job has computed the list.
     defp size(view) do
       Oban.drain_queue(queue: :default)
@@ -259,6 +267,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       %{conn: conn, scope: scope} = context
       {blocklist, _token} = blocklist_fixture(scope)
       compute(blocklist)
+      changed_before(61)
       {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
       refute has_element?(view, "#held")
 
@@ -286,12 +295,59 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       refute has_element?(view, "#held")
     end
 
+    test "says that an acceptance was not applied, and why", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      hold(blocklist)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")
+      render_async(view, 5_000)
+      refute has_element?(view, "#held-void")
+
+      other = [%{type: :ipv4, value: "45.1.2.1", raw: %{}}]
+      Intel.ingest(source_fixture(%{confidence: 90}), other, DateTime.utc_now())
+
+      view |> form("#accept-form", accept: %{reason: "A new feed"}) |> render_submit()
+      assert size(view) == "1"
+      render_async(view, 5_000)
+      assert has_element?(view, "#held-void", "other values would have been added")
+      refute has_element?(view, "#held-expected")
+      assert has_element?(view, "#held-preview", "151 values added")
+
+      view |> form("#accept-form", accept: %{reason: "Checked again"}) |> render_submit()
+      assert size(view) == "152"
+      refute has_element?(view, "#held")
+    end
+
+    test "keeps a held change held when its form is saved", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}/edit")
+      refute has_element?(view, "#form-held")
+
+      hold(blocklist)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}/edit")
+      assert has_element?(view, "#form-held", "is held")
+
+      save(view, %{max_growth: 1_000, max_added: 1_000_000})
+      assert size(view) == "1"
+      assert has_element?(view, "#held")
+      refute has_element?(view, "#held-expected")
+    end
+
+    test "lets only an admin change the limits", %{scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      analyst = user_scope_fixture(user_fixture(%{role: :analyst}))
+
+      {:ok, view, _html} =
+        build_conn() |> log_in_user(analyst.user) |> live(~p"/blocklists/#{blocklist}/edit")
+
+      assert has_element?(view, "fieldset[disabled] #blocklist_max_added")
+
+      save(view, %{name: "Renamed"})
+      assert %{name: "Renamed", max_added: 10_000} = Blocklists.get!(scope, blocklist.id)
+    end
+
     test "lets only an admin accept a held change", %{scope: scope} do
       {blocklist, _token} = blocklist_fixture(scope)
-      compute(blocklist)
-      entries = for n <- 1..150, do: %{type: :ipv4, value: "45.1.1.#{n}", raw: %{}}
-      Intel.ingest(source_fixture(%{confidence: 90}), entries, DateTime.utc_now())
-      compute(blocklist)
+      hold(blocklist)
 
       analyst = user_scope_fixture(user_fixture(%{role: :analyst}))
 

@@ -52,6 +52,7 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
       add :version, :integer, null: false, default: 0
       add :values_changed_at, :utc_datetime_usec
       add :rows_changed_at, :utc_datetime_usec
+      add :filling_until, :utc_datetime_usec
       add :max_growth, :integer, null: false
       add :max_shrinking, :integer, null: false
       add :max_added, :integer, null: false

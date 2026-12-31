@@ -168,6 +168,14 @@ defmodule BusybodyWeb.BlocklistLive.Show do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <.breadcrumb />
       <.header>{@page_title}</.header>
+      <p
+        :if={@blocklist.held}
+        id="form-held"
+        class="mb-6 max-w-2xl rounded-xl border border-red-200 bg-red-50 p-4"
+      >
+        A sudden change of this list is held. Saving this form doesn't apply it: an admin has to accept
+        it on the list's page.
+      </p>
       <.form
         for={@form}
         id="blocklist-form"
@@ -221,13 +229,13 @@ defmodule BusybodyWeb.BlocklistLive.Show do
         <h2 class="mt-8 text-lg font-semibold">Sudden changes</h2>
         <p class="mt-1 mb-4 text-gray-600">
           When the sources change the list by more than this in an hour, firewalls keep getting the
-          list as it was, until an admin accepts the change.
+          list as it was, until an admin accepts the change. Only an admin can set these limits.
         </p>
-        <div class="grid gap-x-6 sm:grid-cols-3">
+        <fieldset disabled={!Scope.admin?(@current_scope)} class="grid gap-x-6 sm:grid-cols-3">
           <.input field={@form[:max_growth]} type="number" min="1" max="1000" label="Growth, in %" />
           <.input field={@form[:max_shrinking]} type="number" min="1" max="100" label="Loss, in %" />
           <.input field={@form[:max_added]} type="number" min="1" label="New values" />
-        </div>
+        </fieldset>
         <p id="selected" class="mt-6">
           <span :if={@selected == nil}>Counting what this filter selects…</span>
           <span :if={@selected}>
@@ -263,6 +271,10 @@ defmodule BusybodyWeb.BlocklistLive.Show do
       </p>
       <p :if={@held.expected} id="held-expected" class="mt-3 text-gray-700">
         The filter was saved for {count(@held.expected, "value")}, and the list would now have {@held.size}.
+      </p>
+      <p :if={@held.void} id="held-void" class="mt-3 font-semibold">
+        The last acceptance was not applied, because {void_text(@held.void)}. Check the numbers and
+        accept again.
       </p>
       <p :if={!@preview} class="mt-4 text-gray-600">Calculating what would change…</p>
       <div :if={@preview} id="held-preview" class="mt-4">
@@ -300,6 +312,10 @@ defmodule BusybodyWeb.BlocklistLive.Show do
     """
   end
 
+  defp void_text(:late), do: "it was more than 10 minutes after the numbers were calculated"
+  defp void_text(:added), do: "other values would have been added"
+  defp void_text(:removed), do: "more values would have been removed"
+
   attr :id, :string, required: true
   attr :title, :string, required: true
   attr :values, :list, required: true
@@ -336,7 +352,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   @impl true
   def handle_params(params, _uri, %{assigns: %{live_action: :new}} = socket) do
     filter = Map.take(params, ["types", "verdicts", "min_score"])
-    changeset = Blocklists.change(%Blocklist{}, filter)
+    changeset = Blocklists.change(socket.assigns.current_scope, %Blocklist{}, filter)
 
     {:noreply,
      socket
@@ -346,7 +362,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
 
   def handle_params(%{"id" => id}, _uri, %{assigns: %{live_action: :edit}} = socket) do
     socket = load(socket, id)
-    {:noreply, count_selected(socket, Blocklists.change(socket.assigns.blocklist))}
+    {:noreply, count_selected(socket, socket.assigns.form.source)}
   end
 
   def handle_params(%{"id" => id}, _uri, socket), do: {:noreply, load(socket, id)}
@@ -376,7 +392,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
       blocklist: blocklist,
       unserved: unserved,
       entries: Enum.take(entries, @max_entries),
-      form: blocklist |> Blocklists.change() |> to_form(),
+      form: socket.assigns.current_scope |> Blocklists.change(blocklist) |> to_form(),
       accept_form: to_form(%{"reason" => ""}, as: :accept),
       entry_form: empty_form(%{"text" => "", "kind" => "exclude"}, "entry")
     )
@@ -416,7 +432,8 @@ defmodule BusybodyWeb.BlocklistLive.Show do
 
   @impl true
   def handle_event("validate", %{"blocklist" => params}, socket) do
-    changeset = Blocklists.change(socket.assigns.blocklist, split_labels(params))
+    %{current_scope: scope, blocklist: blocklist} = socket.assigns
+    changeset = Blocklists.change(scope, blocklist, split_labels(params))
     socket = assign(socket, form: to_form(changeset, action: :validate))
     {:noreply, count_selected(socket, changeset)}
   end
@@ -446,7 +463,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
     message =
       case Blocklists.accept(scope, blocklist, preview.seen, reason) do
         :ok ->
-          {:info, "Accepted. The change is applied in a moment, unless it grew since."}
+          {:info, "Accepted. In a moment the change is applied, if it is still the one you saw."}
 
         {:error, :no_reason} ->
           {:error, "Not accepted: write a reason of at most 500 characters."}

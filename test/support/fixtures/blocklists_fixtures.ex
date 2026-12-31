@@ -4,7 +4,7 @@ defmodule Busybody.BlocklistsFixtures do
   import Ecto.Query
 
   alias Busybody.Blocklists
-  alias Busybody.Blocklists.{Blocklist, Versions}
+  alias Busybody.Blocklists.{Blocklist, Version, Versions}
   alias Busybody.Repo
 
   @doc "Returns the blocklist and its token."
@@ -23,6 +23,12 @@ defmodule Busybody.BlocklistsFixtures do
   @doc "Computes what is on the blocklist as of `now`, as a job does after a change."
   def compute(blocklist, now \\ DateTime.utc_now()),
     do: Versions.compute(where(Blocklist, id: ^blocklist.id), now)
+
+  @doc "Makes every stored change of the blocklists `minutes` old."
+  def changed_before(minutes) do
+    at = DateTime.add(DateTime.utc_now(), -minutes, :minute)
+    Repo.update_all(Version, set: [inserted_at: at])
+  end
 
   @doc "The rows that a client gets once the blocklist is computed as of `now`."
   def pulled(blocklist, now) do
