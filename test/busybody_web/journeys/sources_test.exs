@@ -42,6 +42,7 @@ defmodule BusybodyWeb.Journeys.SourcesTest do
       |> look_up("Downloaded from hxxp://154.23.110[.]237:30116/.i")
       |> click_link("Save this filter as blocklist…")
       |> fill_in("Name", with: "Proxy")
+      |> assert_has("#selected", text: "This filter selects", timeout: 10_000)
       |> click_button("Save")
       |> assert_has("h1", text: "Proxy")
 
