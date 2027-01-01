@@ -411,11 +411,18 @@ defmodule Busybody.Blocklists.Versions do
       )
     )
 
-    # PostgreSQL doesn't know how much was just stored. If it took it for a few rows, it would compare
-    # every row with every other.
+    without_nested_loops(fn ->
+      result = work.(next)
+      Repo.delete_all(next)
+      result
+    end)
+  end
+
+  # PostgreSQL doesn't know how much was just stored. If it took it for a few rows, it would compare
+  # every row with every other.
+  defp without_nested_loops(work) do
     Repo.query!("SET LOCAL enable_nestloop = off")
-    result = work.(next)
-    Repo.delete_all(next)
+    result = work.()
     Repo.query!("SET LOCAL enable_nestloop = on")
     result
   end
@@ -663,7 +670,7 @@ defmodule Busybody.Blocklists.Versions do
   end
 
   defp close(blocklist, rows, cause) do
-    removed = remove(blocklist, rows)
+    removed = without_nested_loops(fn -> remove(blocklist, rows) end)
     if removed > 0, do: save(blocklist, [cause], 0, removed, @nothing)
   end
 

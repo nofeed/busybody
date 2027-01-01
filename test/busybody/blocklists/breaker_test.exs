@@ -866,6 +866,15 @@ defmodule Busybody.Blocklists.BreakerTest do
       assert {size(context), held(context)} == {110, nil}
     end
 
+    test "to the own values is applied in time on a new list", context do
+      start_with(context, 1..1_000)
+      own = for n <- 1..300, do: %{type: :ipv4, value: address(n)}
+      exclude = fn -> Blocklists.put_entries(context.scope, context.blocklist, :exclude, own) end
+      {microseconds, :ok} = :timer.tc(exclude)
+      assert size(context) == 700
+      assert microseconds < 5_000_000
+    end
+
     test "to a large source, by restoring it, is applied in time", context do
       source_id = context.source.id
 
