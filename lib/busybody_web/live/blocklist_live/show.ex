@@ -159,6 +159,49 @@ defmodule BusybodyWeb.BlocklistLive.Show do
           </:col>
         </.table>
       </section>
+
+      <section :if={@changes != []} class="mt-10">
+        <h2 class="text-xl font-semibold">Changes</h2>
+        <p class="mt-1 mb-4 text-gray-600">The last 20, of at most 90 days.</p>
+        <ul id="changes" class="divide-y divide-gray-200 rounded-xl border border-gray-200 bg-white">
+          <li :for={change <- @changes} id={"change-#{change.number}"} class="px-6 py-3">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-6">
+              <p>
+                <.local_time id={"changed-#{change.number}"} at={change.inserted_at} format="ago" />: {change.added} added, {change.removed} removed, {count(
+                  change.size,
+                  "value"
+                )} after it
+              </p>
+              <button
+                type="button"
+                phx-click="open_change"
+                phx-value-number={change.number}
+                aria-expanded={to_string(@opened[:number] == change.number)}
+                class="cursor-pointer text-blue-700 hover:underline"
+              >
+                {if @opened[:number] == change.number, do: "Hide values", else: "Show values"}
+              </button>
+            </div>
+            <p class="text-sm text-gray-600">{Enum.map_join(change.causes, " · ", &cause_text/1)}</p>
+            <div :if={@opened[:number] == change.number} class="grid gap-x-6 sm:grid-cols-2">
+              <.some_values
+                id="change-added"
+                title="Added"
+                values={@opened.added}
+                all={change.added}
+                open
+              />
+              <.some_values
+                id="change-removed"
+                title="Removed"
+                values={@opened.removed}
+                all={change.removed}
+                open
+              />
+            </div>
+          </li>
+        </ul>
+      </section>
     </Layouts.app>
     """
   end
@@ -292,8 +335,8 @@ defmodule BusybodyWeb.BlocklistLive.Show do
         <ul :if={@preview.sources != []} id="held-sources" class="mt-3">
           <li :for={{name, count} <- @preview.sources}>{name}: {count} of the added values</li>
         </ul>
-        <.held_values id="held-added" title="Added" values={@preview.added} all={@preview.seen.added} />
-        <.held_values
+        <.some_values id="held-added" title="Added" values={@preview.added} all={@preview.seen.added} />
+        <.some_values
           id="held-removed"
           title="Removed"
           values={@preview.removed}
@@ -320,21 +363,32 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   defp void_text(:added), do: "other values would have been added"
   defp void_text(:removed), do: "more values would have been removed"
 
+  defp cause_text(:fetch), do: "A source was read"
+  defp cause_text(:rescoring), do: "Scores were calculated again"
+  defp cause_text(:withdrawal), do: "A source was withdrawn"
+  defp cause_text(:restoring), do: "A source was restored"
+  defp cause_text(:edit), do: "Somebody edited the list"
+  defp cause_text(:never_block), do: "“Never block” was changed"
+  defp cause_text(:false_positive), do: "A false positive was marked or taken back"
+  defp cause_text(:expiry), do: "Values expired"
+  defp cause_text(:acceptance), do: "An admin accepted a held change"
+
   attr :id, :string, required: true
   attr :title, :string, required: true
   attr :values, :list, required: true
   attr :all, :integer, required: true
+  attr :open, :boolean, default: false
 
-  defp held_values(assigns) do
+  defp some_values(assigns) do
     ~H"""
-    <details :if={@values != []} id={@id} class="mt-3">
+    <details :if={@values != []} id={@id} open={@open} class="mt-3">
       <summary class="cursor-pointer">
         {@title}: {if @all > length(@values),
           do: "the first #{length(@values)} of #{@all}",
           else: @all}
       </summary>
       <ul class="mt-2 max-h-64 overflow-y-auto">
-        <li :for={value <- @values}><.indicator_value of={value} /></li>
+        <li :for={value <- @values}><.indicator_value of={value} id_prefix={@id} /></li>
       </ul>
     </details>
     """
@@ -350,7 +404,16 @@ defmodule BusybodyWeb.BlocklistLive.Show do
 
   @impl true
   def mount(_params, _session, socket),
-    do: {:ok, assign(socket, token: nil, filter: nil, selected: 0, preview: nil, waiting: nil)}
+    do:
+      {:ok,
+       assign(socket,
+         token: nil,
+         filter: nil,
+         selected: 0,
+         preview: nil,
+         waiting: nil,
+         opened: nil
+       )}
 
   # A search links here with the types and verdicts it shows.
   @impl true
@@ -413,7 +476,9 @@ defmodule BusybodyWeb.BlocklistLive.Show do
     if connected?(socket) and blocklist.waiting != [],
       do: Process.send_after(self(), :refresh, @refresh_after)
 
-    socket |> assign(count: Blocklists.size(blocklist)) |> preview()
+    socket
+    |> assign(count: Blocklists.size(blocklist), changes: Blocklists.recent_changes(blocklist))
+    |> preview()
   end
 
   defp preview(%{assigns: %{blocklist: %{held: nil}}} = socket), do: assign(socket, preview: nil)
@@ -436,7 +501,7 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   def handle_async(:waiting, {:ok, waiting}, socket),
     do: {:noreply, assign(socket, waiting: waiting)}
 
-  # Only the size: a person may be typing.
+  # Not the forms: a person may be typing.
   @impl true
   def handle_info(:refresh, socket) do
     %{current_scope: scope, blocklist: blocklist} = socket.assigns
@@ -487,6 +552,17 @@ defmodule BusybodyWeb.BlocklistLive.Show do
 
     {kind, text} = message
     {:noreply, socket |> put_flash(kind, text) |> load(blocklist.id)}
+  end
+
+  def handle_event("open_change", %{"number" => number}, socket) do
+    %{changes: changes, opened: opened} = socket.assigns
+    change = Enum.find(changes, &(to_string(&1.number) == number))
+
+    opened =
+      if change != nil and opened[:number] != change.number,
+        do: change |> Blocklists.changed_values() |> Map.put(:number, change.number)
+
+    {:noreply, assign(socket, opened: opened)}
   end
 
   def handle_event("delete", _params, socket) do

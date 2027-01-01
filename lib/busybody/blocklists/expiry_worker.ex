@@ -1,5 +1,5 @@
 defmodule Busybody.Blocklists.ExpiryWorker do
-  @moduledoc "Computes the blocklists that hold expired values, and deletes rows that left long ago."
+  @moduledoc "Computes the blocklists that hold expired values."
 
   use Oban.Worker, queue: :default, max_attempts: 1
 
@@ -9,9 +9,7 @@ defmodule Busybody.Blocklists.ExpiryWorker do
   @impl true
   def perform(_job) do
     PrivateTask.run_job(__MODULE__, fn ->
-      now = DateTime.utc_now()
-      Versions.prune(now)
-      Versions.enqueue_expired(now)
+      Versions.enqueue_expired(DateTime.utc_now())
     end)
   end
 end

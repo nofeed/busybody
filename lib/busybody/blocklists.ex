@@ -131,6 +131,9 @@ defmodule Busybody.Blocklists do
   @doc "What accepting the held change of the blocklist would do, see `accept/4`."
   defdelegate preview(blocklist, now), to: Versions
 
+  defdelegate recent_changes(blocklist), to: Versions, as: :recent
+  defdelegate changed_values(change), to: Versions, as: :values
+
   @doc "What waits on the blocklist from before an edit, see `update/4`."
   defdelegate waiting(blocklist, now), to: Versions
 

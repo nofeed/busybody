@@ -213,10 +213,35 @@ defmodule Busybody.Blocklists.VersionsTest do
       assert Repo.aggregate(first, :count) == 2
 
       now = DateTime.utc_now()
-      assert Versions.prune(DateTime.add(now, 9, :minute)) == 0
-      assert Versions.prune(DateTime.add(now, 11, :minute)) == 1
+      assert Versions.prune(DateTime.add(now, 89, :day)) == 0
+      assert Versions.prune(DateTime.add(now, 91, :day)) == 1
       assert values(context) == ["9.9.9.9"]
     end
+
+    test "is listed with what it added and removed, until 90 days later", context do
+      ingest(context.source, ["8.8.8.8", "9.9.9.9"])
+      compute_all(:fetch, @now)
+      Intel.mark_false_positive(context.scope, observable("8.8.8.8"))
+      put(context, :include, ["1.1.1.1"])
+      compute_all(:edit, @now)
+
+      changes = Blocklists.recent_changes(context.blocklist)
+
+      assert for(c <- changes, do: {c.causes, c.size, texts(Blocklists.changed_values(c))}) == [
+               {[:edit], 2, %{added: ["1.1.1.1"], removed: []}},
+               {[:false_positive], 1, %{added: [], removed: ["8.8.8.8"]}},
+               {[:fetch], 2, %{added: ["8.8.8.8", "9.9.9.9"], removed: []}}
+             ]
+
+      changed_before(91 * 24 * 60)
+      assert Blocklists.recent_changes(context.blocklist) == []
+      assert :ok = perform_job(Blocklists.PruneWorker, %{})
+      assert [%{number: 3}] = Repo.all(Version)
+      assert context.blocklist |> Repo.reload!() |> Blocklists.size() == 2
+    end
+
+    defp texts(values),
+      do: Map.new(values, fn {key, values} -> {key, Enum.map(values, & &1.value)} end)
   end
 
   describe "a pull" do

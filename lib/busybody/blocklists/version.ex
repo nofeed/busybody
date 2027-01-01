@@ -5,6 +5,8 @@ defmodule Busybody.Blocklists.Version do
 
   alias Busybody.Blocklists.{Blocklist, Cause}
 
+  @type t :: %__MODULE__{}
+
   schema "blocklist_versions" do
     field :number, :integer
     field :causes, {:array, Ecto.Enum}, values: Cause.all()

@@ -32,8 +32,9 @@ defmodule Busybody.Blocklists.Versions do
   alias Busybody.Sources.{FetchRun, Source}
 
   @timeout :timer.minutes(5)
-  # For clients that still read the version before.
-  @kept_minutes 10
+  @pull_minutes 10
+  @kept_days 90
+  @recent 20
   @page_size 5_000
   @few_values 100
   @shown 100
@@ -276,8 +277,8 @@ defmodule Busybody.Blocklists.Versions do
 
     # After the query, which may have waited for a connection.
     cond do
-      DateTime.diff(DateTime.utc_now(), read_at, :minute) >= @kept_minutes ->
-        raise "a blocklist was read for more than #{@kept_minutes} minutes"
+      DateTime.diff(DateTime.utc_now(), read_at, :minute) >= @pull_minutes ->
+        raise "a blocklist was read for more than #{@pull_minutes} minutes"
 
       length(rows) < @page_size and not Repo.exists?(where(Blocklist, id: ^id)) ->
         raise "a blocklist was deleted while it was read"
@@ -294,21 +295,58 @@ defmodule Busybody.Blocklists.Versions do
       where: fragment("(?, ?) > (?, ?)", r.type, r.value, ^Atom.to_string(type), ^value)
   end
 
-  @doc "Deletes the rows that left a blocklist more than #{@kept_minutes} minutes ago."
+  @doc "The last #{@recent} changes of the blocklist in #{@kept_days} days, newest first."
+  @spec recent(Blocklist.t()) :: [Version.t()]
+  def recent(%Blocklist{id: id}) do
+    Repo.all(
+      from v in Version,
+        where: v.blocklist_id == ^id and v.inserted_at >= ^kept_since(DateTime.utc_now()),
+        order_by: [desc: v.number],
+        limit: @recent
+    )
+  end
+
+  @doc "The first #{@shown} values that a change added, and that it removed."
+  @spec values(Version.t()) :: %{
+          added: [Busybody.Blocklists.value()],
+          removed: [Busybody.Blocklists.value()]
+        }
+  def values(%Version{blocklist_id: id, number: number}) do
+    rows = where(Row, blocklist_id: ^id)
+    %{added: shown(where(rows, added: ^number)), removed: shown(where(rows, removed: ^number))}
+  end
+
+  @doc """
+  Deletes the changes older than #{@kept_days} days, and the rows that left with them. The last change
+  of a blocklist stays: it has the size of the list.
+  """
   @spec prune(DateTime.t()) :: non_neg_integer()
   def prune(now) do
-    until = DateTime.add(now, -@kept_minutes, :minute)
+    old = where(Version, [v], v.inserted_at < ^kept_since(now))
 
-    {count, _} =
-      Repo.delete_all(
-        from r in Row,
-          join: v in Version,
-          on: v.blocklist_id == r.blocklist_id and v.number == r.removed,
-          where: v.inserted_at < ^until
-      )
+    {:ok, count} =
+      transact(fn ->
+        {count, _} =
+          Repo.delete_all(
+            from r in Row,
+              join: v in ^old,
+              on: v.blocklist_id == r.blocklist_id and v.number == r.removed
+          )
+
+        Repo.delete_all(
+          from v in old,
+            join: b in Blocklist,
+            on: b.id == v.blocklist_id,
+            where: v.number < b.version
+        )
+
+        {:ok, count}
+      end)
 
     count
   end
+
+  defp kept_since(now), do: DateTime.add(now, -@kept_days, :day)
 
   # In the order of their ids, so that two transactions never wait for each other.
   defp each_locked(blocklists, work) do
