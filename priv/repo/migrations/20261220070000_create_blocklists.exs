@@ -56,6 +56,9 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
       add :max_growth, :integer, null: false
       add :max_shrinking, :integer, null: false
       add :max_added, :integer, null: false
+      add :day_growth, :integer
+      add :day_shrinking, :integer
+      add :day_added, :integer
       add :waiting, {:array, :text}, null: false
       add :confirmed, :map
       add :held, :map

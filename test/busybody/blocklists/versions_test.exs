@@ -240,6 +240,24 @@ defmodule Busybody.Blocklists.VersionsTest do
       assert context.blocklist |> Repo.reload!() |> Blocklists.size() == 2
     end
 
+    test "has only the values of its own list", context do
+      {other, _token} = blocklist_fixture(context.scope)
+      put(context, :include, ["1.1.1.1"])
+      put(%{context | blocklist: other}, :include, ["9.9.9.9"])
+      compute_all(:edit, @now)
+      put(context, :exclude, ["1.1.1.1"])
+      put(%{context | blocklist: other}, :exclude, ["9.9.9.9"])
+
+      changes = Enum.flat_map([context.blocklist, other], &Blocklists.recent_changes/1)
+
+      assert for(c <- changes, do: {c.number, texts(Blocklists.changed_values(c))}) == [
+               {2, %{added: [], removed: ["1.1.1.1"]}},
+               {1, %{added: ["1.1.1.1"], removed: []}},
+               {2, %{added: [], removed: ["9.9.9.9"]}},
+               {1, %{added: ["9.9.9.9"], removed: []}}
+             ]
+    end
+
     defp texts(values),
       do: Map.new(values, fn {key, values} -> {key, Enum.map(values, & &1.value)} end)
   end

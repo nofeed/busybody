@@ -271,14 +271,24 @@ defmodule BusybodyWeb.BlocklistLive.Show do
         />
         <h2 class="mt-8 text-lg font-semibold">Sudden changes</h2>
         <p class="mt-1 mb-4 text-gray-600">
-          When the sources change the list by more than this in an hour, firewalls keep getting the
-          list as it was, until an admin accepts the change. Only an admin can set these limits.
+          When the sources change the list by more than this, firewalls keep getting the list as it
+          was, until an admin accepts the change. Only an admin can set these limits.
         </p>
         <fieldset disabled={!Scope.admin?(@current_scope)} class="grid gap-x-6 sm:grid-cols-3">
+          <legend class="mb-2 text-sm font-semibold text-gray-600">In an hour</legend>
           <.input field={@form[:max_growth]} type="number" min="1" max="1000" label="Growth, in %" />
           <.input field={@form[:max_shrinking]} type="number" min="1" max="100" label="Loss, in %" />
           <.input field={@form[:max_added]} type="number" min="1" label="New values" />
         </fieldset>
+        <fieldset disabled={!Scope.admin?(@current_scope)} class="mt-3 grid gap-x-6 sm:grid-cols-3">
+          <legend class="mb-2 text-sm font-semibold text-gray-600">In 24 hours</legend>
+          <.input field={@form[:day_growth]} type="number" min="1" max="2000" label="Growth, in %" />
+          <.input field={@form[:day_shrinking]} type="number" min="1" max="100" label="Loss, in %" />
+          <.input field={@form[:day_added]} type="number" min="1" label="New values" />
+        </fieldset>
+        <p class="text-gray-600">
+          Empty means twice the growth and new values of an hour, and the same loss.
+        </p>
         <p id="selected" class="mt-6">
           <span :if={@selected == nil}>Counting what this filter selects…</span>
           <span :if={@selected}>

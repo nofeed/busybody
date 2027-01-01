@@ -373,6 +373,9 @@ defmodule Busybody.Blocklists.Versions do
         Audit.log!(:busybody, "blocklist.accept_void", blocklist.slug, details)
       end
 
+      accepted? = verdict == :confirmed and blocklist.confirmed.digest != nil
+      if accepted? or Repo.exists?(rows.withdrawn), do: restart_count(blocklist)
+
       case verdict do
         :held -> hold(blocklist, change, why, rows, next)
         :usual -> replace_all(blocklist, next, change)
@@ -385,7 +388,7 @@ defmodule Busybody.Blocklists.Versions do
 
   defp judge(blocklist, next, source) do
     {change, rows} = changes(blocklist, next, source)
-    verdict = Breaker.judge(blocklist, change, last_hour(blocklist), DateTime.utc_now())
+    verdict = Breaker.judge(blocklist, change, past(blocklist), DateTime.utc_now())
     {verdict, Map.drop(change, [:on_purpose, :digest]), rows}
   end
 
@@ -508,20 +511,28 @@ defmodule Busybody.Blocklists.Versions do
     )
   end
 
-  defp last_hour(blocklist) do
-    since = DateTime.add(DateTime.utc_now(), -1, :hour)
+  defp past(blocklist) do
+    now = DateTime.utc_now()
+    counted = &counted_since(blocklist, DateTime.add(now, -&1, :hour))
+    %{size: size(blocklist), hour: counted.(1), day: counted.(24)}
+  end
 
-    counted =
-      Repo.one!(
-        from v in Version,
-          where: v.blocklist_id == ^blocklist.id and v.inserted_at > ^since,
-          select: %{
-            added: type(coalesce(sum(v.counted_added), 0), :integer),
-            removed: type(coalesce(sum(v.counted_removed), 0), :integer)
-          }
-      )
+  defp counted_since(blocklist, since) do
+    Repo.one!(
+      from v in Version,
+        where: v.blocklist_id == ^blocklist.id and v.inserted_at > ^since,
+        select: %{
+          added: type(coalesce(sum(v.counted_added), 0), :integer),
+          removed: type(coalesce(sum(v.counted_removed), 0), :integer)
+        }
+    )
+  end
 
-    Map.put(counted, :size, size(blocklist))
+  # Otherwise what an admin has just accepted or taken back would hold every later change of the day.
+  defp restart_count(blocklist) do
+    Repo.update_all(where(Version, blocklist_id: ^blocklist.id),
+      set: [counted_added: 0, counted_removed: 0]
+    )
   end
 
   defp hold(%Blocklist{held: before} = blocklist, change, why, rows, next) do
@@ -635,7 +646,7 @@ defmodule Busybody.Blocklists.Versions do
   end
 
   defp filling_until(nil, 0, _now), do: nil
-  defp filling_until(nil, _size, now), do: DateTime.add(now, 1, :hour)
+  defp filling_until(nil, _size, now), do: DateTime.add(now, 1, :day)
   defp filling_until(until, 0, now), do: Enum.min([until, now], DateTime)
   defp filling_until(until, _size, _now), do: until
 

@@ -10,7 +10,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
   import Phoenix.LiveViewTest
 
   alias Busybody.{Allowlist, Blocklists, Extractor, Intel}
-  alias Busybody.Blocklists.Versions
+  alias Busybody.Blocklists.{Blocklist, Versions}
 
   test "every page needs a signed-in user", %{conn: conn} do
     {blocklist, _token} = blocklist_fixture(user_scope_fixture())
@@ -440,6 +440,21 @@ defmodule BusybodyWeb.BlocklistLiveTest do
 
       save(view, %{name: "Renamed"})
       assert %{name: "Renamed", max_added: 10_000} = Blocklists.get!(scope, blocklist.id)
+    end
+
+    test "sets the limits for a day, which follow those for an hour when empty", context do
+      %{conn: conn, scope: scope} = context
+      {blocklist, _token} = blocklist_fixture(scope)
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}/edit")
+      save(view, %{day_growth: 80, day_added: 500})
+      saved = Blocklists.get!(scope, blocklist.id)
+      assert Blocklist.day_limits(saved) == %{growth: 80, shrinking: 50, added: 500}
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}/edit")
+      save(view, %{day_growth: "", day_added: "", max_growth: 30})
+      saved = Blocklists.get!(scope, blocklist.id)
+      assert Blocklist.day_limits(saved) == %{growth: 60, shrinking: 50, added: 20_000}
     end
 
     test "lets only an admin accept a held change", %{scope: scope} do
