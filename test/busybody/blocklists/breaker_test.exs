@@ -591,6 +591,30 @@ defmodule Busybody.Blocklists.BreakerTest do
       assert microseconds < 5_000_000
     end
 
+    test "to the own values is not compiled by PostgreSQL first", context do
+      start_with(context, 1..30)
+      jit = fn -> Repo.query!("SHOW jit").rows end
+      before = jit.()
+      parent = self()
+      handler = {__MODULE__, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:busybody, :repo, :query],
+        fn _event, _measurements, %{query: query}, _config ->
+          if query =~ ~s(UPDATE "blocklist_rows"), do: send(parent, {:jit, jit.()})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      own = [%{type: :ipv4, value: address(1)}]
+      :ok = Blocklists.put_entries(context.scope, context.blocklist, :exclude, own)
+      assert_received {:jit, [["off"]]}
+      assert jit.() == before
+    end
+
     test "to a large source, by restoring it, is applied in time", context do
       source_id = context.source.id
 
