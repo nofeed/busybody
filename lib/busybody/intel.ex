@@ -5,8 +5,20 @@ defmodule Busybody.Intel do
 
   alias Busybody.Accounts.Scope
   alias Busybody.Audit
-  alias Busybody.Blocklists.Versions
-  alias Busybody.Intel.{FalsePositive, Inet, Normalise, Observable, Score, SourceReport, TLP}
+  alias Busybody.Blocklists.{Cause, Versions}
+
+  alias Busybody.Intel.{
+    FalsePositive,
+    Inet,
+    Normalise,
+    Observable,
+    RescoreSourceWorker,
+    RescoreWorker,
+    Score,
+    SourceReport,
+    TLP
+  }
+
   alias Busybody.{Repo, Stix, Storable}
   alias Busybody.Sources.{Source, SourceObject}
 
@@ -391,9 +403,32 @@ defmodule Busybody.Intel do
       from r in SourceReport, where: r.source_id == ^source_id, select: %{id: r.observable_id}
 
     rescore(observables, 0, now)
+    Versions.compute_source({source_cause(source_id), source_id}, now)
+  end
+
+  defp source_cause(source_id) do
     withdrawn = from s in Source, where: s.id == ^source_id and not is_nil(s.withdrawn_at)
-    cause = if Repo.exists?(withdrawn), do: :withdrawal, else: :restoring
-    Versions.compute_source({cause, source_id}, now)
+    if Repo.exists?(withdrawn), do: :withdrawal, else: :restoring
+  end
+
+  @doc """
+  Why scores may have changed that no blocklist was computed with. A job that failed for good may have
+  changed some too, and counts until Oban deletes it, a day later.
+  """
+  @spec rescoring() :: [Cause.t()]
+  def rescoring do
+    jobs =
+      from j in Oban.Job,
+        where: j.worker in ^Enum.map([RescoreWorker, RescoreSourceWorker], &inspect/1),
+        where: j.state not in ["completed", "cancelled"],
+        select: j.args
+
+    for args <- Repo.all(jobs), uniq: true do
+      case args do
+        %{"source_id" => source_id} -> source_cause(source_id)
+        %{} -> :rescoring
+      end
+    end
   end
 
   defp rescore(observables, last_id, now) do

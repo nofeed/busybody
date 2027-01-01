@@ -11,7 +11,7 @@ defmodule Busybody.Blocklists.BreakerTest do
   alias Busybody.Audit.Event
   alias Busybody.{Blocklists, Intel, Sources}
   alias Busybody.Blocklists.{Blocklist, Row, Version, Versions}
-  alias Busybody.Intel.{Observable, SourceReport}
+  alias Busybody.Intel.{Observable, RescoreSourceWorker, RescoreWorker, SourceReport}
   alias Busybody.Sources.FetchRun
 
   @now ~U[2026-12-20 12:00:00.000000Z]
@@ -364,7 +364,48 @@ defmodule Busybody.Blocklists.BreakerTest do
       save(context, %{})
       compute(context.blocklist, @now)
       assert size(context) == 100
-      assert %{added: 100} = held(context)
+      assert %{added: 100, causes: [:fetch | _]} = held(context)
+
+      assert Repo.all(
+               from e in Event, where: e.action == "blocklist.hold", select: e.details["causes"]
+             ) == [["fetch"]]
+    end
+
+    # As a rescoring that has stored its first values, and still runs.
+    defp rescored(context, numbers, job, state) do
+      Repo.insert!(Ecto.Changeset.change(job, state: state, attempt: 1, attempted_at: @now))
+      report(context.source, numbers)
+    end
+
+    test "does not let in what the nightly rescoring has changed so far, or before it failed",
+         context do
+      for {state, numbers} <- [{"executing", 101..160}, {"discarded", 161..200}] do
+        Repo.delete_all(Oban.Job)
+        rescored(context, numbers, RescoreWorker.new(%{}), state)
+        save(context, %{})
+        compute(context.blocklist, @now)
+      end
+
+      assert size(context) == 100
+      assert %{added: 100, causes: [:rescoring | _]} = held(context)
+    end
+
+    test "does not let in what a restoring job has changed so far, which its end does", context do
+      job = RescoreSourceWorker.new(%{source_id: context.source.id})
+      rescored(context, 101..200, job, "executing")
+      save(context, %{})
+      compute(context.blocklist, @now)
+      assert size(context) == 100
+      assert %{added: 100, causes: [:restoring | _]} = held(context)
+
+      Intel.rescore_source(context.source.id, @now)
+      assert {size(context), held(context)} == {200, nil}
+    end
+
+    test "needs no computation once the rescoring has ended", context do
+      rescored(context, [], RescoreWorker.new(%{}), "completed")
+      assert Blocklists.waiting(Repo.reload!(context.blocklist), @now) == nil
+      assert Intel.rescoring() == []
     end
 
     test "counts a small change that waits as one of the last hour", context do
@@ -442,6 +483,19 @@ defmodule Busybody.Blocklists.BreakerTest do
       compute(context.blocklist, @now)
       assert size(context) == 9_999
       assert %{added: 2} = held(context)
+    end
+
+    test "is held when it loses more than half in its first hour", context do
+      report(context.source, 1..400)
+      compute(context.blocklist, @now)
+      lose(context.source, 1..200)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {200, nil}
+
+      lose(context.source, 201..399)
+      compute(context.blocklist, @now)
+      assert size(context) == 200
+      assert %{size: 1, removed: 199} = held(context)
     end
   end
 
