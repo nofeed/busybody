@@ -91,7 +91,7 @@ defmodule Busybody.Blocklists.Breaker do
          removed * 100 > limits.shrinking * had)
   end
 
-  # People may have taken off some of what was added since.
+  # A value that was added, left and was put back by hand counts once for each.
   defp before(size, counted), do: max(size - counted.added + counted.removed, 0)
 
   defp filling?(%Blocklist{filling_until: until}, now),

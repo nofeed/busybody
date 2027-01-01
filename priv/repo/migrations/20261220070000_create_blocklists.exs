@@ -95,7 +95,7 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
       add :added, :integer, null: false
       add :removed, :integer, null: false
       add :counted_added, :integer, null: false
-      add :counted_removed, :integer, null: false
+      add :counted_removed, :float, null: false
       add :inserted_at, :utc_datetime_usec, null: false
     end
 

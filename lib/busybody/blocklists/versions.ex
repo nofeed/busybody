@@ -512,18 +512,21 @@ defmodule Busybody.Blocklists.Versions do
   end
 
   defp past(blocklist) do
-    now = DateTime.utc_now()
-    counted = &counted_since(blocklist, DateTime.add(now, -&1, :hour))
+    counted = &counted(since(blocklist, &1))
     %{size: size(blocklist), hour: counted.(1), day: counted.(24)}
   end
 
-  defp counted_since(blocklist, since) do
+  defp since(blocklist, hours) do
+    since = DateTime.add(DateTime.utc_now(), -hours, :hour)
+    from v in Version, where: v.blocklist_id == ^blocklist.id and v.inserted_at > ^since
+  end
+
+  defp counted(versions) do
     Repo.one!(
-      from v in Version,
-        where: v.blocklist_id == ^blocklist.id and v.inserted_at > ^since,
+      from v in versions,
         select: %{
           added: type(coalesce(sum(v.counted_added), 0), :integer),
-          removed: type(coalesce(sum(v.counted_removed), 0), :integer)
+          removed: type(coalesce(sum(v.counted_removed), 0), :float)
         }
     )
   end
@@ -533,6 +536,51 @@ defmodule Busybody.Blocklists.Versions do
     Repo.update_all(where(Version, blocklist_id: ^blocklist.id),
       set: [counted_added: 0, counted_removed: 0]
     )
+  end
+
+  # After version `number`, which a person made. What it took off was not added any more, and what it
+  # brought back was not removed. Otherwise the next small change would be held, or a large one not.
+  defp recount(blocklist, number) do
+    day = where(since(blocklist, 24), [v], v.number < ^number)
+    rows = where(Row, blocklist_id: ^blocklist.id)
+    gone = where(rows, removed: ^number)
+
+    if first = Repo.one(select(day, [v], min(v.number))) do
+      last_removed =
+        from r in rows,
+          join: n in ^where(rows, added: ^number),
+          on: n.type == r.type and n.value == r.value,
+          where: r.removed < ^number,
+          distinct: [r.type, r.value],
+          order_by: [desc: r.removed],
+          select: %{number: r.removed}
+
+      undo(day, :counted_added, select(gone, [r], %{number: r.added}))
+      undo(day, :counted_removed, last_removed)
+
+      # Nobody can say which of the values that left before would be among those that stay now. So
+      # they count in the same share as the values that were there with them.
+      left = count(where(rows, [r], r.added < ^first and is_nil(r.removed)))
+      taken = count(where(gone, [r], r.added < ^first))
+
+      if taken > 0 do
+        share = left / (left + taken)
+
+        day
+        |> update([v], set: [counted_removed: v.counted_removed * ^share])
+        |> Repo.update_all([])
+      end
+    end
+  end
+
+  defp undo(versions, field, undone) do
+    counts =
+      from u in subquery(undone), group_by: u.number, select: %{number: u.number, n: count()}
+
+    versions
+    |> join(:inner, [v], u in subquery(counts), on: u.number == v.number)
+    |> update([v, u], set: [{^field, fragment("greatest(? - ?, 0)", field(v, ^field), u.n)}])
+    |> Repo.update_all([])
   end
 
   defp hold(%Blocklist{held: before} = blocklist, change, why, rows, next) do
@@ -633,9 +681,11 @@ defmodule Busybody.Blocklists.Versions do
       added: added,
       removed: removed,
       counted_added: counted.added,
-      counted_removed: counted.removed,
+      counted_removed: counted.removed / 1,
       inserted_at: now
     })
+
+    if counted == @nothing, do: recount(blocklist, number)
 
     change(blocklist,
       version: number,
