@@ -727,6 +727,17 @@ defmodule BusybodyWeb.SearchLiveTest do
       refute has_element?(view, "#parts")
     end
 
+    test "counts as known only what was pasted, not what is related to it", %{conn: conn} do
+      network = %{type: :ipv4_cidr, value: "45.9.8.0/24", raw: %{}}
+      Intel.ingest(source_fixture(%{name: "Nets"}), [network], DateTime.utc_now())
+      {:ok, view, _html} = live(conn, ~p"/")
+      search(view, "evil.com 8.8.8.0/24 45.9.8.7\n#{hosts(1..9_998)}")
+
+      assert has_element?(view, "#known-rows tr", "inside 8[.]8[.]8[.]0/24")
+      assert has_element?(view, "#known-rows tr", "contains 45[.]9[.]8[.]7")
+      assert checked(view) == "Checked so far: 10,000 of 10,001. Known among them: 1."
+    end
+
     test "puts a value in the part of its first mention, and judges it by its clearest",
          context do
       {:ok, view, _html} = live(context.conn, ~p"/")
@@ -783,7 +794,7 @@ defmodule BusybodyWeb.SearchLiveTest do
       assert has_element?(
                view,
                "#search-summary",
-               "Values 10,001 to 10,001 could not be looked up."
+               "Value 10,001 could not be looked up."
              )
 
       assert checked(view) == "Checked so far: 10,000 of 10,001. Known among them: 1."
@@ -806,7 +817,7 @@ defmodule BusybodyWeb.SearchLiveTest do
       go(view, 2)
       render_click(view, "part", %{"part" => "2"})
       render_async(view, 10_000)
-      assert has_element?(view, "#search-summary", "These are values 10,001 to 10,001.")
+      assert has_element?(view, "#search-summary", "This is value 10,001.")
     end
 
     test "says when reading takes too long or fails", %{conn: conn} do

@@ -574,7 +574,9 @@ defmodule BusybodyWeb.SearchLive do
 
   defp fail(%{assigns: %{part: part, total: total}} = socket, reason) do
     socket
-    |> clear("#{holds(total)} Values #{values_of(part, total)} could not be looked up.")
+    |> clear(
+      "#{holds(total)} #{part |> values_of(total) |> String.capitalize()} could not be looked up."
+    )
     |> assign(steps: [{"Try this part again", part}])
     |> put_flash(:error, failure(reason))
   end
@@ -809,7 +811,7 @@ defmodule BusybodyWeb.SearchLive do
         left -> " #{number(left)} are not checked yet."
       end
 
-    "#{holds(total)} These are values #{values_of(part, total)}.#{unchecked}"
+    "#{holds(total)} #{part |> values_of(total) |> these()}.#{unchecked}"
   end
 
   defp checked_so_far(tallies, total) do
@@ -819,8 +821,15 @@ defmodule BusybodyWeb.SearchLive do
 
   defp holds(total), do: "This text holds #{number(total)} values."
 
-  defp values_of(part, total),
-    do: "#{number((part - 1) * @part_size + 1)} to #{number(min(part * @part_size, total))}"
+  defp these("values " <> _range = values), do: "These are #{values}"
+  defp these(value), do: "This is #{value}"
+
+  defp values_of(part, total) do
+    case {(part - 1) * @part_size + 1, min(part * @part_size, total)} do
+      {only, only} -> "value #{number(only)}"
+      {first, last} -> "values #{number(first)} to #{number(last)}"
+    end
+  end
 
   defp sum(tallies, key), do: tallies |> Map.values() |> Enum.sum_by(& &1[key])
 
