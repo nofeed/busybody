@@ -154,6 +154,64 @@ defmodule Busybody.BlocklistsTest do
       assert Blocklists.count(default, @now) == 1
     end
 
+    defp from_providers(value, providers, attrs \\ %{}) do
+      for provider <- providers,
+          do: ingest(value, attrs, source_fixture(%{confidence: 90, provider: provider}))
+    end
+
+    test "counts each provider once, and a source without one as its own", %{scope: scope} do
+      from_providers("8.8.8.1", ["abuse.ch"])
+      from_providers("8.8.8.2", ["abuse.ch", "abuse.ch"])
+      from_providers("8.8.8.3", ["abuse.ch", "Spamhaus"])
+      from_providers("8.8.8.4", ["abuse.ch", nil])
+      from_providers("8.8.8.5", [nil, nil, nil])
+
+      listed =
+        for min <- 1..4 do
+          {blocklist, _token} = blocklist_fixture(scope, %{min_providers: min})
+          blocklist |> values() |> Enum.map(&String.last/1) |> Enum.sort() |> Enum.join()
+        end
+
+      assert listed == ["12345", "345", "5", ""]
+    end
+
+    test "counts only providers whose report is live, and not withdrawn", %{scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope, %{min_providers: 2})
+      from_providers("8.8.8.8", ["Spamhaus"])
+      from_providers("8.8.8.8", ["abuse.ch"], %{expires_at: DateTime.add(@now, 1, :hour)})
+      assert values(blocklist) == ["8.8.8.8"]
+      assert Blocklists.count(blocklist, DateTime.add(@now, 1, :hour)) == 0
+
+      withdrawn = source_fixture(%{enabled: true, confidence: 90})
+      ingest("9.9.9.9", %{}, withdrawn)
+      from_providers("9.9.9.9", ["Spamhaus"])
+      assert "9.9.9.9" in values(blocklist)
+      :ok = Sources.withdraw(scope, withdrawn.id, "Poisoned", @now)
+      refute "9.9.9.9" in values(blocklist)
+    end
+
+    test "counts the providers of a file's other hashes", %{scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope, %{types: [:sha256], min_providers: 2})
+      [md5, sha256] = for length <- [32, 64], do: String.duplicate("a", length)
+      entry = fn type, value -> %{type: type, value: value, raw: %{}, sample: sha256} end
+      first = source_fixture(%{confidence: 90})
+      Intel.ingest(first, [entry.(:md5, md5), entry.(:sha256, sha256)], @now)
+      assert values(blocklist) == []
+
+      ingest(md5)
+      assert values(blocklist) == [sha256]
+    end
+
+    test "leaves own values on, however few providers report them", %{scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope, %{min_providers: 2})
+      ingest("8.8.8.8")
+      ingest("9.9.9.9")
+      :ok = put(scope, blocklist, :include, "9.9.9.9")
+      assert values(blocklist) == ["9.9.9.9"]
+      assert Blocklists.count_by_providers(blocklist, @now) == {2, 1}
+      assert Blocklists.count_kept_off(blocklist, @now) == 1
+    end
+
     test "selects by label, in any case, from reports that still count", %{scope: scope} do
       {blocklist, _} = blocklist_fixture(scope, %{labels: ["asyncrat"]})
       ingest("8.8.8.8", %{labels: ["AsyncRAT", "c2"]})

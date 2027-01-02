@@ -332,6 +332,16 @@ defmodule Busybody.Blocklists do
   def count(%Blocklist{} = blocklist, now),
     do: %{blocklist | id: blocklist.id || 0} |> Contents.query(now) |> Repo.aggregate(:count)
 
+  @doc "How many values would be on the blocklist if it asked for 1 provider, and for 2."
+  @spec count_by_providers(Blocklist.t(), DateTime.t()) :: {non_neg_integer(), non_neg_integer()}
+  def count_by_providers(%Blocklist{} = blocklist, now),
+    do: {count(%{blocklist | min_providers: 1}, now), count(%{blocklist | min_providers: 2}, now)}
+
+  @doc "How many values are only kept off because too few providers report them."
+  @spec count_kept_off(Blocklist.t(), DateTime.t()) :: non_neg_integer()
+  def count_kept_off(%Blocklist{} = blocklist, now),
+    do: count(%{blocklist | min_providers: 1}, now) - count(blocklist, now)
+
   @spec size(Blocklist.t()) :: non_neg_integer()
   defdelegate size(blocklist), to: Versions
 

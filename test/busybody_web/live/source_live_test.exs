@@ -345,10 +345,21 @@ defmodule BusybodyWeb.SourceLiveTest do
       :ok = Blocklists.put_entries(scope, blocklist, :include, own)
       compute(blocklist)
 
+      for source <- [other, source_fixture(%{confidence: 90})] do
+        entry = %{type: :domain, value: "evil.zz", raw: %{}}
+        Intel.ingest(source, [entry], DateTime.utc_now())
+      end
+
+      {strict, _token} =
+        blocklist_fixture(scope, %{name: "Strict", types: [:ipv4, :domain], min_providers: 2})
+
+      compute(strict)
+
       session =
         conn
         |> visit(~p"/sources")
         |> click_button("#withdraw-#{source.id}", "Withdraw…")
+        |> assert_has("#withdraw-effects li", "Strict: at least 1 of 2 values leave.")
         |> assert_has("#withdraw-effects li", "Edge: at least 2 of 4 values leave.")
         |> refute_has("#withdraw-effects li", "empty")
         |> fill_in("Why? This goes in the audit log.", with: "Wrong")
@@ -358,6 +369,7 @@ defmodule BusybodyWeb.SourceLiveTest do
 
       session
       |> click_button("#restore-#{source.id}", "Restore…")
+      |> assert_has("#restore-effects li", "Strict: about 1 come back. It has 1 now.")
       |> assert_has("#restore-effects li", "Edge: about 2 come back. It has 2 now.")
       |> click_button("#cancel-restore", "Cancel")
       |> refute_has("#restore")

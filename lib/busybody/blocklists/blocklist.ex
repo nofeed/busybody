@@ -30,6 +30,7 @@ defmodule Busybody.Blocklists.Blocklist do
       default: [:malicious]
 
     field :min_score, :integer, default: 70
+    field :min_providers, :integer, default: 1
     field :labels, {:array, :string}, default: []
     field :max_tlp, Ecto.Enum, values: TLP.levels(), default: :green
     field :token_hash, :binary, redact: true
@@ -72,15 +73,17 @@ defmodule Busybody.Blocklists.Blocklist do
       :types,
       :verdicts,
       :min_score,
+      :min_providers,
       :labels,
       :max_tlp
     ])
     |> update_change(:labels, fn labels -> labels |> Enum.map(&String.trim/1) |> Enum.uniq() end)
-    |> validate_required([:name, :slug, :min_score, :max_tlp])
+    |> validate_required([:name, :slug, :min_score, :min_providers, :max_tlp])
     |> validate_length(:name, max: 100)
     |> validate_format(:slug, @slug_format, message: "use lower-case letters, digits and dashes")
     |> validate_filter()
     |> validate_number(:min_score, greater_than_or_equal_to: 0, less_than_or_equal_to: 100)
+    |> validate_number(:min_providers, greater_than: 0, less_than_or_equal_to: 10)
     |> Storable.validate([:name, :labels])
     |> unique_constraint(:slug)
   end

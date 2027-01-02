@@ -78,7 +78,8 @@ defmodule BusybodyWeb.SourceLive.Index do
         <p class="mt-1 text-gray-700">
           The source is turned off, and nothing it ever reported counts any more: not in scores, not in
           searches and not on blocklists. Values that another source reports, or that somebody added to
-          a blocklist, stay. "Restore" brings everything back.
+          a blocklist, stay, unless the list asks for more providers than are left. "Restore" brings
+          everything back.
         </p>
         <ul id="withdraw-effects" class="mt-3">
           <li :for={%{blocklist: blocklist, size: size, values: values} <- @effects}>

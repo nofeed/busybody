@@ -182,6 +182,53 @@ defmodule BusybodyWeb.BlocklistLiveTest do
       assert size(view) == "2"
     end
 
+    test "asks for two providers, and says how many values that keeps off", context do
+      %{conn: conn, scope: scope} = context
+      both = [%{type: :ipv4, value: "8.8.4.4", raw: %{}}]
+
+      for _ <- 1..2,
+          do: Intel.ingest(source_fixture(%{confidence: 90}), both, DateTime.utc_now())
+
+      {blocklist, _token} = blocklist_fixture(scope)
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}/edit")
+      render_async(view, 5_000)
+      assert has_element?(view, "#by-providers", "2 values with 1 provider, and 1 with 2.")
+
+      view |> form("#blocklist-form") |> render_change(blocklist: %{min_providers: "2"})
+      render_async(view, 5_000)
+      assert has_element?(view, "#selected", "This filter selects 1 value now.")
+
+      save(view, %{min_providers: "2"})
+      assert_patch(view, ~p"/blocklists/#{blocklist}")
+      assert size(view) =~ "1"
+      render_async(view, 5_000)
+
+      assert has_element?(
+               view,
+               "#kept-off",
+               "1 value kept off: fewer than 2 providers report it."
+             )
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists")
+      assert has_element?(view, "#blocklist-#{blocklist.id}", "score 70+ · 2+ providers")
+    end
+
+    test "works without the numbers by provider when counting them fails", context do
+      %{conn: conn, scope: scope} = context
+      {blocklist, _token} = blocklist_fixture(scope, %{min_providers: 2})
+      stub(Blocklists, :count_by_providers, fn _blocklist, _now -> exit(:timeout) end)
+      stub(Blocklists, :count_kept_off, fn _blocklist, _now -> exit(:timeout) end)
+
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}/edit")
+      save(view, %{name: "Other"})
+      assert_patch(view, ~p"/blocklists/#{blocklist}")
+      size(view)
+      render_async(view, 5_000)
+      assert has_element?(view, "h1", "Other")
+      refute has_element?(view, "#kept-off")
+    end
+
     test "adds and removes manual entries", %{conn: conn, scope: scope} do
       {blocklist, _token} = blocklist_fixture(scope)
       {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}")

@@ -46,6 +46,7 @@ defmodule Busybody.Repo.Migrations.CreateBlocklists do
       add :types, {:array, :text}, null: false
       add :verdicts, {:array, :text}, null: false
       add :min_score, :integer, null: false
+      add :min_providers, :integer, null: false
       add :labels, {:array, :text}, null: false, default: []
       add :max_tlp, :text, null: false
       add :token_hash, :binary, null: false
