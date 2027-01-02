@@ -13,6 +13,7 @@ defmodule Busybody.Sources.Connectors.GenericList do
   alias Busybody.Sources.{HTTP, RefusedError}
 
   @max_line 4_096
+  @too_long "of a line over 4,096 bytes"
   @max_header_lines 10
   @max_header_line 200
   # How gzip, zip, bzip2, xz and zstd files start.
@@ -59,7 +60,8 @@ defmodule Busybody.Sources.Connectors.GenericList do
   @impl true
   def to_reports({type, line}), do: {:ok, [%{type: type, value: line, raw: %{"line" => line}}]}
 
-  # A line may be split between chunks. One that never ends is cut, and then rejected as invalid.
+  # A line may be split between chunks. One that is too long keeps a byte more than the limit, so that
+  # it still is too long when the rest arrives.
   defp lines(chunks) do
     chunks
     |> Stream.concat([:eof])
@@ -69,9 +71,9 @@ defmodule Busybody.Sources.Connectors.GenericList do
 
       chunk, rest ->
         {lines, [rest]} = (rest <> chunk) |> String.split("\n") |> Enum.split(-1)
-        {lines, binary_slice(rest, 0, @max_line)}
+        {lines, binary_slice(rest, 0, @max_line + 1)}
     end)
-    |> Stream.reject(&(String.trim(&1) == ""))
+    |> Stream.reject(&(byte_size(&1) <= @max_line and String.trim(&1) == ""))
     |> Stream.with_index(fn line, index ->
       if index == 0 and String.starts_with?(line, @compressed),
         do: raise(RefusedError, reason: :compressed_file),
@@ -83,12 +85,16 @@ defmodule Busybody.Sources.Connectors.GenericList do
     Stream.transform(
       lines,
       fn -> {:header, []} end,
-      fn line, {place, header} ->
-        case {line |> String.split(["#", ";"], parts: 2) |> hd() |> String.trim(), place} do
-          {"", :header} -> {[], {:header, add_header(header, line)}}
-          {"", :body} -> {[], {:body, header}}
-          {value, _place} -> {[{:record, {type, value}}], {:body, header}}
-        end
+      fn
+        line, state when byte_size(line) > @max_line ->
+          {[{:rejected, @too_long, nil}], state}
+
+        line, {place, header} ->
+          case {line |> String.split(["#", ";"], parts: 2) |> hd() |> String.trim(), place} do
+            {"", :header} -> {[], {:header, add_header(header, line)}}
+            {"", :body} -> {[], {:body, header}}
+            {value, _place} -> {[{:record, {type, value}}], {:body, header}}
+          end
       end,
       fn {_place, header} -> {[{:cursor, %{"header" => Enum.reverse(header)}}], nil} end,
       fn _done -> :ok end
