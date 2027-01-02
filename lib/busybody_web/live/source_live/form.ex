@@ -31,6 +31,9 @@ defmodule BusybodyWeb.SourceLive.Form do
         <.input field={@form[:name]} label="Name" />
         <.input field={@form[:interval_minutes]} type="number" label="Fetch every (minutes)" />
         <.input field={@form[:confidence]} type="number" label="Confidence (0–100)" />
+        <p id="confidence-hint" class="-mt-2 mb-3 text-sm text-gray-600">
+          70 or more puts a value on the default blocklist alone.
+        </p>
         <div :if={Connector.whole_list?(@source.connector)}>
           <.input field={@form[:whole_list]} type="checkbox" label="This list is complete" />
           <p id="whole-list-hint" class="-mt-2 mb-3 text-sm text-gray-600">

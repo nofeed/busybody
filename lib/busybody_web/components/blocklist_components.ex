@@ -21,6 +21,7 @@ defmodule BusybodyWeb.BlocklistComponents do
       types,
       verdicts,
       if(blocklist.min_score > 0, do: "score #{blocklist.min_score}+"),
+      if(blocklist.min_providers > 1, do: "#{blocklist.min_providers}+ providers"),
       if(blocklist.labels != [], do: "label #{Enum.join(blocklist.labels, " or ")}"),
       "up to #{tlp_label(blocklist.max_tlp)}",
       "not expired"

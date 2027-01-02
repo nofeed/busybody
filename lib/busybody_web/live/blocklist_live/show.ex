@@ -87,6 +87,14 @@ defmodule BusybodyWeb.BlocklistLive.Show do
           <p :if={@blocklist.waiting != []} id="calculating" class="text-sm text-gray-600">
             Calculating what is on the list…
           </p>
+          <p :if={@kept_off} id="kept-off" class="text-sm text-gray-600">
+            {count(@kept_off, "value")} kept off: fewer than {@blocklist.min_providers} providers report {if @kept_off ==
+                                                                                                               1,
+                                                                                                             do:
+                                                                                                               "it",
+                                                                                                             else:
+                                                                                                               "them"}.
+          </p>
           <h3 class="mt-6 text-sm text-gray-600">Pulled by</h3>
           <p :if={@blocklist.pulls == []} class="mt-1">Nobody yet</p>
           <ul id="pulls" class="mt-1 space-y-1">
@@ -257,6 +265,22 @@ defmodule BusybodyWeb.BlocklistLive.Show do
         </div>
         <.input field={@form[:min_score]} type="number" min="0" max="100" label="Lowest score" />
         <.input
+          field={@form[:min_providers]}
+          type="number"
+          min="1"
+          max="10"
+          label="Providers that must report a value"
+        />
+        <p id="by-providers" class="-mt-2 mb-3 text-sm text-gray-600">
+          Sources of one provider count once.
+          <span :if={@by_providers}>
+            The list would have {count(elem(@by_providers, 0), "value")} with 1 provider, and {elem(
+              @by_providers,
+              1
+            )} with 2.
+          </span>
+        </p>
+        <.input
           name={@form[:labels].name}
           id={@form[:labels].id}
           value={Enum.join(@form[:labels].value, ", ")}
@@ -410,6 +434,8 @@ defmodule BusybodyWeb.BlocklistLive.Show do
          token: nil,
          filter: nil,
          selected: 0,
+         by_providers: nil,
+         kept_off: nil,
          preview: nil,
          waiting: nil,
          opened: nil
@@ -443,14 +469,19 @@ defmodule BusybodyWeb.BlocklistLive.Show do
   # A new name does not change what the filter selects.
   defp count_selected(socket, changeset) do
     blocklist = Ecto.Changeset.apply_changes(changeset)
-    filter = Map.take(blocklist, [:types, :verdicts, :min_score, :labels, :max_tlp])
+
+    filter =
+      Map.take(blocklist, [:types, :verdicts, :min_score, :min_providers, :labels, :max_tlp])
 
     if filter == socket.assigns.filter or Enum.any?(Map.keys(filter), &changeset.errors[&1]) do
       socket
     else
       socket
-      |> assign(filter: filter, selected: nil)
+      |> assign(filter: filter, selected: nil, by_providers: nil)
       |> start_async(:selected, fn -> Blocklists.count(blocklist, DateTime.utc_now()) end)
+      |> start_async(:by_providers, fn ->
+        Blocklists.count_by_providers(blocklist, DateTime.utc_now())
+      end)
     end
   end
 
@@ -479,7 +510,17 @@ defmodule BusybodyWeb.BlocklistLive.Show do
     socket
     |> assign(count: Blocklists.size(blocklist), changes: Blocklists.recent_changes(blocklist))
     |> preview()
+    |> kept_off()
   end
+
+  defp kept_off(%{assigns: %{live_action: :show, blocklist: %{waiting: []} = blocklist}} = socket)
+       when blocklist.min_providers > 1 do
+    start_async(socket, :kept_off, fn ->
+      Blocklists.count_kept_off(blocklist, DateTime.utc_now())
+    end)
+  end
+
+  defp kept_off(socket), do: assign(socket, kept_off: nil)
 
   defp preview(%{assigns: %{blocklist: %{held: nil}}} = socket), do: assign(socket, preview: nil)
 
@@ -497,6 +538,16 @@ defmodule BusybodyWeb.BlocklistLive.Show do
 
   def handle_async(:selected, {:ok, selected}, socket),
     do: {:noreply, assign(socket, selected: selected)}
+
+  def handle_async(:by_providers, {:ok, counts}, socket),
+    do: {:noreply, assign(socket, by_providers: counts)}
+
+  def handle_async(:kept_off, {:ok, kept_off}, socket),
+    do: {:noreply, assign(socket, kept_off: kept_off)}
+
+  # These only inform, and can take too long on a very large list.
+  def handle_async(name, {:exit, _reason}, socket) when name in [:by_providers, :kept_off],
+    do: {:noreply, socket}
 
   def handle_async(:waiting, {:ok, waiting}, socket),
     do: {:noreply, assign(socket, waiting: waiting)}

@@ -23,6 +23,7 @@ defmodule Busybody.Blocklists.Contents do
     listed =
       blocklist
       |> filtered(now)
+      |> with_providers(blocklist, SourceReport.live(now))
       |> without_excluded(blocklist)
       |> without_false_positives()
       |> without_allowed()
@@ -51,6 +52,35 @@ defmodule Busybody.Blocklists.Contents do
         where: k.type == parent_as(:item).type and k.value == parent_as(:item).value
 
     from r in rows, where: not exists(same)
+  end
+
+  @doc """
+  Of `observables`, named `:item`, those that enough providers report for the blocklist. Counted as
+  `Busybody.Intel.Score` does: also those that reported another hash of the same file. `reports` are
+  those that count, joined with their source.
+  """
+  @spec with_providers(Ecto.Query.t(), Blocklist.t(), Ecto.Query.t()) :: Ecto.Query.t()
+  def with_providers(observables, %Blocklist{min_providers: 1}, _reports), do: observables
+
+  def with_providers(observables, %Blocklist{min_providers: min}, reports) do
+    # As an array: with an OR, PostgreSQL would read every report again for each value.
+    linked =
+      from l in "observable_links",
+        where: l.observable_id == parent_as(:item).id,
+        select: l.linked_id
+
+    providers =
+      from [r, s] in reports,
+        where:
+          fragment(
+            "? = ANY (array_append(ARRAY(?), ?))",
+            r.observable_id,
+            subquery(linked),
+            parent_as(:item).id
+          ),
+        select: count(coalesce(s.provider, s.name), :distinct)
+
+    from o in observables, where: subquery(providers) >= ^min
   end
 
   @doc "Of `rows`, stored rows named `:item`, those that nobody put on their blocklist."
