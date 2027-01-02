@@ -18,7 +18,7 @@ config :busybody, Busybody.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
-# Where Playwright is, which only `check-browser` sets. Only a browser needs the server.
+# Where Playwright is, which only the profile `browser` of devenv sets. Only a browser needs the server.
 playwright = System.get_env("PLAYWRIGHT_DIR")
 
 config :busybody, BusybodyWeb.Endpoint,

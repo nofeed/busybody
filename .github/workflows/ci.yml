@@ -80,3 +80,20 @@ jobs:
             until pg_isready --quiet --host 127.0.0.1 --username postgres; do sleep 1; done
             mix deps.get --check-locked
             report medallion check-medallion'
+
+  # The journeys that need a browser, in Chromium.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/devenv
+      - name: Start PostgreSQL
+        run: devenv --profile browser up --detach
+      - name: Run the journeys in Chromium
+        run: |
+          devenv --profile browser shell -- bash -c '
+            until pg_isready --quiet --host 127.0.0.1 --username postgres; do sleep 1; done
+            report browser check-browser'
