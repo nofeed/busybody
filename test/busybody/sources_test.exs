@@ -868,6 +868,24 @@ defmodule Busybody.SourcesTest do
       end
     end
 
+    test "a list that is one endless line, of which nothing is logged or stored" do
+      respond(String.duplicate("10.1.2.3 ", 1_000))
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert %{
+                   status: :failed,
+                   error: %{"reason" => "no_record_read"},
+                   rejections: %{"of a line over 4,096 bytes" => 1}
+                 } = run = Sources.fetch(list("ipv4"), @now)
+
+          refute inspect(run) =~ "10.1.2"
+        end)
+
+      assert log =~ "1 records of a line over 4,096 bytes"
+      refute log =~ "10.1.2"
+    end
+
     test "a run that can read no record" do
       source = list("ipv4")
       respond("nope\nneither\n")
