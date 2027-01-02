@@ -46,7 +46,7 @@ defmodule BusybodyWeb.Journeys do
   end
 
   def turn_on_two_step(session) do
-    [key] = texts(session, "#secret")
+    [key] = session |> assert_has("#secret") |> texts("#secret")
     secret = key |> String.replace(" ", "") |> Base.decode32!(padding: false)
 
     session
@@ -110,9 +110,8 @@ defmodule BusybodyWeb.Journeys do
   end
 
   def texts(session, selector) do
-    session.view
-    |> Phoenix.LiveViewTest.render()
-    |> LazyHTML.from_fragment()
+    session
+    |> PhoenixTest.Driver.render_html()
     |> LazyHTML.query(selector)
     |> Enum.map(&LazyHTML.text/1)
   end

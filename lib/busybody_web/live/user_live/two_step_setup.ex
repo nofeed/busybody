@@ -43,6 +43,8 @@ defmodule BusybodyWeb.UserLive.TwoStepSetup do
             <p id="already-on">
               It is on. If you lose your phone, use a backup code, or ask an admin to reset it.
             </p>
+          <% @secret == nil -> %>
+            <p id="preparing">Preparing your code…</p>
           <% true -> %>
             <ol class="list-decimal space-y-4 pl-5">
               <li>
@@ -82,18 +84,26 @@ defmodule BusybodyWeb.UserLive.TwoStepSetup do
   @impl true
   def mount(_params, _session, socket) do
     user = socket.assigns.current_scope.user
-    socket = assign(socket, page_title: "Two-step sign-in", backup_codes: nil)
+    on? = Accounts.two_step?(user)
 
-    if Accounts.two_step?(user) do
-      {:ok, assign(socket, already_on: true)}
+    socket =
+      assign(socket,
+        page_title: "Two-step sign-in",
+        backup_codes: nil,
+        already_on: on?,
+        secret: nil
+      )
+
+    # Each mount makes a new secret, and only the one that a code proves is stored. So none is shown
+    # before the page connects, which mounts it again.
+    if on? or not connected?(socket) do
+      {:ok, socket}
     else
-      # Each mount makes a new secret, and only the one that a code proves is stored.
       {secret, uri} = Accounts.new_two_step(user)
       svg = uri |> EQRCode.encode() |> EQRCode.svg(viewbox: true)
 
       {:ok,
        assign(socket,
-         already_on: false,
          secret: secret,
          secret_text:
            secret |> Base.encode32(padding: false) |> String.replace(~r/.{4}(?=.)/, "\\0 "),

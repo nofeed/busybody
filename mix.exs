@@ -68,6 +68,8 @@ defmodule Busybody.MixProject do
       {:mimic, "~> 2.5", only: :test},
       # Follows a page as a person does.
       {:phoenix_test, "~> 0.14", only: :test, runtime: false},
+      # The same in Chromium, for what only a browser does.
+      {:phoenix_test_playwright, "~> 0.19.0", only: :test, runtime: false},
       {:phoenix_live_dashboard, "~> 0.8.3", runtime: Mix.env() == :dev},
       {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
       {:tailwind, "~> 0.5", runtime: Mix.env() == :dev},

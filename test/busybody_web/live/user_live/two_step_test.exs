@@ -70,6 +70,18 @@ defmodule BusybodyWeb.UserLive.TwoStepTest do
                "/users/two-step/setup"
     end
 
+    test "sees a key only once the page is connected, because connecting makes a new one",
+         context do
+      conn = get(context.conn, ~p"/users/two-step/setup")
+      assert html_response(conn, 200) =~ ~s(id="preparing")
+      refute html_response(conn, 200) =~ ~r/id="(qr-code|secret)"/
+
+      {:ok, lv, _html} = live(conn)
+      assert has_element?(lv, "#qr-code")
+      assert has_element?(lv, "#secret")
+      refute has_element?(lv, "#preparing")
+    end
+
     test "sets it up with the key, and sees the backup codes once", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/users/two-step/setup")
       assert has_element?(lv, "#qr-code")
