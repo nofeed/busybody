@@ -16,7 +16,7 @@ defmodule Busybody.Blocklists.Version do
     field :removed, :integer
     # Of these, what the breaker counts: not what a person did or accepted.
     field :counted_added, :integer
-    field :counted_removed, :integer
+    field :counted_removed, :float
     belongs_to :blocklist, Blocklist
     timestamps(type: :utc_datetime_usec, updated_at: false)
   end

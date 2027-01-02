@@ -40,14 +40,20 @@ defmodule Busybody.Blocklists.Blocklist do
     field :values_changed_at, :utc_datetime_usec
     field :rows_changed_at, :utc_datetime_usec
 
-    # Until an hour after it first held a value, or until it became empty again. Until then, nothing but
-    # the number of new values can hold a change. Nil means that it never held a value.
+    # Until a day after it first held a value, or until it became empty again. Until then, its growth
+    # has no limit in percent for the day, nor for the hour in which its first values came. Nil means
+    # that it never held a value.
     field :filling_until, :utc_datetime_usec
 
     # More than this in an hour is held: percent of the size, and a number of values.
     field :max_growth, :integer, default: 50
     field :max_shrinking, :integer, default: 50
     field :max_added, :integer, default: 10_000
+
+    # The same for a day. Nil follows the limit for an hour.
+    field :day_growth, :integer
+    field :day_shrinking, :integer
+    field :day_added, :integer
 
     # For the next computation: what asks for it, and what a person confirmed.
     field :waiting, {:array, Ecto.Enum}, values: Cause.all(), default: []
@@ -87,11 +93,24 @@ defmodule Busybody.Blocklists.Blocklist do
     limits = [:max_growth, :max_shrinking, :max_added]
 
     blocklist
-    |> cast(attrs, limits)
+    |> cast(attrs, [:day_growth, :day_shrinking, :day_added | limits])
     |> validate_required(limits)
     |> validate_number(:max_growth, greater_than: 0, less_than_or_equal_to: 1_000)
     |> validate_number(:max_shrinking, greater_than: 0, less_than_or_equal_to: 100)
     |> validate_number(:max_added, greater_than: 0, less_than_or_equal_to: 1_000_000)
+    |> validate_number(:day_growth, greater_than: 0, less_than_or_equal_to: 2_000)
+    |> validate_number(:day_shrinking, greater_than: 0, less_than_or_equal_to: 100)
+    |> validate_number(:day_added, greater_than: 0, less_than_or_equal_to: 2_000_000)
+  end
+
+  @doc "The limits for a day. Those that no admin has set follow the limits for an hour."
+  @spec day_limits(t()) :: %{growth: integer(), shrinking: integer(), added: integer()}
+  def day_limits(%__MODULE__{} = blocklist) do
+    %{
+      growth: blocklist.day_growth || 2 * blocklist.max_growth,
+      shrinking: blocklist.day_shrinking || blocklist.max_shrinking,
+      added: blocklist.day_added || 2 * blocklist.max_added
+    }
   end
 
   @doc "Whether a blocklist could have this slug."

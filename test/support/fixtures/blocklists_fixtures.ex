@@ -24,10 +24,21 @@ defmodule Busybody.BlocklistsFixtures do
   def compute(blocklist, now \\ DateTime.utc_now()),
     do: Versions.compute(where(Blocklist, id: ^blocklist.id), now)
 
-  @doc "Makes every stored change of the blocklists `minutes` old."
+  @doc "Makes the blocklists, and every stored change of them, `minutes` older."
   def changed_before(minutes) do
-    at = DateTime.add(DateTime.utc_now(), -minutes, :minute)
-    Repo.update_all(Version, set: [inserted_at: at])
+    Repo.update_all(
+      from(v in Version,
+        update: [set: [inserted_at: datetime_add(v.inserted_at, ^(-minutes), "minute")]]
+      ),
+      []
+    )
+
+    Repo.update_all(
+      from(b in Blocklist,
+        update: [set: [filling_until: datetime_add(b.filling_until, ^(-minutes), "minute")]]
+      ),
+      []
+    )
   end
 
   @doc "The rows that a client gets once the blocklist is computed as of `now`."

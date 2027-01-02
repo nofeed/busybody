@@ -157,6 +157,274 @@ defmodule Busybody.Blocklists.BreakerTest do
     end
   end
 
+  describe "the changes of a day" do
+    defp start_old_with(context, numbers) do
+      start_with(context, numbers)
+      changed_before(25 * 60)
+    end
+
+    # One change an hour. Returns the size after each.
+    defp hourly(context, changes) do
+      for change <- changes do
+        change.()
+        compute(context.blocklist, @now)
+        changed_before(61)
+        size(context)
+      end
+    end
+
+    defp reports(context, ranges),
+      do: for(numbers <- ranges, do: fn -> report(context.source, numbers) end)
+
+    defp losses(context, ranges),
+      do: for(numbers <- ranges, do: fn -> lose(context.source, numbers) end)
+
+    test "are held when they more than double the list, by 40% each hour", context do
+      start_old_with(context, 1..100)
+      sizes = hourly(context, reports(context, [101..140, 141..196, 197..274]))
+      assert sizes == [140, 196, 196]
+      assert %{size: 274, added: 78} = held(context)
+
+      changed_before(24 * 60)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {274, nil}
+    end
+
+    test "are applied up to twice the list", context do
+      start_old_with(context, 1..100)
+      assert hourly(context, reports(context, [101..150, 151..200])) == [150, 200]
+      assert held(context) == nil
+    end
+
+    test "are held when more than half of the list leaves", context do
+      start_old_with(context, 1..100)
+      assert hourly(context, losses(context, [1..30, 31..50, 51..51])) == [70, 50, 50]
+      assert %{removed: 1} = held(context)
+    end
+
+    test "are applied on a normal day", context do
+      start_old_with(context, 1..200)
+
+      hours =
+        for hour <- 1..23 do
+          fn ->
+            report(context.source, (197 + 4 * hour)..(200 + 4 * hour))
+            lose(context.source, (4 * hour - 3)..(4 * hour))
+          end
+        end
+
+      assert hourly(context, hours) == List.duplicate(200, 23)
+      assert held(context) == nil
+    end
+
+    test "are held when they add more than twice the new values of an hour", context do
+      start_old_with(context, 1..100)
+      Repo.update_all(Blocklist, set: [max_added: 30])
+      sizes = hourly(context, reports(context, [101..130, 131..160, 161..161]))
+      assert sizes == [130, 160, 160]
+      assert %{added: 1} = held(context)
+    end
+
+    test "have the limits that an admin sets", context do
+      start_old_with(context, 1..100)
+      limits = %{day_growth: 60, day_shrinking: 20, day_added: 1_000}
+      {:ok, _} = Blocklists.update(context.scope, context.blocklist, limits, 100)
+      compute(context.blocklist, @now)
+
+      assert hourly(context, reports(context, [101..130, 131..161])) == [130, 130]
+      assert %{added: 31} = held(context)
+
+      lose(context.source, 131..161)
+      assert hourly(context, losses(context, [1..20, 21..21])) == [110, 110]
+      assert %{removed: 1} = held(context)
+    end
+
+    test "count anew once an admin accepts one", context do
+      start_old_with(context, 1..100)
+      assert hourly(context, losses(context, [1..30, 31..50, 51..55])) == [70, 50, 50]
+      :ok = accept(context, seen(context))
+      assert hourly(context, reports(context, [[], 101..120, 121..146])) == [45, 65, 65]
+      assert %{added: 26} = held(context)
+    end
+
+    test "do not count anew when somebody saves the filter", context do
+      start_old_with(context, 1..100)
+      assert hourly(context, reports(context, [101..140])) == [140]
+      {:ok, _} = Blocklists.update(context.scope, context.blocklist, %{min_score: 71}, 140)
+      assert hourly(context, reports(context, [[], 141..201])) == [140, 140]
+      assert %{added: 61} = held(context)
+    end
+
+    # Narrows the filter to the values of a source with a higher confidence.
+    defp narrow(context, size) do
+      {:ok, _} = Blocklists.update(context.scope, context.blocklist, %{min_score: 95}, size)
+      hourly(context, [fn -> :ok end])
+    end
+
+    defp certain(context, numbers, all \\ 1..1_000) do
+      source = source_fixture(%{confidence: 100})
+      report(source, numbers)
+      start_old_with(context, all)
+      source
+    end
+
+    test "leave room for small ones after a filter took off most of the list", context do
+      certain = certain(context, 1..250)
+      more = fn -> Enum.each([certain, context.source], &report(&1, 1_001..1_050)) end
+      rest = fn -> report(context.source, 1_051..1_400) end
+      assert hourly(context, [fn -> Enum.each([more, rest], & &1.()) end]) == [1_400]
+      assert narrow(context, 300) == [300]
+
+      assert hourly(context, [fn -> report(certain, 1_501..1_525) end]) == [325]
+      assert held(context) == nil
+    end
+
+    test "still count what a filter left of them", context do
+      certain = certain(context, 1..100)
+      assert hourly(context, [fn -> report(certain, 1_001..1_080) end]) == [1_080]
+      assert narrow(context, 180) == [180]
+
+      more = for numbers <- [1_081..1_100, 1_101..1_101], do: fn -> report(certain, numbers) end
+      assert hourly(context, more) == [200, 200]
+      assert %{added: 1} = held(context)
+    end
+
+    test "leave room for a small loss after a filter took off most of the list", context do
+      certain = certain(context, 1..100)
+      assert hourly(context, losses(context, [601..1_000])) == [600]
+      assert hourly(context, [fn -> report(certain, 1_001..1_100) end]) == [700]
+      assert narrow(context, 200) == [200]
+
+      assert hourly(context, [fn -> lose(certain, 1..10) end]) == [190]
+      assert held(context) == nil
+      assert hourly(context, [fn -> lose(certain, 11..40) end]) == [190]
+      assert %{removed: 30} = held(context)
+    end
+
+    test "count small losses in full after a filter took off most of the list", context do
+      certain = certain(context, 1..98)
+      steps = for n <- 901..920, do: [n]
+      assert List.last(hourly(context, losses(context, steps))) == 980
+      assert narrow(context, 98) == [98]
+
+      # A tenth of the list stayed, so 2 of the 20 count: 49 of 100 values, and then 51.
+      losses = for numbers <- [1..47, 48..49], do: fn -> lose(certain, numbers) end
+      assert hourly(context, losses) == [51, 51]
+      assert %{removed: 2} = held(context)
+    end
+
+    test "still count a loss in full after a filter took off only new values", context do
+      certain = certain(context, 1..100, 1..100)
+      lost = fn numbers -> fn -> Enum.each([certain, context.source], &lose(&1, numbers)) end end
+      assert hourly(context, [lost.(1..40)]) == [60]
+      assert hourly(context, reports(context, [101..128, 129..158])) == [88, 118]
+      assert narrow(context, 60) == [60]
+
+      assert hourly(context, [lost.(41..51)]) == [60]
+      assert %{removed: 11} = held(context)
+    end
+
+    # Lowers the score from which the filter selects, which brings back `numbers`.
+    defp bring_back(context, numbers) do
+      report(source_fixture(%{confidence: 40}), numbers)
+      wider = %{min_score: 10, verdicts: [:malicious, :suspicious, :unknown]}
+      {:ok, _} = Blocklists.update(context.scope, context.blocklist, wider, 100)
+      assert hourly(context, [fn -> :ok end]) == [100]
+    end
+
+    test "do not count as lost what a filter brought back", context do
+      start_old_with(context, 1..100)
+      assert hourly(context, losses(context, [61..100])) == [60]
+      bring_back(context, 61..100)
+
+      assert hourly(context, losses(context, [1..45])) == [55]
+      assert held(context) == nil
+    end
+
+    test "count once what left twice, and a filter brought back", context do
+      start_old_with(context, 1..100)
+      again = [fn -> report(source_fixture(%{confidence: 90}), 81..100) end]
+      assert hourly(context, losses(context, [81..100]) ++ again) == [80, 100]
+
+      Repo.update_all(from(r in SourceReport, where: r.source_id != ^context.source.id),
+        set: [expires_at: @now]
+      )
+
+      assert hourly(context, losses(context, [81..100])) == [80]
+      bring_back(context, 81..100)
+
+      assert hourly(context, losses(context, [1..31])) == [100]
+      assert %{removed: 31} = held(context)
+    end
+
+    test "leave room for small ones after own values took off most of the list", context do
+      start_old_with(context, 1..1_000)
+      assert hourly(context, reports(context, [1_001..1_400])) == [1_400]
+      own = for net <- ~w(45.1.2.0/23 45.1.4.0/23), do: %{type: :ipv4_cidr, value: net}
+      :ok = Blocklists.put_entries(context.scope, context.blocklist, :exclude, own)
+      assert hourly(context, reports(context, [[], 1_501..1_525])) == [499, 524]
+      assert held(context) == nil
+    end
+
+    test "count anew only on the list whose change was accepted, or withdrawn", context do
+      start_old_with(context, 1..100)
+      {other, _token} = blocklist_fixture(context.scope, %{min_score: 95})
+      certain = source_fixture(%{confidence: 100})
+      report(certain, 501..530)
+      compute(other, @now)
+
+      counted = fn ->
+        Repo.all(from v in Version, where: v.blocklist_id == ^other.id, select: v.counted_added)
+      end
+
+      assert counted.() == [30]
+
+      report(context.source, 201..300)
+      compute(context.blocklist, @now)
+      :ok = accept(context, seen(context))
+      compute(context.blocklist, @now)
+      assert {size(context), counted.()} == {230, [30]}
+
+      :ok = Sources.withdraw(context.scope, context.source.id, "Poisoned", @now)
+      Intel.rescore_source(context.source.id, @now)
+      assert {size(context), counted.()} == {30, [30]}
+    end
+
+    test "count anew on a list that lost values to a withdrawal", context do
+      start_old_with(context, 1..100)
+      other = source_fixture(%{confidence: 90})
+      unused = source_fixture(%{confidence: 90})
+      assert hourly(context, [fn -> report(other, 101..140) end]) == [140]
+      assert hourly(context, [fn -> report(other, 141..190) end]) == [190]
+
+      :ok = Sources.withdraw(context.scope, unused.id, "Poisoned", @now)
+      Intel.rescore_source(unused.id, @now)
+      assert hourly(context, reports(context, [201..220])) == [190]
+      assert %{added: 20} = held(context)
+
+      :ok = Sources.withdraw(context.scope, other.id, "Poisoned", @now)
+      Intel.rescore_source(other.id, @now)
+      assert hourly(context, reports(context, [[], 221..230])) == [120, 130]
+      assert held(context) == nil
+    end
+
+    test "have no limit in percent while a list first fills, whatever people add or take off",
+         context do
+      assert hourly(context, reports(context, [1..100, 101..140])) == [100, 140]
+
+      own = [%{type: :ipv4, value: address(900)}]
+      :ok = Blocklists.put_entries(context.scope, context.blocklist, :include, own)
+      assert hourly(context, reports(context, [141..200])) == [201]
+
+      for n <- 1..3,
+          do:
+            Intel.mark_false_positive(context.scope, Repo.get_by!(Observable, value: address(n)))
+
+      assert hourly(context, reports(context, [201..290])) == [288]
+      assert held(context) == nil
+    end
+  end
+
   describe "a held change" do
     setup context do
       start_with(context, 1..100)
@@ -390,6 +658,13 @@ defmodule Busybody.Blocklists.BreakerTest do
       assert %{added: 100, causes: [:rescoring | _]} = held(context)
     end
 
+    test "does not let in what a rescoring changed before it failed for good", context do
+      rescored(context, 101..200, RescoreWorker.new(%{}), "discarded")
+      save(context, %{})
+      assert size(context) == 100
+      assert %{added: 100, causes: [:rescoring]} = held(context)
+    end
+
     test "does not let in what a restoring job has changed so far, which its end does", context do
       job = RescoreSourceWorker.new(%{source_id: context.source.id})
       rescored(context, 101..200, job, "executing")
@@ -483,6 +758,15 @@ defmodule Busybody.Blocklists.BreakerTest do
       compute(context.blocklist, @now)
       assert size(context) == 9_999
       assert %{added: 2} = held(context)
+    end
+
+    test "still fills after people took something off", context do
+      report(context.source, 1..100)
+      compute(context.blocklist, @now)
+      Intel.mark_false_positive(context.scope, Repo.get_by!(Observable, value: address(1)))
+      report(context.source, 101..200)
+      compute(context.blocklist, @now)
+      assert {size(context), held(context)} == {199, nil}
     end
 
     test "is held when it loses more than half in its first hour", context do

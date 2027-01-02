@@ -373,6 +373,9 @@ defmodule Busybody.Blocklists.Versions do
         Audit.log!(:busybody, "blocklist.accept_void", blocklist.slug, details)
       end
 
+      accepted? = verdict == :confirmed and blocklist.confirmed.digest != nil
+      if accepted? or Repo.exists?(rows.withdrawn), do: restart_count(blocklist)
+
       case verdict do
         :held -> hold(blocklist, change, why, rows, next)
         :usual -> replace_all(blocklist, next, change)
@@ -385,7 +388,7 @@ defmodule Busybody.Blocklists.Versions do
 
   defp judge(blocklist, next, source) do
     {change, rows} = changes(blocklist, next, source)
-    verdict = Breaker.judge(blocklist, change, last_hour(blocklist), DateTime.utc_now())
+    verdict = Breaker.judge(blocklist, change, past(blocklist), DateTime.utc_now())
     {verdict, Map.drop(change, [:on_purpose, :digest]), rows}
   end
 
@@ -518,20 +521,76 @@ defmodule Busybody.Blocklists.Versions do
     )
   end
 
-  defp last_hour(blocklist) do
-    since = DateTime.add(DateTime.utc_now(), -1, :hour)
+  defp past(blocklist) do
+    counted = &counted(since(blocklist, &1))
+    %{size: size(blocklist), hour: counted.(1), day: counted.(24)}
+  end
 
-    counted =
-      Repo.one!(
-        from v in Version,
-          where: v.blocklist_id == ^blocklist.id and v.inserted_at > ^since,
-          select: %{
-            added: type(coalesce(sum(v.counted_added), 0), :integer),
-            removed: type(coalesce(sum(v.counted_removed), 0), :integer)
-          }
-      )
+  defp since(blocklist, hours) do
+    since = DateTime.add(DateTime.utc_now(), -hours, :hour)
+    from v in Version, where: v.blocklist_id == ^blocklist.id and v.inserted_at > ^since
+  end
 
-    Map.put(counted, :size, size(blocklist))
+  defp counted(versions) do
+    Repo.one!(
+      from v in versions,
+        select: %{
+          added: type(coalesce(sum(v.counted_added), 0), :integer),
+          removed: type(coalesce(sum(v.counted_removed), 0), :float)
+        }
+    )
+  end
+
+  # Otherwise what an admin has just accepted or taken back would hold every later change of the day.
+  defp restart_count(blocklist) do
+    Repo.update_all(where(Version, blocklist_id: ^blocklist.id),
+      set: [counted_added: 0, counted_removed: 0]
+    )
+  end
+
+  # After version `number`, which a person made. What it took off was not added any more, and what it
+  # brought back was not removed. Otherwise the next small change would be held, or a large one not.
+  defp recount(blocklist, number) do
+    day = where(since(blocklist, 24), [v], v.number < ^number)
+    rows = where(Row, blocklist_id: ^blocklist.id)
+    gone = where(rows, removed: ^number)
+
+    if first = Repo.one(select(day, [v], min(v.number))) do
+      last_removed =
+        from r in rows,
+          join: n in ^where(rows, added: ^number),
+          on: n.type == r.type and n.value == r.value,
+          where: r.removed < ^number,
+          distinct: [r.type, r.value],
+          order_by: [desc: r.removed],
+          select: %{number: r.removed}
+
+      undo(day, :counted_added, select(gone, [r], %{number: r.added}))
+      undo(day, :counted_removed, last_removed)
+
+      # Nobody can say which of the values that left before would be among those that stay now. So
+      # they count in the same share as the values that were there with them.
+      left = count(where(rows, [r], r.added < ^first and is_nil(r.removed)))
+      taken = count(where(gone, [r], r.added < ^first))
+
+      if taken > 0 do
+        share = left / (left + taken)
+
+        day
+        |> update([v], set: [counted_removed: v.counted_removed * ^share])
+        |> Repo.update_all([])
+      end
+    end
+  end
+
+  defp undo(versions, field, undone) do
+    counts =
+      from u in subquery(undone), group_by: u.number, select: %{number: u.number, n: count()}
+
+    versions
+    |> join(:inner, [v], u in subquery(counts), on: u.number == v.number)
+    |> update([v, u], set: [{^field, fragment("greatest(? - ?, 0)", field(v, ^field), u.n)}])
+    |> Repo.update_all([])
   end
 
   defp hold(%Blocklist{held: before} = blocklist, change, why, rows, next) do
@@ -632,9 +691,11 @@ defmodule Busybody.Blocklists.Versions do
       added: added,
       removed: removed,
       counted_added: counted.added,
-      counted_removed: counted.removed,
+      counted_removed: counted.removed / 1,
       inserted_at: now
     })
+
+    if counted == @nothing, do: recount(blocklist, number)
 
     change(blocklist,
       version: number,
@@ -645,7 +706,7 @@ defmodule Busybody.Blocklists.Versions do
   end
 
   defp filling_until(nil, 0, _now), do: nil
-  defp filling_until(nil, _size, now), do: DateTime.add(now, 1, :hour)
+  defp filling_until(nil, _size, now), do: DateTime.add(now, 1, :day)
   defp filling_until(until, 0, now), do: Enum.min([until, now], DateTime)
   defp filling_until(until, _size, _now), do: until
 
