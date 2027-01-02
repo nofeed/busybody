@@ -11,6 +11,7 @@ defmodule BusybodyWeb.BlocklistLiveTest do
 
   alias Busybody.{Allowlist, Blocklists, Extractor, Intel}
   alias Busybody.Blocklists.Versions
+  alias Busybody.Repo
 
   test "every page needs a signed-in user", %{conn: conn} do
     {blocklist, _token} = blocklist_fixture(user_scope_fixture())
@@ -129,6 +130,20 @@ defmodule BusybodyWeb.BlocklistLiveTest do
 
       view |> form("#blocklist-form") |> render_submit(blocklist: %{name: "A" <> <<0>>})
       assert has_element?(view, "#blocklist-form", "can't be stored")
+    end
+
+    test "asks for 1 to 10 providers", %{conn: conn, scope: scope} do
+      {blocklist, _token} = blocklist_fixture(scope)
+      {:ok, view, _html} = live(conn, ~p"/blocklists/#{blocklist}/edit")
+
+      save(view, %{min_providers: "11"})
+      assert has_element?(view, "#blocklist-form", "must be less than or equal to 10")
+      save(view, %{min_providers: "0"})
+      assert has_element?(view, "#blocklist-form", "must be greater than 0")
+
+      save(view, %{min_providers: "10"})
+      assert_patch(view, ~p"/blocklists/#{blocklist}")
+      assert Repo.reload!(blocklist).min_providers == 10
     end
 
     test "makes a list without a filter, for values added by hand", %{conn: conn} do
