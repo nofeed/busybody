@@ -1,5 +1,11 @@
-# `check-medallion` runs the tests that need a container.
-ExUnit.start(exclude: [:medallion], assert_receive_timeout: 5_000)
+# `check-medallion` runs the tests that need a container, and `check-browser` those in Chromium.
+ExUnit.start(exclude: [:medallion, :chromium], assert_receive_timeout: 5_000)
+
+if System.get_env("PLAYWRIGHT_DIR") do
+  {:ok, _pid} = PhoenixTest.Playwright.Supervisor.start_link()
+  Application.put_env(:phoenix_test, :base_url, BusybodyWeb.Endpoint.url())
+end
+
 Mimic.copy(Busybody.Attempts)
 Mimic.copy(Busybody.Blocklists)
 Mimic.copy(Busybody.Extractor)

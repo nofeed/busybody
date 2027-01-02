@@ -18,15 +18,33 @@ config :busybody, Busybody.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
-# We don't run a server during test. If one is required,
-# you can enable the server option below.
+# Where Playwright is, which only `check-browser` sets. Only a browser needs the server.
+playwright = System.get_env("PLAYWRIGHT_DIR")
+
 config :busybody, BusybodyWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
   secret_key_base: "h0t+9HEB6Br+DPt3UZfeK4k2O+pLKgrvgUKQaXzC5eYzV/GSXvxssr350s7mUaqe",
-  server: false
+  server: playwright != nil
 
 config :busybody, Oban, testing: :manual
-config :phoenix_test, :endpoint, BusybodyWeb.Endpoint
+
+config :phoenix_test,
+  endpoint: BusybodyWeb.Endpoint,
+  otp_app: :busybody,
+  playwright: [
+    assets_dir: playwright,
+    # Chromium itself, and not the smaller browser that Playwright takes when nobody watches.
+    browser_pools: [
+      [
+        id: :default_pool,
+        size: 1,
+        browser_launch_opts: [channel: "chromium"],
+        browser_launch_timeout: 30_000
+      ]
+    ],
+    timeout: 10_000
+  ]
+
 config :busybody, :req_options, plug: {Req.Test, Busybody.Sources.HTTP}
 
 # In test we don't send emails

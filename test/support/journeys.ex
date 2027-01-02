@@ -110,9 +110,8 @@ defmodule BusybodyWeb.Journeys do
   end
 
   def texts(session, selector) do
-    session.view
-    |> Phoenix.LiveViewTest.render()
-    |> LazyHTML.from_fragment()
+    session
+    |> PhoenixTest.Driver.render_html()
     |> LazyHTML.query(selector)
     |> Enum.map(&LazyHTML.text/1)
   end

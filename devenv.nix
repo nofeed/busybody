@@ -21,6 +21,13 @@
   };
 
   scripts = {
+    get-libraries.exec = ''
+      set -e
+      mix local.hex --force --if-missing
+      mix local.rebar --force --if-missing
+      mix deps.get --check-locked
+    '';
+
     check-format.exec = "mix format --check-formatted";
     check-credo.exec = "MIX_ENV=test mix credo --strict";
     check-sobelow.exec = "MIX_ENV=test mix sobelow --strict --exit low --skip";
@@ -94,13 +101,27 @@
     '';
   };
 
+  # A profile, so that nobody downloads Chromium without asking for it:
+  # `devenv --profile browser shell -- check-browser`. PostgreSQL must run (`devenv up`).
+  profiles.browser.module = {
+    packages = [ pkgs.nodejs ];
+    env.PLAYWRIGHT_DIR = "${pkgs.playwright-test}/lib";
+    env.PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers-chromium}";
+    scripts.check-browser.exec = ''
+      set -e
+      export MIX_ENV=test PORT=4002
+      get-libraries
+      mix assets.setup
+      mix assets.build
+      mix test --only chromium --warnings-as-errors
+    '';
+  };
+
   # `devenv test` runs every check. CI runs the same command.
   enterTest = ''
     set -e
     wait_for_port 5432 60
-    mix local.hex --force --if-missing
-    mix local.rebar --force --if-missing
-    mix deps.get --check-locked
+    get-libraries
     failed=
     for check in format tests credo sobelow typescript dialyzer docs workflows; do
       report "$check" "check-$check" || failed="$failed $check"
