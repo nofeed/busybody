@@ -31,6 +31,8 @@ defmodule BusybodyWeb.Journeys.SignInTest do
     |> assert_has("h1", text: @search_page)
     |> click_link("Log out")
     |> assert_path(~p"/users/log-in")
+    |> assert_has("#flash-info", text: "Logged out successfully.")
+    |> refute_has("#flash-error")
     |> visit(~p"/sources")
     |> assert_path(~p"/users/log-in")
     |> assert_has("#flash-error", text: "You must log in")
