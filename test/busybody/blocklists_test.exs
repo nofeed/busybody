@@ -190,6 +190,21 @@ defmodule Busybody.BlocklistsTest do
       refute "9.9.9.9" in values(blocklist)
     end
 
+    test "counts no provider whose report is partial, but every other one the score counts",
+         context do
+      {blocklist, _token} = blocklist_fixture(context.scope, %{min_providers: 2})
+      from_providers("8.8.8.1", ["Spamhaus"])
+      from_providers("8.8.8.1", ["abuse.ch"], %{partial: true})
+      from_providers("8.8.8.2", ["Spamhaus"])
+      ingest("8.8.8.2", %{}, source_fixture(%{confidence: 1}))
+      from_providers("8.8.8.3", ["Spamhaus"])
+      from_providers("8.8.8.3", ["abuse.ch"], %{tlp: :red})
+      from_providers("8.8.8.4", ["Spamhaus"])
+      ingest("8.8.8.4", %{}, source_fixture(%{confidence: 90, enabled: false}))
+
+      assert values(blocklist) == ["8.8.8.2", "8.8.8.3", "8.8.8.4"]
+    end
+
     test "counts the providers of a file's other hashes", %{scope: scope} do
       {blocklist, _token} = blocklist_fixture(scope, %{types: [:sha256], min_providers: 2})
       [md5, sha256] = for length <- [32, 64], do: String.duplicate("a", length)

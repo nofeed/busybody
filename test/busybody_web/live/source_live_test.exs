@@ -376,6 +376,49 @@ defmodule BusybodyWeb.SourceLiveTest do
       |> assert_has("#status-#{source.id}", "Withdrawn")
     end
 
+    test "counts for both questions only the providers that the list would count", context do
+      %{conn: conn, scope: scope} = context
+      now = DateTime.utc_now()
+      [source, other, third] = for _ <- 1..3, do: source_fixture(%{confidence: 90})
+      gone = source_fixture(%{confidence: 90})
+
+      report = fn source, value, attrs ->
+        entry = Map.merge(%{type: :ipv4, value: value, raw: %{}}, attrs)
+        Intel.ingest(source, [entry], now)
+      end
+
+      for n <- 1..5, do: report.(source, "45.9.8.#{n}", %{})
+      report.(other, "45.9.8.1", %{})
+      report.(other, "45.9.8.2", %{})
+      report.(third, "45.9.8.2", %{partial: true})
+      report.(other, "45.9.8.3", %{partial: true})
+
+      report.(other, "45.9.8.4", %{
+        last_seen: DateTime.add(now, -2, :day),
+        expires_at: DateTime.add(now, -1, :day)
+      })
+
+      report.(gone, "45.9.8.5", %{})
+      :ok = Sources.withdraw(scope, gone.id, "Wrong", now)
+
+      {blocklist, _token} = blocklist_fixture(scope, %{name: "Strict", min_providers: 2})
+      compute(blocklist)
+
+      session =
+        conn
+        |> visit(~p"/sources")
+        |> click_button("#withdraw-#{source.id}", "Withdraw…")
+        |> assert_has("#withdraw-effects li", "Strict: at least 2 of 2 values leave.")
+        |> fill_in("Why? This goes in the audit log.", with: "Wrong")
+        |> click_button("#confirm-withdraw", "Withdraw")
+
+      Intel.rescore_source(source.id, now)
+
+      session
+      |> click_button("#restore-#{source.id}", "Restore…")
+      |> assert_has("#restore-effects li", "Strict: about 2 come back. It has 0 now.")
+    end
+
     test "accepts a list that shrank, after a question", %{conn: conn} do
       source = source_fixture(%{name: "Short", enabled: true, whole_list: true})
       run = run(source, %{unchanged: 9, shrunk_from: 40, shrunk_to: 9})
