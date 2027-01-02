@@ -56,8 +56,8 @@ defmodule Busybody.Blocklists.Contents do
 
   @doc """
   Of `observables`, named `:item`, those that enough providers report for the blocklist. Counted as
-  `Busybody.Intel.Score` does: also those that reported another hash of the same file. `reports` are
-  those that count, joined with their source.
+  `Busybody.Intel.Score` does, also those that reported another hash of the same file, but without
+  partial reports. `reports` are those that count, joined with their source.
   """
   @spec with_providers(Ecto.Query.t(), Blocklist.t(), Ecto.Query.t()) :: Ecto.Query.t()
   def with_providers(observables, %Blocklist{min_providers: 1}, _reports), do: observables
@@ -71,6 +71,7 @@ defmodule Busybody.Blocklists.Contents do
 
     providers =
       from [r, s] in reports,
+        where: not r.partial,
         where:
           fragment(
             "? = ANY (array_append(ARRAY(?), ?))",
